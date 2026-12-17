@@ -157,9 +157,13 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
 
 [Decision 0010](../decisions/0010-privacy-and-deletion.md).
 
-- [ ] **Forward `privacy@passel.link` and `abuse@passel.link` to your own mailbox,** using the registrar's email forwarding, or Cloudflare Email Routing if the domain's DNS is on Cloudflare.
-  - Add the MX and SPF (`TXT`) records the forwarder asks for. Their MX records mustn't conflict with step 7's records; they don't, since those are A, AAAA, CNAME and CAA only.
-  - Send a test message to each address from another account, and check that both arrive.
+- [ ] **Sign up at [Forward Email](https://forwardemail.net) on the Enhanced Protection plan (US$3 a month).** GoDaddy no longer forwards email for free, and Forward Email's free plan refuses `.link` domains, which are widely used for spam. Store the password in your password manager and turn on two-factor authentication.
+- [ ] **Add `passel.link` in the dashboard,** then add the records it asks for at GoDaddy, each with TTL 1 hour:
+  - `MX @ mx1.forwardemail.net` and `MX @ mx2.forwardemail.net`, both priority 0. They don't conflict with step 7's records, which are A, CNAME and CAA only.
+  - `TXT @ forward-email-site-verification=<the code the dashboard shows>`.
+  - `TXT @ v=spf1 include:spf.forwardemail.net -all`. Nothing else sends mail as `passel.link`.
+- [ ] **Under Mailboxes, create `privacy` and `abuse`,** each forwarding to your own mailbox, with IMAP storage off. Delete the `*` catch-all that Forward Email creates, so mail to any other address bounces instead of bringing in spam.
+- [ ] Send a test message to each address from another account, and check that both arrive.
 
 ## Step 9: Azure Blob Storage for backups
 
