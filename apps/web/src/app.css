@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@import "@passel/ui/theme.css";
+
+/* The components live in packages/ui, which Tailwind doesn't scan on its own. */
+@source "../../../packages/ui/src";
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    @apply bg-surface text-on-surface font-sans antialiased;
+}

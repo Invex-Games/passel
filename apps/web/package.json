@@ -1,0 +1,24 @@
+{
+  "name": "@passel/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Passel's web app: SvelteKit with the static adapter",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "svelte-kit sync && svelte-check --fail-on-warnings && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@passel/core": "0.0.0",
+    "@passel/ui": "0.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.4.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@vite-pwa/sveltekit": "2.0.4",
+    "tailwindcss": "4.3.5"
+  }
+}
