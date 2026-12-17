@@ -25,10 +25,10 @@
         class="mx-auto w-full max-w-2xl flex-1 px-6 py-8 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_h2]:text-headline-small [&_h2]:mt-10 [&_h2]:font-semibold [&_li]:mt-2 [&_p]:mt-3 [&_strong]:font-semibold [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-6 text-body-large"
     >
         <section
-            aria-label="In short"
+            aria-labelledby="in-short"
             class="bg-secondary-container text-on-secondary-container rounded-xl p-6 [&_p]:mt-0 [&_ul]:mt-2"
         >
-            <p class="text-title-large font-semibold">In short</p>
+            <h2 id="in-short" class="text-title-large! mt-0! font-semibold">In short</h2>
             {@render summary()}
         </section>
 

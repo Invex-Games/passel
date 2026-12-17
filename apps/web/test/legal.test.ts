@@ -42,6 +42,7 @@ describe('the privacy policy', () => {
 
     it('covers what is kept, by whom, for how long, and how to delete it', () => {
         expect(render(PrivacyPolicy).sections).toEqual([
+            'In short',
             'Who we are',
             'What we keep',
             'What we don’t do',
