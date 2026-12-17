@@ -53,3 +53,8 @@ The deploy user's `authorized_keys` line: only from Tailscale addresses, and onl
 ```
 from="100.64.0.0/10",command="/usr/local/bin/passel-deploy-gate",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDd6qW9SKlvwz044m7sPJ9KoSVf4GWxClifuPatWhFlL passel-ci-deploy
 ```
+
+## Progress
+
+- **17 December 2026:** steps 1a to 1d done. The keys are in the owner's password manager, and the deploy user is on the server with the key installed.
+- Steps 2 to 9: the click-by-click list, with every value, is [docs/setup/owner-checklist.md](../setup/owner-checklist.md).
