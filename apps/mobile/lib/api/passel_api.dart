@@ -1,0 +1,165 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'api_exception.dart';
+import 'items.dart';
+
+/// The parts of the Passel API the app uses (docs/api/openapi.yaml). Every method throws an
+/// [ApiException] when the request fails.
+abstract interface class PasselApi {
+  /// One page of the feed, newest first: the first page when [cursor] is null.
+  Future<ItemPage> listItems({String? cursor});
+
+  /// Sends a note, and answers with the stored item.
+  Future<Item> sendNote(String text);
+
+  /// Opens the live event stream and answers once the response's headers arrive, with its body. The
+  /// stream ends when the server closes it; cancelling the subscription aborts the request.
+  /// [lastEventId] goes in the `Last-Event-ID` header.
+  Future<Stream<List<int>>> openEvents({String? lastEventId});
+}
+
+/// The API over HTTP, with the development scheme's `Authorization: Dev <user>`.
+final class HttpPasselApi implements PasselApi {
+  HttpPasselApi({
+    required http.Client client,
+    required Uri baseUri,
+    required String devUser,
+  }) : _client = client,
+       _baseUri = baseUri,
+       _authorization = 'Dev $devUser';
+
+  final http.Client _client;
+  final Uri _baseUri;
+  final String _authorization;
+
+  Uri _uri(String path, [Map<String, String>? query]) => _baseUri.replace(
+    path: '${_baseUri.path.replaceAll(RegExp(r'/+$'), '')}$path',
+    queryParameters: query,
+  );
+
+  Map<String, String> get _headers => {
+    'Authorization': _authorization,
+    'Accept': 'application/json',
+  };
+
+  @override
+  Future<ItemPage> listItems({String? cursor}) async {
+    final response = await _send(
+      () => _client.get(
+        _uri('/api/items', cursor == null ? null : {'cursor': cursor}),
+        headers: _headers,
+      ),
+    );
+
+    return _decode(response, ItemPage.fromJson);
+  }
+
+  @override
+  Future<Item> sendNote(String text) async {
+    final response = await _send(
+      () => _client.post(
+        _uri('/api/items'),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'kind': 'note', 'text': text}),
+      ),
+    );
+
+    return _decode(
+      response,
+      (json) =>
+          Item.tryParse(json) ??
+          (throw const FormatException('The sent item is not a known kind')),
+    );
+  }
+
+  @override
+  Future<Stream<List<int>>> openEvents({String? lastEventId}) async {
+    final abort = Completer<void>();
+    final request =
+        http.AbortableRequest(
+            'GET',
+            _uri('/api/events'),
+            abortTrigger: abort.future,
+          )
+          ..headers.addAll({
+            'Authorization': _authorization,
+            'Accept': 'text/event-stream',
+            'Cache-Control': 'no-store',
+            if (lastEventId != null && lastEventId.isNotEmpty)
+              'Last-Event-ID': lastEventId,
+          });
+
+    void cancel() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
+    final http.StreamedResponse response;
+
+    try {
+      response = await _client.send(request);
+    } on http.ClientException catch (e) {
+      cancel();
+      throw ApiException.network(e.message);
+    }
+
+    if (response.statusCode != 200) {
+      final body = await response.stream.bytesToString().catchError((_) => '');
+      cancel();
+      throw ApiException.fromResponse(response.statusCode, body);
+    }
+
+    // Cancelling the subscription aborts the request, so a stream the app gives up on (a dead one,
+    // or the app closing) doesn't hold its connection open.
+    late final StreamController<List<int>> controller;
+    StreamSubscription<List<int>>? subscription;
+
+    controller = StreamController<List<int>>(
+      onListen: () {
+        subscription = response.stream.listen(
+          controller.add,
+          onError: (Object e, StackTrace s) => controller.addError(
+            e is http.ClientException ? ApiException.network(e.message) : e,
+            s,
+          ),
+          onDone: controller.close,
+        );
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () async {
+        cancel();
+        await subscription?.cancel();
+      },
+    );
+
+    return controller.stream;
+  }
+
+  static Future<http.Response> _send(
+    Future<http.Response> Function() request,
+  ) async {
+    try {
+      return await request();
+    } on http.ClientException catch (e) {
+      throw ApiException.network(e.message);
+    }
+  }
+
+  static T _decode<T>(http.Response response, T Function(Object? json) read) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException.fromResponse(response.statusCode, response.body);
+    }
+
+    try {
+      return read(jsonDecode(utf8.decode(response.bodyBytes)));
+    } on FormatException catch (e) {
+      throw ApiException(
+        status: response.statusCode,
+        message: 'Passel sent a response the app cannot read: ${e.message}',
+      );
+    }
+  }
+}

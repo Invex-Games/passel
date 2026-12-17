@@ -1,0 +1,429 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/api_exception.dart';
+import '../api/items.dart';
+import '../api/passel_api.dart';
+import '../api/sse.dart';
+import '../providers.dart';
+import 'feed_state.dart';
+
+/// The feed, kept live from the event stream, following docs/api/README.md ("Live events"):
+///
+/// - It never fetches the list on its own. It opens the stream, and fetches the first page when
+///   `resync` arrives, holding back the events that arrive meanwhile and applying them after.
+/// - Events win over older responses: a resync abandons an older-page fetch, a send's response
+///   across a resync doesn't add its item, and ids deleted while a response was in flight stay
+///   deleted.
+/// - Items are upserted by id and never sorted; new ones go on top.
+/// - It reconnects after the `retry:` delay plus up to 50% jitter, doubling after each failed
+///   attempt up to 60 seconds, sends `Last-Event-ID`, treats 45 seconds without a byte as a dead
+///   stream, and stops on a 401.
+final class FeedController extends Notifier<FeedState> {
+  /// A stream that sends no bytes for this long is dead.
+  static const silenceLimit = Duration(seconds: 45);
+
+  /// The reconnection delay until the server sends a `retry:`.
+  static const defaultRetry = Duration(seconds: 3);
+
+  /// The longest wait between reconnection attempts.
+  static const maxReconnectDelay = Duration(seconds: 60);
+
+  /// How many times an older-page fetch is tried before the feed shows it as failed.
+  static const olderPageAttempts = 3;
+
+  late PasselApi _api;
+  late Random _random;
+  bool _disposed = false;
+
+  // The stream
+  int _connection = 0;
+  StreamSubscription<SseMessage>? _subscription;
+  Timer? _silenceTimer;
+  Timer? _reconnectTimer;
+  Duration _retry = defaultRetry;
+  int _failedAttempts = 0;
+  String _lastEventId = '';
+
+  // Resyncing
+  int _generation = 0;
+  bool _resyncing = false;
+  List<_Change> _held = [];
+  Timer? _resyncRetryTimer;
+
+  // Ids deleted while each send or older-page fetch was in flight
+  final List<Set<String>> _deletedWhileInFlight = [];
+
+  @override
+  FeedState build() {
+    _api = ref.read(passelApiProvider);
+    _random = ref.read(randomProvider);
+    ref.onDispose(_dispose);
+    scheduleMicrotask(_connect);
+
+    return const FeedState();
+  }
+
+  /// Fetches the next, older page, if there is one and nothing else is fetching.
+  Future<void> loadOlder() async {
+    final cursor = state.nextCursor;
+
+    if (_disposed ||
+        cursor == null ||
+        state.loadingOlder ||
+        _resyncing ||
+        !state.firstPageLoaded) {
+      return;
+    }
+
+    final generation = _generation;
+    final deleted = <String>{};
+    _deletedWhileInFlight.add(deleted);
+    state = state.copyWith(loadingOlder: true, olderError: () => null);
+
+    try {
+      for (var attempt = 0; ; attempt++) {
+        try {
+          final page = await _api.listItems(cursor: cursor);
+
+          // A resync abandoned this fetch
+          if (_disposed || generation != _generation) return;
+
+          final items = List.of(state.items);
+
+          for (final item in page.items) {
+            if (deleted.contains(item.id)) continue;
+            final index = items.indexWhere((i) => i.id == item.id);
+            if (index >= 0) {
+              items[index] = item;
+            } else {
+              items.add(item);
+            }
+          }
+
+          state = state.copyWith(
+            items: items,
+            nextCursor: () => page.nextCursor,
+            loadingOlder: false,
+          );
+
+          return;
+        } on Object catch (e) {
+          if (_disposed || generation != _generation) return;
+
+          final error = e is ApiException ? e : ApiException.network('$e');
+
+          if (error.isUnauthorized) {
+            state = state.copyWith(loadingOlder: false);
+            _signedOut();
+            return;
+          }
+
+          if (!error.isTransient || attempt + 1 >= olderPageAttempts) {
+            state = state.copyWith(
+              loadingOlder: false,
+              olderError: () => error.message,
+            );
+            return;
+          }
+        }
+
+        await Future<void>.delayed(_backoff(attempt));
+
+        if (_disposed || generation != _generation) return;
+      }
+    } finally {
+      _deletedWhileInFlight.remove(deleted);
+    }
+  }
+
+  /// Sends a note. Never retried on its own: a failed send may still have been stored, so the
+  /// caller shows it as failed and lets the user send it again. Throws an [ApiException].
+  Future<Item> sendNote(String text) async {
+    final generation = _generation;
+    final deleted = <String>{};
+    _deletedWhileInFlight.add(deleted);
+
+    try {
+      final item = await _api.sendNote(text);
+
+      // Across a resync, the item comes with the resync's page or as `item-created` instead
+      if (!_disposed &&
+          generation == _generation &&
+          !deleted.contains(item.id)) {
+        _applyOrHold(_Created(item));
+      }
+
+      return item;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _signedOut();
+      rethrow;
+    } on Object catch (e) {
+      throw ApiException.network('$e');
+    } finally {
+      _deletedWhileInFlight.remove(deleted);
+    }
+  }
+
+  /// Opens the stream again after a 401, when the user asks to.
+  void reconnect() {
+    if (_disposed || state.stream != StreamStatus.signedOut) return;
+
+    _failedAttempts = 0;
+    state = state.copyWith(stream: StreamStatus.connecting);
+    _connect();
+  }
+
+  // ---- The stream ------------------------------------------------------------------------------
+
+  Future<void> _connect() async {
+    if (_disposed) return;
+
+    final connection = ++_connection;
+    _reconnectTimer?.cancel();
+
+    final Stream<List<int>> body;
+
+    try {
+      body = await _api.openEvents(
+        lastEventId: _lastEventId.isEmpty ? null : _lastEventId,
+      );
+    } on Object catch (e) {
+      if (_disposed || connection != _connection) return;
+
+      if (e is ApiException && e.isUnauthorized) {
+        _signedOut();
+        return;
+      }
+
+      _failedAttempts++;
+      _scheduleReconnect();
+      return;
+    }
+
+    if (_disposed || connection != _connection) {
+      unawaited(body.listen(null).cancel());
+      return;
+    }
+
+    _failedAttempts = 0;
+    state = state.copyWith(stream: StreamStatus.live);
+    _resetSilenceTimer(connection);
+
+    _subscription = body
+        .map((chunk) {
+          _resetSilenceTimer(connection);
+          return chunk;
+        })
+        .transform(const SseParser())
+        .listen(
+          _onMessage,
+          onError: (Object _) => _streamEnded(connection),
+          onDone: () => _streamEnded(connection),
+          cancelOnError: true,
+        );
+  }
+
+  void _resetSilenceTimer(int connection) {
+    _silenceTimer?.cancel();
+    _silenceTimer = Timer(silenceLimit, () {
+      if (connection != _connection) return;
+      _subscription?.cancel();
+      _streamEnded(connection);
+    });
+  }
+
+  void _streamEnded(int connection) {
+    if (_disposed || connection != _connection) return;
+
+    _silenceTimer?.cancel();
+    _subscription = null;
+    // Any later callback from the old stream is stale
+    _connection++;
+
+    state = state.copyWith(stream: StreamStatus.reconnecting);
+    _scheduleReconnect();
+  }
+
+  void _scheduleReconnect() {
+    if (state.stream != StreamStatus.connecting) {
+      state = state.copyWith(stream: StreamStatus.reconnecting);
+    }
+
+    var wait = _retry * pow(2, _failedAttempts).toInt();
+    if (wait > maxReconnectDelay) wait = maxReconnectDelay;
+
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(
+      wait + wait * (_random.nextDouble() * 0.5),
+      _connect,
+    );
+  }
+
+  void _signedOut() {
+    _connection++;
+    _subscription?.cancel();
+    _subscription = null;
+    _silenceTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _resyncRetryTimer?.cancel();
+    if (!_disposed) state = state.copyWith(stream: StreamStatus.signedOut);
+  }
+
+  void _onMessage(SseMessage message) {
+    if (_disposed) return;
+
+    switch (message) {
+      case SseRetry(:final delay):
+        _retry = delay;
+      case SseLastEventId(:final id):
+        _lastEventId = id;
+      case SseEvent(:final event, :final data, :final lastEventId):
+        _lastEventId = lastEventId;
+        _onEvent(event, data);
+    }
+  }
+
+  void _onEvent(String event, String data) {
+    switch (event) {
+      case 'resync':
+        _startResync();
+
+      case 'item-created':
+        final item = Item.tryParse(_tryDecode(data));
+        if (item != null) _applyOrHold(_Created(item));
+
+      case 'item-deleted':
+        if (_tryDecode(data) case {'id': final String id}) {
+          for (final deleted in _deletedWhileInFlight) {
+            deleted.add(id);
+          }
+          _applyOrHold(_Deleted(id));
+        }
+
+      default:
+      // `ping`, and event names this version doesn't know
+    }
+  }
+
+  static Object? _tryDecode(String data) {
+    try {
+      return jsonDecode(data);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  // ---- Resyncing -------------------------------------------------------------------------------
+
+  void _startResync() {
+    final generation = ++_generation;
+    _held = [];
+    _resyncing = true;
+    _resyncRetryTimer?.cancel();
+
+    // Any older-page fetch in flight is abandoned; older pages are fetched again as the user scrolls
+    if (state.loadingOlder || state.olderError != null) {
+      state = state.copyWith(loadingOlder: false, olderError: () => null);
+    }
+
+    _fetchFirstPage(generation, 0);
+  }
+
+  Future<void> _fetchFirstPage(int generation, int attempt) async {
+    final ItemPage page;
+
+    try {
+      page = await _api.listItems();
+    } on Object catch (e) {
+      if (_disposed || generation != _generation) return;
+
+      if (e is ApiException && e.isUnauthorized) {
+        _signedOut();
+        return;
+      }
+
+      _resyncRetryTimer = Timer(_backoff(attempt), () {
+        if (!_disposed && generation == _generation) {
+          _fetchFirstPage(generation, attempt + 1);
+        }
+      });
+      return;
+    }
+
+    if (_disposed || generation != _generation) return;
+
+    var items = List.of(page.items);
+    for (final change in _held) {
+      items = change.applyTo(items);
+    }
+
+    _held = [];
+    _resyncing = false;
+
+    state = state.copyWith(
+      items: items,
+      nextCursor: () => page.nextCursor,
+      firstPageLoaded: true,
+      loadingOlder: false,
+      olderError: () => null,
+    );
+  }
+
+  void _applyOrHold(_Change change) {
+    if (_resyncing) {
+      _held.add(change);
+    } else {
+      state = state.copyWith(items: change.applyTo(state.items));
+    }
+  }
+
+  /// The wait before retrying a failed `GET`: 1 second, doubling to at most 30, plus up to 50%.
+  Duration _backoff(int attempt) {
+    final base = Duration(seconds: min(30, 1 << min(attempt, 5)));
+    return base + base * (_random.nextDouble() * 0.5);
+  }
+
+  void _dispose() {
+    _disposed = true;
+    _connection++;
+    _subscription?.cancel();
+    _silenceTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _resyncRetryTimer?.cancel();
+  }
+}
+
+sealed class _Change {
+  List<Item> applyTo(List<Item> items);
+}
+
+/// `item-created`, or a send's response: replaces the item with the same id in place, or adds it on
+/// top.
+final class _Created implements _Change {
+  _Created(this.item);
+
+  final Item item;
+
+  @override
+  List<Item> applyTo(List<Item> items) {
+    final index = items.indexWhere((i) => i.id == item.id);
+
+    return index >= 0 ? (List.of(items)..[index] = item) : [item, ...items];
+  }
+}
+
+/// `item-deleted`: removes the item with that id, if the list has it.
+final class _Deleted implements _Change {
+  _Deleted(this.id);
+
+  final String id;
+
+  @override
+  List<Item> applyTo(List<Item> items) => items.any((i) => i.id == id)
+      ? items.where((i) => i.id != id).toList()
+      : items;
+}
