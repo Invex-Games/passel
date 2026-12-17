@@ -125,7 +125,9 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 404 | A malformed id, a missing item, or another user's item |
 | 413 | A request body over 1 MB |
 | 415 | A request body that isn't `application/json` |
-| 5xx | A server fault. Clients may retry with backoff |
+| 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
+
+**Retrying a send.** `POST /api/items` isn't idempotent yet ([Later](#later)): a send that fails with a 5xx, or with no response at all, may still have been stored. Clients don't retry it on their own. They show the send as failed and let the user send it again. If it was stored after all, it arrives as `item-created`, or with the next `resync`, and the user can delete the copy. A `DELETE` is safe to retry, because a 404 counts as success.
 
 ## Ordering and paging
 
@@ -141,7 +143,8 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 
 ### Reading the stream
 
-- **With `fetch`, not `EventSource`.** The stream needs the `Authorization` header, which `EventSource` can't send. The web app and the extension read the response body with `fetch` and parse the frames themselves; the extension does so in its service worker. The Android app uses Dart's `http` client in the same way.
+- **With `fetch`, not `EventSource`.** The stream needs the `Authorization` header, which `EventSource` can't send. The web app and the extension read the response body with `fetch` and parse the frames themselves. The Android app uses Dart's `http` client in the same way.
+- **In the extension, an open page holds the stream,** not the service worker. Chrome stops a Manifest V3 service worker after about 30 seconds without extension events, and the bytes of an open `fetch` stream don't count as activity. So the side panel or popup opens the stream while it is open, and starts from `resync` each time it opens. With no extension page open, the extension has no live stream; push notifications cover that case later ([Later](#later)).
 - **The parser follows the specification's rules:**
   - Lines end in LF, CR or CRLF.
   - `event:`, `data:`, `id:` and `retry:` are fields.
@@ -178,6 +181,14 @@ A client never fetches the list on its own and then opens the stream, which woul
 6. **If the stream drops during the fetch,** let the fetch finish and apply it as above. The new stream's own `resync` fetches the page again.
 
 Older pages that the user scrolled to are dropped on a `resync` and fetched again as they scroll.
+
+### Responses that arrive late
+
+Other responses can also arrive after events that change the same items. The rules for them are the same as for a resync fetch: events win over older responses.
+
+- **Deleted ids:** a client remembers the ids that `item-deleted` removed while a send or an older-page fetch was in flight. When the response arrives, it leaves out any item with one of those ids. A send's response for an item already deleted adds nothing.
+- **Older pages:** a `resync` abandons any older-page fetch in flight, and its result is discarded.
+- **Duplicates:** a send's response or an older page that holds an item the list already has replaces it in place, rather than adding a second copy.
 
 ### Event ids and reconnecting
 
