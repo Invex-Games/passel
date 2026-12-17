@@ -10,7 +10,7 @@ internal static class LocalTools
 {
     /// <summary>
     ///     Call after <c>WithNpm</c>. Runs the resource's npm from the tools directory (<c>PASSEL_TOOLS_DIR</c>,
-    ///     resolved as Atom resolves it, or <c>.tools</c> in the repository) with that directory's tools first on its
+    ///     relative to the repository root, where the bootstrap runs, or <c>.tools</c> in the repository) with that directory's tools first on its
     ///     PATH, so npm's scripts get the pinned Node too. When setup installed nothing there (the tools on the PATH
     ///     were already the pinned versions), the resource is left as it is.
     /// </summary>
@@ -50,7 +50,7 @@ internal static class LocalTools
         var repositoryRoot = Path.GetFullPath(Path.Join(appHostDirectory, "..", ".."));
 
         var toolsDirectory = Environment.GetEnvironmentVariable("PASSEL_TOOLS_DIR") is { Length: > 0 } configured
-            ? Path.GetFullPath(configured)
+            ? Path.GetFullPath(configured, repositoryRoot)
             : Path.Join(repositoryRoot, ".tools");
 
         var pathsFile = Path.Join(toolsDirectory, "paths.txt");
