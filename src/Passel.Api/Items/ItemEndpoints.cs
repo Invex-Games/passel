@@ -186,12 +186,23 @@ public static class ItemEndpoints
         var chunk = new byte[16 * 1024];
         int read;
 
-        while ((read = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+        try
         {
-            if (buffer.Length + read > MaxRequestBodyBytes)
-                return (null, TooLarge());
+            while ((read = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                if (buffer.Length + read > MaxRequestBodyBytes)
+                    return (null, TooLarge());
 
-            buffer.Write(chunk, 0, read);
+                buffer.Write(chunk, 0, read);
+            }
+        }
+        // The server refused the body itself: malformed chunked framing (400), or its own size limit (413)
+        catch (BadHttpRequestException ex)
+        {
+            return (null,
+                ex.StatusCode == StatusCodes.Status413RequestEntityTooLarge
+                    ? TooLarge()
+                    : Unreadable());
         }
 
         try

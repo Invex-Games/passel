@@ -2,10 +2,11 @@
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-// PostgreSQL 18, as in production. The data volume keeps items across runs.
+// PostgreSQL 18, as in production. The data volume keeps items across runs. Aspire names it after this checkout,
+// so two checkouts on one machine each get their own database.
 var postgres = builder.AddPostgres("postgres")
     .WithImageTag("18")
-    .WithDataVolume("passel-postgres-18");
+    .WithDataVolume();
 
 var database = postgres.AddDatabase("passel");
 

@@ -94,12 +94,21 @@ public sealed class EventHub(ILogger<EventHub> logger)
     {
         public Guid UserId { get; } = userId;
 
+        private readonly CancellationTokenSource _overflowed = new();
+
         public ChannelReader<ServerEvent> Reader => channel.Reader;
+
+        /// <summary>
+        ///     Cancelled when the stream falls behind. Its events are stale by then, so the stream must end at once,
+        ///     even in the middle of a write, rather than drain them.
+        /// </summary>
+        public CancellationToken Overflowed => _overflowed.Token;
 
         public void Dispose()
         {
             channel.Writer.TryComplete();
             hub.Remove(this);
+            _overflowed.Dispose();
         }
 
         internal void Offer(ServerEvent serverEvent)
@@ -109,8 +118,19 @@ public sealed class EventHub(ILogger<EventHub> logger)
 
             // Full (the client is too slow) or already complete. Closing the stream makes the client reconnect and
             // start again from a resync, so nothing is lost.
-            if (channel.Writer.TryComplete())
-                hub._logger.LogWarning("Closed an event stream of user {UserId} that fell behind", UserId);
+            if (!channel.Writer.TryComplete())
+                return;
+
+            hub._logger.LogWarning("Closed an event stream of user {UserId} that fell behind", UserId);
+
+            try
+            {
+                _overflowed.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The stream has already ended
+            }
         }
 
         internal void Complete() => channel.Writer.TryComplete();

@@ -29,6 +29,9 @@ public sealed class ItemNotificationListener(
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ProbeInterval = TimeSpan.FromSeconds(30);
 
+    /// <summary>Queued after a reconnect: not a payload PostgreSQL can send, since a payload is never empty.</summary>
+    private const string ResyncAll = "";
+
     private readonly Channel<string> _payloads = Channel.CreateUnbounded<string>(new()
     {
         SingleReader = true,
@@ -115,7 +118,9 @@ public sealed class ItemNotificationListener(
                 {
                     _connection = await Connect(cancellationToken);
                     logger.LogInformation("Listening for item changes again; resyncing every open stream");
-                    hub.PublishToAll(ServerEvent.Resync);
+                    // Through the dispatcher, so a change it is still handling from before the outage can't be
+                    // announced after the resync
+                    _payloads.Writer.TryWrite(ResyncAll);
                 }
 
                 backoff = TimeSpan.FromSeconds(1);
@@ -186,6 +191,13 @@ public sealed class ItemNotificationListener(
 
     private async Task Handle(string payload, CancellationToken cancellationToken)
     {
+        if (payload == ResyncAll)
+        {
+            hub.PublishToAll(ServerEvent.Resync);
+
+            return;
+        }
+
         if (ItemNotification.Parse(payload) is not { } notification)
         {
             logger.LogWarning("Ignored a malformed item notification");

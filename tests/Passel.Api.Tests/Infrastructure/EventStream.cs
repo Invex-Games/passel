@@ -39,9 +39,18 @@ internal sealed class EventStream : IAsyncDisposable
     /// <summary>The next event, skipping pings unless <paramref name="includePings" />.</summary>
     public async Task<SseEvent> Next(bool includePings = false, TimeSpan? timeout = null)
     {
+        // One deadline for the whole call: skipped pings must not restart it
+        var limit = timeout ?? TimeSpan.FromSeconds(10);
+        var until = DateTime.UtcNow + limit;
+
         while (true)
         {
-            var next = await NextFrame(timeout ?? TimeSpan.FromSeconds(10));
+            var left = until - DateTime.UtcNow;
+
+            if (left <= TimeSpan.Zero)
+                throw new TimeoutException($"No event within {limit}");
+
+            var next = await NextFrame(left);
 
             if (next.Name != "ping" || includePings)
                 return next;

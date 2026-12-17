@@ -182,6 +182,31 @@ public sealed class ItemTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task A_body_with_malformed_chunked_framing_gets_400_not_500()
+    {
+        // HttpClient can't send broken framing, so write the request to the socket by hand
+        var address = fixture.Api.CreateClient().BaseAddress!;
+        using var tcp = new System.Net.Sockets.TcpClient();
+        await tcp.ConnectAsync(address.Host, address.Port, Ct);
+        await using var stream = tcp.GetStream();
+
+        var request = "POST /api/items HTTP/1.1\r\n" +
+                      $"Host: {address.Authority}\r\n" +
+                      $"Authorization: Dev {Users.New()}\r\n" +
+                      "Content-Type: application/json\r\n" +
+                      "Transfer-Encoding: chunked\r\n" +
+                      "Connection: close\r\n\r\n" +
+                      "zz\r\n{}\r\n0\r\n\r\n";
+
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(request), Ct);
+
+        using var reader = new StreamReader(stream, Encoding.ASCII);
+        var statusLine = await reader.ReadLineAsync(Ct);
+
+        Assert.Equal("HTTP/1.1 400 Bad Request", statusLine);
+    }
+
+    [Fact]
     public async Task A_charset_other_than_UTF_8_gets_415()
     {
         using var client = fixture.Api.CreateClient(Users.New());

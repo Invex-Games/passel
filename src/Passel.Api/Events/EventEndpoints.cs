@@ -34,7 +34,8 @@ public static class EventEndpoints
         // always starts with resync.
         using var subscription = hub.Subscribe(context.User.UserId());
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
-            lifetime.ApplicationStopping);
+            lifetime.ApplicationStopping,
+            subscription.Overflowed);
 
         var response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;
@@ -66,7 +67,7 @@ public static class EventEndpoints
                     continue;
                 }
 
-                // Completed: the server is stopping, or this stream fell behind. The client reconnects.
+                // Completed: the stream ended. The client reconnects.
                 if (!more)
                     return;
 
@@ -76,7 +77,7 @@ public static class EventEndpoints
         }
         catch (OperationCanceledException) when (ended.IsCancellationRequested)
         {
-            // The client left, or the server is stopping
+            // The client left, the server is stopping, or the stream fell behind
         }
     }
 

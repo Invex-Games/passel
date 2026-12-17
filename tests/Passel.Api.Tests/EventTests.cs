@@ -116,14 +116,15 @@ public sealed class EventTests(ApiFixture fixture)
             ids.Add((await sent.ReadJson()).GetProperty("id").GetString()!);
         }
 
-        await client.DeleteAsync($"/api/items/{ids[2]}", Ct);
-
         foreach (var id in ids)
         {
             var created = await stream.Next();
             Assert.Equal("item-created", created.Name);
             Assert.Equal(id, JsonDocument.Parse(created.Data).RootElement.GetProperty("id").GetString());
         }
+
+        // Only now: the listener skips a creation whose item is already gone, so deleting earlier would race it
+        await client.DeleteAsync($"/api/items/{ids[2]}", Ct);
 
         var deleted = await stream.Next();
         Assert.Equal("item-deleted", deleted.Name);
