@@ -52,9 +52,24 @@ dotnet atom --help
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 
-`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The generated GitHub workflows arrive in milestone 3.
+`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes.
 
 `TestMobile` and `BuildMobile` use the pinned Flutter and install nothing either, and skip when `PASSEL_SETUP_MOBILE=0`. [apps/mobile/README.md](apps/mobile/README.md) covers running the app.
+
+## CI
+
+The GitHub workflows in `.github/workflows/` are generated from the Atom build definition (`Workflows` in `_atom/IBuild.cs`, shared steps in `_atom/Ci.cs`). Never edit them by hand.
+
+| Workflow | Runs on | Jobs |
+|-|-|-|
+| `Validate` | Every pull request into `main`; a newer commit cancels the run it supersedes | `BuildApi`, `TestApi`, `BuildWeb`, `TestWeb`, `TestMobile` and `BuildMobile`, in parallel, each on its own `ubuntu-24.04` runner |
+| `Build` | Every push to `main` | The same jobs |
+
+Each job checks out, sets up .NET from `global.json`, runs `bash eng/bootstrap.sh --headless` and then its target. The jobs without Flutter set `PASSEL_SETUP_MOBILE=0`. `BuildMobile` adds a JDK; the runner image has the Android SDK. The workflow token has no permissions, and the workflows never use `pull_request_target`. Every action is pinned to a full commit SHA in `_atom/Ci.cs`.
+
+- **Regenerating:** any `dotnet atom` run without `--headless` regenerates the workflows; `dotnet atom Gen` does only that. Commit them with the change to `_atom/`.
+- **The stale check:** a run with `--headless`, as every CI step is, fails with "One or more workflows are out of date" when the committed workflows differ from what the definition generates. The bootstrap gets `--headless` in CI for that reason: without it, `SetupDevEnvironment` would regenerate them on the runner first.
+- **Line endings:** on Windows the generator writes CRLF; git stores LF (`.gitattributes`), and the check ignores line endings.
 
 ## Running everything
 
@@ -77,7 +92,8 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 
 | Path | What it holds |
 |-|-|
-| `_atom/` | The Atom build project: targets in `Targets/`, shared helpers in `Helpers/` |
+| `_atom/` | The Atom build project: targets in `Targets/`, shared helpers in `Helpers/`, the workflows in `IBuild.cs` and `Ci.cs` |
+| `.github/workflows/` | The GitHub workflows, generated from `_atom/` |
 | `eng/` | The bootstraps, and the Vite configuration that serves the docs site (`npm run docs`) |
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
@@ -111,7 +127,7 @@ Start the stub API, in memory, and then either client:
 ## Conventions
 
 - **Commits:** conventional-commit messages (`feat:`, `fix:`, `chore:`, `docs:`, `build:`), which GitVersion reads (`GitVersion.yml`).
-- **How work lands:** every change is a draft pull request to `main` on `Invex-Games/passel`, which only the owner merges ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)). Until milestone 3 generates the workflows there is no CI, so each pull request says which Atom targets it ran locally.
+- **How work lands:** every change is a draft pull request to `main` on `Invex-Games/passel`, which only the owner merges ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)). CI runs every build and test target on each pull request ([CI](#ci)); a pull request also says what it ran locally that CI can't, such as the Android emulator or the end-to-end check.
 - **Line endings:** LF everywhere (`.gitattributes`). `eng/bootstrap.sh` is committed as executable; after changing it on Windows, run `git update-index --chmod=+x eng/bootstrap.sh`.
 - **No secrets to build or test.** Targets run with nothing configured.
 - **When to stop and ask the owner:** a decision that isn't recorded in `docs/decisions/`, an owner-only step, or anything irreversible or outward-facing. Do everything else, and verify it.

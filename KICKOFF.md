@@ -163,7 +163,7 @@ A .NET SDK is not on the list: the bootstrap installs the one `global.json` name
 | This machine | `eng/bootstrap.ps1` | Docker Desktop must be running. The Android emulator and device runs happen here, and so does the fallback release APK build |
 | GitHub Codespaces, and dev containers in VS Code or Rider | `.devcontainer/devcontainer.json` ([Dev container](#dev-container)) | Check locally with `npx @devcontainers/cli up --workspace-folder .` |
 | Claude Code cloud sessions | The cloud environment's setup script runs `bash eng/bootstrap.sh`. A `SessionStart` hook in the repo's `.claude/settings.json` does the per-session part | [Cloud sessions](#claude-code-cloud-sessions) |
-| GitHub Actions | The workflows Atom generates set up the .NET SDK from `global.json` and Node from `.node-version`, then run the Atom target | Not run inside the dev container: building the image on every run is slower, and Atom on the runner is enough |
+| GitHub Actions | The workflows Atom generates set up the .NET SDK from `global.json`, run `bash eng/bootstrap.sh --headless` and then the Atom target ([AGENTS.md](AGENTS.md#ci)) | Not run inside the dev container: building the image on every run is slower, and Atom on the runner is enough |
 
 ### Getting tools onto the PATH
 
@@ -231,7 +231,7 @@ Decided by the owner on 27 November 2026: **GitHub's variables and secrets now, 
 - **Public values are variables, not secrets.** The Google client ids and the Firebase app options are examples.
 - **The server's own secrets never go through CI:** the database passwords, the Sqids alphabet and the FCM credential. They stay in the server's root-only `.env` and in Compose secrets. Key Vault wouldn't help there, since the server would need a credential to read the vault.
 - **Pulling images.** GHCR packages are private when first published, whatever the repository's visibility. Either make them public, or add a `read:packages` pull token to the server's secrets.
-- **Forks get nothing.** GitHub withholds secrets from `pull_request` workflows triggered from forks, so CI there runs on public values alone ([What makes a target portable](#what-makes-a-target-portable)). The workflows never use `pull_request_target`, which does get secrets. Check the YAML Atom generates for that in milestone 3.
+- **Forks get nothing.** GitHub withholds secrets from `pull_request` workflows triggered from forks, so CI there runs on public values alone ([What makes a target portable](#what-makes-a-target-portable)). The workflows never use `pull_request_target`, which does get secrets. Checked in milestone 3: the generated workflows use only `pull_request`, `push` and `workflow_dispatch`.
 - **Every secret is a named Atom parameter.**
   - The generated workflows map the environment secrets onto those names.
   - Local release builds read them from .NET user secrets on the `_atom` project (Atom's `IDotnetUserSecrets`). Atom reads `appsettings.Development.json` only when the environment is Development, so that file isn't the place.
@@ -330,7 +330,7 @@ Before milestone 2: **the decision session and the owner-only steps.**
    - **Done when:** `aspire run` starts everything, and a note sent from any of the web app, the extension (loaded unpacked) and the app on the emulator appears live on the other two.
    - **Also:** work out the brand seed as a hex value ([Design](#design)). Add `README.md` and a `docs/` site.
 3. **CI, the repository and the deploy.**
-   - Generate the workflows from Atom. The repository was already pushed in milestone 2 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)).
+   - Generate the workflows from Atom. The repository was already pushed in milestone 2 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)). **Done** on 18 December 2026: every pull request and every push to `main` builds and tests everything ([CI](AGENTS.md#ci)).
    - Deploy to the owner's server, with a new deploy user and gate, and the Caddy site blocks back in place.
    - Publish the privacy policy at `passel.link/privacy`.
 4. **The cloud environment's setup script,** with Testcontainers confirmed there.

@@ -4,7 +4,7 @@ Passel sends links, notes and files between your own devices. Send something fro
 
 Passel is one service, run by its owner at `passel.link` for at most 100 users. This repository holds all of it: the API, the web app, the Chrome extension and the Android app. It is MIT licensed ([License](#license)).
 
-**Status:** milestone 2 is done. A thin version of the whole product runs on one machine, and a note sent from any client appears live on the others. Sign-in is a development stand-in for now; Google sign-in, files, push notifications, CI and the deploy come next.
+**Status:** milestone 2 is done. A thin version of the whole product runs on one machine, and a note sent from any client appears live on the others. CI builds and tests every part on each pull request. Sign-in is a development stand-in for now; Google sign-in, files, push notifications and the deploy come next.
 
 ## Set up
 

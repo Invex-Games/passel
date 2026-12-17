@@ -8,7 +8,7 @@ Passel is one service, run by its owner at `passel.link`, for at most 100 users.
 
 Milestone 2 is done: a thin version of the whole product runs on one machine. `aspire run` starts PostgreSQL, the API, the web app and the extension's dev build, and the Android app runs on the emulator. A note sent from any of the three clients appears live on the other two ([the check](end-to-end-check.md)).
 
-Sign-in is a development stand-in (`Authorization: Dev <user>`). Google sign-in, files, push notifications, CI and the deploy come in later milestones.
+CI builds and tests every part on each pull request and each push to `main`. Sign-in is a development stand-in (`Authorization: Dev <user>`). Google sign-in, files, push notifications and the deploy come in later milestones.
 
 ## The parts
 
