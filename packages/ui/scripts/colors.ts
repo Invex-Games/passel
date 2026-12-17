@@ -8,6 +8,7 @@ import {
     Hct,
     hexFromArgb,
     MaterialDynamicColors,
+    SchemeExpressive,
     SchemeTonalSpot,
     SchemeVibrant,
 } from '@material/material-color-utilities';
@@ -21,6 +22,7 @@ export const camelCase = (name: string): string => name.replace(/_([a-z])/g, (_,
 
 const variants = {
     vibrant: SchemeVibrant,
+    expressive: SchemeExpressive,
     tonalSpot: SchemeTonalSpot,
 } as const;
 
