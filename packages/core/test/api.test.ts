@@ -195,6 +195,14 @@ describe('ApiClient', () => {
         expect(new TextDecoder().decode(bytes)).toBe('\u4E8B\u4EF617');
     });
 
+    it('drops trailing slashes from the base address, quickly even for a long run of them', () => {
+        expect(new ApiClient({ baseUrl: 'https://passel.link//' }).baseUrl).toBe('https://passel.link');
+        expect(new ApiClient({ baseUrl: '/' }).baseUrl).toBe('');
+        const started = performance.now();
+        expect(new ApiClient({ baseUrl: 'x' + '/'.repeat(100_000) + 'y' }).baseUrl).toHaveLength(100_002);
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
     it('stops waiting to retry when aborted', async () => {
         const fakeFetch = async () => new Response(null, { status: 503 });
         const api = new ApiClient({ baseUrl: origin, fetch: fakeFetch, retryDelays: [60_000] });

@@ -92,7 +92,7 @@ export class ApiClient {
     readonly #retryDelays: readonly number[];
 
     constructor(options: ApiClientOptions = {}) {
-        this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
+        this.baseUrl = trimTrailingSlashes(options.baseUrl ?? '');
         this.user = options.user ?? defaultDevUser;
         const f = options.fetch ?? globalThis.fetch;
         // Called unbound, the browser's fetch throws "Illegal invocation".
@@ -226,4 +226,11 @@ async function readProblem(response: Response): Promise<Problem | null> {
  */
 export function headerBytes(value: string): string {
     return String.fromCharCode(...new TextEncoder().encode(value));
+}
+
+/** Drops the slashes at the end, in linear time (a `/\/+$/` regex backtracks on a long run of slashes). */
+function trimTrailingSlashes(url: string): string {
+    let end = url.length;
+    while (end > 0 && url[end - 1] === '/') end--;
+    return url.slice(0, end);
 }
