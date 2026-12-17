@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(bash eng/bootstrap.sh)",
+      "Bash(bash eng/bootstrap.sh *)",
+      "PowerShell(eng/bootstrap.ps1)",
+      "PowerShell(eng/bootstrap.ps1 *)",
+      "PowerShell(./eng/bootstrap.ps1)",
+      "PowerShell(./eng/bootstrap.ps1 *)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File eng/bootstrap.ps1)",
+      "PowerShell(pwsh -NoProfile -File eng/bootstrap.ps1)",
+
+      "Bash(dotnet)",
+      "Bash(dotnet *)",
+      "PowerShell(dotnet)",
+      "PowerShell(dotnet *)",
+
+      "Bash(aspire *)",
+      "PowerShell(aspire *)",
+
+      "Bash(npm *)",
+      "PowerShell(npm *)",
+      "Bash(npx *)",
+      "PowerShell(npx *)",
+
+      "Bash(flutter *)",
+      "PowerShell(flutter *)",
+      "Bash(dart *)",
+      "PowerShell(dart *)",
+
+      "Bash(adb *)",
+      "PowerShell(adb *)",
+
+      "Bash(docker *)",
+      "PowerShell(docker *)",
+
+      "Bash(git *)",
+      "PowerShell(git *)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "PowerShell(git push *)",
+      "Bash(npm publish *)",
+      "PowerShell(npm publish *)",
+      "Bash(dotnet nuget push *)",
+      "PowerShell(dotnet nuget push *)"
+    ]
+  }
+}

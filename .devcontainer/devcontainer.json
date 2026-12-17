@@ -1,0 +1,35 @@
+// Passel's dev container, for GitHub Codespaces and dev containers in VS Code or Rider.
+// The bootstrap (eng/bootstrap.sh) installs every pinned tool, so the versions match the repository's pins; nothing
+// here installs .NET, Node or Flutter. On a Windows machine, open it with "Clone Repository in Container Volume",
+// not on the Windows checkout, so Linux and Windows node_modules don't overwrite each other.
+{
+  "name": "Passel",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "remoteUser": "vscode",
+
+  // Tools live outside the checkout
+  "containerEnv": {
+    "PASSEL_TOOLS_DIR": "/opt/passel-tools"
+  },
+  "remoteEnv": {
+    "PATH": "/opt/passel-tools/node/bin:/opt/passel-tools/flutter/bin:/home/vscode/.dotnet:/home/vscode/.dotnet/tools:/home/vscode/.local/bin:${containerEnv:PATH}",
+    "DOTNET_ROOT": "/home/vscode/.dotnet",
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "DISABLE_AUTOUPDATER": "1"
+  },
+
+  // Claude Code's sign-in and settings survive a rebuild
+  "mounts": [
+    "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+  ],
+
+  // The tools directory and the new volume start owned by root
+  "onCreateCommand": "sudo mkdir -p /opt/passel-tools && sudo chown -R vscode:vscode /opt/passel-tools /home/vscode/.claude",
+
+  // Claude Code from Anthropic's native installer, at a pinned version (KICKOFF.md, Versions)
+  "postCreateCommand": "bash eng/bootstrap.sh && curl -fsSL https://claude.ai/install.sh | bash -s 2.1.332"
+}

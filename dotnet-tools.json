@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "invex.atom.tool": {
+      "version": "5.3.1",
+      "commands": [
+        "atom"
+      ],
+      "rollForward": false
+    },
+    "aspire.cli": {
+      "version": "17.0.0",
+      "commands": [
+        "aspire"
+      ],
+      "rollForward": false
+    }
+  }
+}

@@ -1,0 +1,68 @@
+# Passel: notes for agents
+
+Passel sends links, notes and files between your own devices. Until milestone 4 is done, [KICKOFF.md](KICKOFF.md) is the brief: what Passel is, the stack, the plan and the milestones. Read it before starting work. Decisions are recorded in [docs/decisions/](docs/decisions/).
+
+## Set up
+
+One bootstrap sets up any machine. It installs the .NET SDK that `global.json` names if none satisfies it, restores the .NET tools, and runs `dotnet atom SetupDevEnvironment`. Running it again changes nothing.
+
+| Host | Command |
+|-|-|
+| Linux, macOS, dev container, cloud session | `bash eng/bootstrap.sh` |
+| Windows (PowerShell 5.1 or 7) | `powershell -NoProfile -ExecutionPolicy Bypass -File eng/bootstrap.ps1` |
+
+`SetupDevEnvironment` uses a Node, npm or Flutter already on the `PATH` only when it is exactly the pinned version. Otherwise it installs its own copy into the tools directory, and never changes a global install. It ends with a report of every tool's version, and fails if one is wrong.
+
+| Environment variable | Effect |
+|-|-|
+| `PASSEL_TOOLS_DIR` | Where tools are installed. The default is `.tools/` in the repository, which git ignores |
+| `PASSEL_SETUP_MOBILE=0` | Skips Flutter and `flutter pub get` |
+| `DOTNET_INSTALL_DIR` | Where the bootstrap installs the .NET SDK when it needs to. The default is `~/.dotnet` |
+
+The bootstrap prints the line that puts installed tools on your `PATH`. The list of directories is in `paths.txt` in the tools directory.
+
+### Where each version is pinned
+
+| Tool | Pinned in |
+|-|-|
+| .NET SDK | `global.json` |
+| Atom, the Aspire CLI | `dotnet-tools.json` |
+| Atom's packages | `Directory.Packages.props` |
+| Node | `.node-version` |
+| npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`) |
+| Claude Code in the dev container | `.devcontainer/devcontainer.json` |
+
+## Run targets
+
+Every build, test and setup step is an Atom target in `_atom/`, run the same way locally and in CI:
+
+```
+dotnet atom <Target>
+dotnet atom --help
+```
+
+| Target | What it does |
+|-|-|
+| `SetupDevEnvironment` | Installs the pinned Node, npm and Flutter where needed, restores npm and pub packages once they exist, and reports versions |
+
+The API, the apps, their build and test targets, and the generated GitHub workflows arrive in milestones 2 and 3.
+
+## Layout
+
+| Path | What it holds |
+|-|-|
+| `_atom/` | The Atom build project: targets in `Targets/`, shared helpers in `Helpers/` |
+| `eng/` | The bootstraps |
+| `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
+| `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
+| `docs/decisions/` | Decision records, and the decision agenda |
+| `resources/` | Icons, and the banner and icon sources |
+
+## Conventions
+
+- **Commits:** conventional-commit messages (`feat:`, `fix:`, `chore:`, `docs:`, `build:`), which GitVersion reads (`GitVersion.yml`).
+- **How work lands:** until the repository has a remote, commit straight to `main`. From milestone 3, every change is a draft pull request to `main`, which only the owner merges.
+- **Line endings:** LF everywhere (`.gitattributes`). `eng/bootstrap.sh` is committed as executable; after changing it on Windows, run `git update-index --chmod=+x eng/bootstrap.sh`.
+- **No secrets to build or test.** Targets run with nothing configured.
+- **When to stop and ask the owner:** a decision that isn't recorded in `docs/decisions/`, an owner-only step, or anything irreversible or outward-facing. Do everything else, and verify it.
+- **GitVersion** can't read a worktree's `.git` file, so run version-dependent targets from a normal clone.

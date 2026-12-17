@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Sets up a machine to build and test Passel. Run it from anywhere, as `bash eng/bootstrap.sh`; running it again
+# changes nothing. eng/bootstrap.ps1 is its Windows twin.
+#
+#  1. Installs the .NET SDK that global.json names into ~/.dotnet, when no installed SDK satisfies it.
+#  2. Restores the repository's .NET tools (Atom and the Aspire CLI).
+#  3. Runs `dotnet atom SetupDevEnvironment`, which installs the pinned Node, npm and Flutter into
+#     $PASSEL_TOOLS_DIR (default: .tools/ in the repository) where needed, and reports every tool's version.
+#  4. Makes those tools reachable on the PATH.
+#
+# Environment:
+#   PASSEL_TOOLS_DIR      where tools are installed (default: <repo>/.tools)
+#   PASSEL_SETUP_MOBILE   0 skips Flutter
+#   DOTNET_INSTALL_DIR    where the .NET SDK is installed when one is needed (default: ~/.dotnet)
+#
+# Extra arguments are passed on to `dotnet atom SetupDevEnvironment`.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export DOTNET_NOLOGO=1
+export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+
+log() { printf '\n==> %s\n' "$*"; }
+
+# ---- 1. The .NET SDK ---------------------------------------------------------------------------------------------
+
+sdk_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' global.json | head -n 1)"
+dotnet_home="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"
+dotnet_dir=""
+
+# `dotnet --version` fails in this directory when no installed SDK satisfies global.json
+sdk_ok() { [ -x "$1" ] && "$1" --version >/dev/null 2>&1; }
+
+if command -v dotnet >/dev/null 2>&1 && sdk_ok "$(command -v dotnet)"; then
+    log ".NET SDK $(dotnet --version) satisfies global.json ($(command -v dotnet))"
+elif sdk_ok "$dotnet_home/dotnet"; then
+    dotnet_dir="$dotnet_home"
+    log ".NET SDK $("$dotnet_home/dotnet" --version) satisfies global.json ($dotnet_home)"
+else
+    log "Installing .NET SDK $sdk_version into $dotnet_home"
+    installer="$(mktemp)"
+    curl -fsSL --retry 3 https://dot.net/v1/dotnet-install.sh -o "$installer"
+    bash "$installer" --version "$sdk_version" --install-dir "$dotnet_home" --no-path
+    rm -f "$installer"
+    dotnet_dir="$dotnet_home"
+fi
+
+if [ -n "$dotnet_dir" ]; then
+    export DOTNET_ROOT="$dotnet_dir"
+    export PATH="$dotnet_dir:$PATH"
+fi
+
+# ---- 2. .NET tools -----------------------------------------------------------------------------------------------
+
+log "Restoring .NET tools"
+dotnet tool restore
+
+# ---- 3. Node, npm, Flutter and packages --------------------------------------------------------------------------
+
+log "Running SetupDevEnvironment"
+dotnet atom SetupDevEnvironment "$@"
+
+# ---- 4. The PATH -------------------------------------------------------------------------------------------------
+
+tools_dir="${PASSEL_TOOLS_DIR:-$root/.tools}"
+path_dirs=()
+[ -n "$dotnet_dir" ] && path_dirs+=("$dotnet_dir")
+if [ -f "$tools_dir/paths.txt" ]; then
+    while IFS= read -r dir; do
+        [ -n "$dir" ] && path_dirs+=("$dir")
+    done <"$tools_dir/paths.txt"
+fi
+
+# Only the directories that aren't on the PATH already
+missing=()
+for dir in "${path_dirs[@]}"; do
+    case ":$PATH:" in
+        *":$dir:"*) ;;
+        *) missing+=("$dir") ;;
+    esac
+done
+# A directory added above for this script's own use still counts as missing for the caller
+[ -n "$dotnet_dir" ] && missing=("$dotnet_dir" "${missing[@]}")
+path_line=""
+for dir in "${missing[@]}"; do
+    case ":$path_line:" in *":$dir:"*) ;; *) path_line="${path_line:+$path_line:}$dir" ;; esac
+done
+
+if [ -z "$path_line" ]; then
+    log "Every tool is already on the PATH"
+elif [ -n "${GITHUB_PATH:-}" ]; then
+    # SetupDevEnvironment has already added its tools; actions/setup-dotnet provides .NET
+    log "GitHub Actions: tools are on \$GITHUB_PATH"
+elif [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ -w /usr/local/bin ]; then
+    log "Claude Code cloud: linking the tools into /usr/local/bin"
+    for dir in "${missing[@]}"; do
+        for tool in dotnet node npm npx flutter dart; do
+            [ -x "$dir/$tool" ] && ln -sf "$dir/$tool" "/usr/local/bin/$tool"
+        done
+    done
+    if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$dotnet_dir" ]; then
+        grep -qxF "export DOTNET_ROOT=\"$dotnet_dir\"" "$CLAUDE_ENV_FILE" 2>/dev/null ||
+            echo "export DOTNET_ROOT=\"$dotnet_dir\"" >>"$CLAUDE_ENV_FILE"
+    fi
+elif [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+    log "Claude Code: adding the tools to \$CLAUDE_ENV_FILE"
+    line="export PATH=\"$path_line:\$PATH\""
+    grep -qxF "$line" "$CLAUDE_ENV_FILE" 2>/dev/null || echo "$line" >>"$CLAUDE_ENV_FILE"
+    if [ -n "$dotnet_dir" ]; then
+        grep -qxF "export DOTNET_ROOT=\"$dotnet_dir\"" "$CLAUDE_ENV_FILE" 2>/dev/null ||
+            echo "export DOTNET_ROOT=\"$dotnet_dir\"" >>"$CLAUDE_ENV_FILE"
+    fi
+else
+    log "Add the tools to your PATH, in your shell profile or this shell:"
+    echo "  export PATH=\"$path_line:\$PATH\""
+    [ -n "$dotnet_dir" ] && echo "  export DOTNET_ROOT=\"$dotnet_dir\""
+fi
+
+log "Bootstrap complete"
