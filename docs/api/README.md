@@ -188,6 +188,7 @@ Other responses can also arrive after events that change the same items. The rul
 
 - **Deleted ids:** a client remembers the ids that `item-deleted` removed while a send or an older-page fetch was in flight. When the response arrives, it leaves out any item with one of those ids. A send's response for an item already deleted adds nothing.
 - **Older pages:** a `resync` abandons any older-page fetch in flight, and its result is discarded.
+- **Sends across a resync:** when a `resync` arrives while a send is in flight, that send's response no longer adds its item to the list. It still tells the user whether the send succeeded. The item is in the resync's page if it was stored before the page was read, and arrives as `item-created` if it was stored after, so nothing is lost. An item deleted while the stream was down then stays deleted.
 - **Duplicates:** a send's response or an older page that holds an item the list already has replaces it in place, rather than adding a second copy.
 
 ### Event ids and reconnecting
