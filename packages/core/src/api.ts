@@ -143,7 +143,11 @@ export class ApiClient {
         const headers: Record<string, string> = { Accept: 'text/event-stream' };
         if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;
         const response = await this.#once('/api/events', { headers, signal: options.signal });
-        if (!response.body) throw new ApiError(0, null, 'The event stream has no body');
+        const type = response.headers.get('Content-Type') ?? '';
+        if (!response.body || !type.toLowerCase().startsWith('text/event-stream')) {
+            await response.body?.cancel().catch(() => {});
+            throw new ApiError(0, null, 'The event stream is not text/event-stream');
+        }
         return response;
     }
 

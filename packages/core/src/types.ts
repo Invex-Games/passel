@@ -59,7 +59,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseItem(value: unknown): Item | undefined {
     if (!isRecord(value)) return undefined;
     const { kind, id, createdAt } = value;
-    if (typeof id !== 'string' || typeof createdAt !== 'string') return undefined;
+    if (typeof id !== 'string' || typeof createdAt !== 'string' || Number.isNaN(Date.parse(createdAt))) return undefined;
 
     if (kind === 'note') {
         const { text } = value;

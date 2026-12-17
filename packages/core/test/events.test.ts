@@ -99,6 +99,19 @@ describe('EventStream', () => {
         stream.stop();
     });
 
+    it('backs off from a 200 that is not an event stream', async () => {
+        const { fake, stream, states, connections } = connect();
+        fake.intercept = (request) => (isStream(request) ? new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } }) : undefined);
+        stream.start();
+        await tick();
+        expect(states).not.toContain('open');
+        await tick(5999);
+        expect(connections()).toBe(1);
+        await tick(1);
+        expect(connections()).toBe(2);
+        stream.stop();
+    });
+
     it('treats 45 s without bytes as a dead stream', async () => {
         const { fake, stream, connections } = connect();
         stream.start();

@@ -139,6 +139,11 @@ export class EventStream {
                 if (error instanceof ApiError && error.isUnauthorized) return 'unauthorized';
                 return 'failed';
             }
+            // Stopped while the headers were arriving: this run is over, and its state must not overwrite a new one.
+            if (attempt.signal.aborted) {
+                await response.body?.cancel().catch(() => {});
+                return 'failed';
+            }
 
             this.#setState('open');
             const parser = new SseParser({

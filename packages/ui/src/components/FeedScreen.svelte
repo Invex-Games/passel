@@ -43,6 +43,11 @@
         return () => store.stop();
     });
 
+    async function loadOlder(): Promise<void> {
+        await store.loadOlder();
+        if (store.state.error) message = "Couldn't load older items. Try again in a moment.";
+    }
+
     async function send(text: string): Promise<boolean> {
         const result = await store.send({ kind: 'note', text });
         if (result.ok) return true;
@@ -91,7 +96,7 @@
             </ol>
             {#if current.nextCursor}
                 <div class="flex justify-center py-2">
-                    <Button variant="tonal" disabled={current.loadingOlder} onclick={() => store.loadOlder()}>
+                    <Button variant="tonal" disabled={current.loadingOlder} onclick={loadOlder}>
                         {current.loadingOlder ? 'Loading…' : 'Load older'}
                     </Button>
                 </div>

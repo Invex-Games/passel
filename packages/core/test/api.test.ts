@@ -45,12 +45,13 @@ describe('ApiClient', () => {
         expect(third.nextCursor).toBeNull();
     });
 
-    it('skips items of a kind it does not know', async () => {
+    it('skips items of a kind it does not know, and items it cannot read', async () => {
         const api = new ApiClient({
             fetch: async () =>
                 Response.json({
                     items: [
                         { kind: 'file', id: 'f1', createdAt: '2026-12-17T10:15:30.123Z', name: 'a.pdf' },
+                        { kind: 'note', id: 'n1', createdAt: 'not a time', text: 'unreadable' },
                         { kind: 'link', id: 'l1', createdAt: '2026-12-17T10:15:30.123Z', url: 'https://example.com/', title: null, extra: 1 },
                     ],
                     nextCursor: null,
