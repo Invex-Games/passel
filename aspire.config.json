@@ -1,0 +1,5 @@
+{
+  "appHost": {
+    "path": "src/Passel.AppHost/Passel.AppHost.csproj"
+  }
+}

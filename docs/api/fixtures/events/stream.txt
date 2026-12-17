@@ -1,0 +1,13 @@
+retry: 3000
+event: resync
+data: {}
+
+event: item-created
+data: {"kind":"note","id":"x7Kp2mQ9vR4tL8wN3bZ6cHf","createdAt":"2026-12-17T10:15:30.123Z","text":"Pick up milk"}
+
+event: item-deleted
+data: {"id":"x7Kp2mQ9vR4tL8wN3bZ6cHf"}
+
+event: ping
+data: {}
+

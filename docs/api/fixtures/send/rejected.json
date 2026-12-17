@@ -1,0 +1,24 @@
+{
+  "cases": [
+    { "name": "an empty note", "body": { "kind": "note", "text": "" }, "status": 400, "errors": ["text"] },
+    { "name": "a whitespace-only note", "body": { "kind": "note", "text": " \t\n " }, "status": 400, "errors": ["text"] },
+    { "name": "a note without text", "body": { "kind": "note" }, "status": 400, "errors": ["text"] },
+    { "name": "a null note", "body": { "kind": "note", "text": null }, "status": 400, "errors": ["text"] },
+    { "name": "a relative URL", "body": { "kind": "link", "url": "/article" }, "status": 400, "errors": ["url"] },
+    { "name": "an ftp URL", "body": { "kind": "link", "url": "ftp://example.com/file" }, "status": 400, "errors": ["url"] },
+    { "name": "a javascript URL", "body": { "kind": "link", "url": "javascript:alert(1)" }, "status": 400, "errors": ["url"] },
+    { "name": "a URL with surrounding whitespace", "body": { "kind": "link", "url": " https://example.com/" }, "status": 400, "errors": ["url"] },
+    { "name": "a link without a URL", "body": { "kind": "link", "title": "No URL" }, "status": 400, "errors": ["url"] },
+    { "name": "an empty title", "body": { "kind": "link", "url": "https://example.com/", "title": "" }, "status": 400, "errors": ["title"] },
+    { "name": "a whitespace-only title", "body": { "kind": "link", "url": "https://example.com/", "title": "   " }, "status": 400, "errors": ["title"] },
+    { "name": "a bad URL and a bad title", "body": { "kind": "link", "url": "example.com", "title": " " }, "status": 400, "errors": ["url", "title"] },
+    { "name": "no kind", "body": { "text": "Pick up milk" }, "status": 400 },
+    { "name": "an unknown kind", "body": { "kind": "file", "name": "photo.jpg" }, "status": 400 },
+    { "name": "a kind in the wrong case", "body": { "kind": "Note", "text": "Pick up milk" }, "status": 400 },
+    { "name": "malformed JSON", "rawBody": "{\"kind\": \"note\", \"text\": ", "status": 400 },
+    { "name": "a JSON array", "rawBody": "[]", "status": 400 },
+    { "name": "JSON null", "rawBody": "null", "status": 400 },
+    { "name": "a plain-text body", "rawBody": "Pick up milk", "contentType": "text/plain", "status": 415 },
+    { "name": "no content type", "rawBody": "{\"kind\":\"note\",\"text\":\"Pick up milk\"}", "contentType": null, "status": 415 }
+  ]
+}
