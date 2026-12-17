@@ -398,6 +398,8 @@ The parcel store interface and configuration from the environment are not enough
 
 - **GitVersion and worktrees.** GitVersion 6, which Atom uses, can't read a worktree's `.git` file. Run version-dependent Atom targets from a normal clone.
 - **Atom's workflow generator** writes CRLF on Windows. `git checkout -- .github` undoes the noise.
+- **Node's Linux builds need `libatomic.so.1`,** which a bare `ubuntu:24.04` lacks (the devcontainers base image has it). `bootstrap.sh` installs `libatomic1` when it is missing, as root or through passwordless sudo.
+- **`npm.cmd` on Windows isn't a reliable version source.** It hands over to an npm in the user's global prefix when it finds one, and finds it under Windows PowerShell but not under PowerShell 7. `SetupDevEnvironment` reads the version from the npm package inside the Node directory instead. On this machine that means the global Node, which bundles npm 11.20.0, isn't used, and the pinned Node goes into `.tools/node`.
 
 **Milestone 2:**
 
