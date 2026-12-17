@@ -64,7 +64,7 @@ Anything else, Claude does and verifies itself.
 **How work lands:**
 
 - **Until there is a remote,** commit straight to `main` with conventional-commit messages.
-- **From milestone 3,** every change is a draft pull request to `main`, which only the owner merges.
+- **From milestone 2,** every change is a draft pull request to `main`, which only the owner merges. The repository was pushed at the start of milestone 2, not milestone 3 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)).
 
 **Permissions:** a shared `.claude/settings.json` in the repository allows the routine commands, so a session isn't stopped by prompts for everyday work. Those are the Atom targets, `dotnet`, `npm`, `flutter`, `adb`, `docker` and `git`. Rules are per tool, and sessions on this machine use both shells, so list each command twice: as a `Bash(...)` rule and as a `PowerShell(...)` rule.
 
@@ -328,7 +328,7 @@ Before milestone 2: **the decision session and the owner-only steps.**
    - **Done when:** `aspire run` starts everything, and a note sent from any of the web app, the extension (loaded unpacked) and the app on the emulator appears live on the other two.
    - **Also:** work out the brand seed as a hex value ([Design](#design)). Add `README.md` and a `docs/` site.
 3. **CI, the repository and the deploy.**
-   - Generate the workflows from Atom, and push to the new GitHub repository. From here, changes are draft pull requests.
+   - Generate the workflows from Atom. The repository was already pushed in milestone 2 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)).
    - Deploy to the owner's server, with a new deploy user and gate, and the Caddy site blocks back in place.
    - Publish the privacy policy at `passel.link/privacy`.
 4. **The cloud environment's setup script,** with Testcontainers confirmed there.

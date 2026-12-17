@@ -61,7 +61,7 @@ The API, the apps, their build and test targets, and the generated GitHub workfl
 ## Conventions
 
 - **Commits:** conventional-commit messages (`feat:`, `fix:`, `chore:`, `docs:`, `build:`), which GitVersion reads (`GitVersion.yml`).
-- **How work lands:** until the repository has a remote, commit straight to `main`. From milestone 3, every change is a draft pull request to `main`, which only the owner merges.
+- **How work lands:** every change is a draft pull request to `main` on `Invex-Games/passel`, which only the owner merges ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)). Until milestone 3 generates the workflows there is no CI, so each pull request says which Atom targets it ran locally.
 - **Line endings:** LF everywhere (`.gitattributes`). `eng/bootstrap.sh` is committed as executable; after changing it on Windows, run `git update-index --chmod=+x eng/bootstrap.sh`.
 - **No secrets to build or test.** Targets run with nothing configured.
 - **When to stop and ask the owner:** a decision that isn't recorded in `docs/decisions/`, an owner-only step, or anything irreversible or outward-facing. Do everything else, and verify it.
