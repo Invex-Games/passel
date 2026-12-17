@@ -20,3 +20,4 @@ Visibility sets the deploy gate. On GitHub Free, a public repository gets enviro
 - The server's own secrets never go through CI, so publishing the code exposes none of them.
 - Workflows never use `pull_request_target`; forks run CI on public values only.
 - Add `LICENSE` (MIT) with the first push in milestone 3.
+- **18 December 2026:** the repository was pushed early, in milestone 2 ([0015](0015-pull-requests-from-milestone-2.md)), without a license file, so `LICENSE` (MIT, copyright Invex Games) was added afterwards in its own pull request.
