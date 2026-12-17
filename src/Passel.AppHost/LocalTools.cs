@@ -10,9 +10,9 @@ internal static class LocalTools
 {
     /// <summary>
     ///     Call after <c>WithNpm</c>. Runs the resource's npm from the tools directory (<c>PASSEL_TOOLS_DIR</c>,
-    ///     relative to the repository root, where the bootstrap runs, or <c>.tools</c> in the repository) with that directory's tools first on its
-    ///     PATH, so npm's scripts get the pinned Node too. When setup installed nothing there (the tools on the PATH
-    ///     were already the pinned versions), the resource is left as it is.
+    ///     relative to the repository root, where the bootstrap runs, or <c>.tools</c> in the repository) with that
+    ///     directory's tools first on its PATH, so npm's scripts get the pinned Node too. When setup installed nothing
+    ///     there (the tools on the PATH were already the pinned versions), the resource is left as it is.
     /// </summary>
     public static IResourceBuilder<T> WithPinnedNode<T>(this IResourceBuilder<T> resource, string appHostDirectory)
         where T : JavaScriptAppResource
