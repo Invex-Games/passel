@@ -1,0 +1,39 @@
+column mt_doc_item.data jsonb not null
+column mt_doc_item.id uuid not null
+column mt_doc_item.mt_dotnet_type character varying
+column mt_doc_item.mt_last_modified timestamp with time zone
+column mt_doc_item.mt_version uuid not null
+column mt_doc_item.user_id uuid
+column mt_doc_user.data jsonb not null
+column mt_doc_user.dev_name character varying
+column mt_doc_user.id uuid not null
+column mt_doc_user.mt_dotnet_type character varying
+column mt_doc_user.mt_last_modified timestamp with time zone
+column mt_doc_user.mt_version uuid not null
+function mt_grams_array(words text, use_unaccent boolean) returns text[]
+function mt_grams_query(text, use_unaccent boolean) returns tsquery
+function mt_grams_vector(text, use_unaccent boolean) returns tsvector
+function mt_immutable_date(value text) returns date
+function mt_immutable_time(value text) returns time without time zone
+function mt_immutable_timestamp(value text) returns timestamp without time zone
+function mt_immutable_timestamptz(value text) returns timestamp with time zone
+function mt_jsonb_append(jsonb, text[], jsonb, boolean, jsonb) returns jsonb
+function mt_jsonb_append_key_value(jsonb, text[], jsonb, boolean) returns jsonb
+function mt_jsonb_copy(jsonb, text[], text[]) returns jsonb
+function mt_jsonb_duplicate(jsonb, text[], jsonb) returns jsonb
+function mt_jsonb_fix_null_parent(jsonb, text[]) returns jsonb
+function mt_jsonb_increment(jsonb, text[], numeric) returns jsonb
+function mt_jsonb_insert(jsonb, text[], jsonb, integer, boolean, jsonb) returns jsonb
+function mt_jsonb_move(jsonb, text[], text) returns jsonb
+function mt_jsonb_patch(jsonb, jsonb) returns jsonb
+function mt_jsonb_path_to_array(text, character) returns text[]
+function mt_jsonb_remove(jsonb, text[], jsonb) returns jsonb
+function mt_jsonb_remove_key(jsonb, text[], text) returns jsonb
+function mt_safe_unaccent(use_unaccent boolean, word text) returns text
+index mt_doc_item.mt_doc_item_idx_user_id: CREATE INDEX mt_doc_item_idx_user_id ON passel.mt_doc_item USING btree (user_id)
+index mt_doc_item.mt_doc_item_idx_user_idid: CREATE INDEX mt_doc_item_idx_user_idid ON passel.mt_doc_item USING btree (user_id, id)
+index mt_doc_item.pkey_mt_doc_item_id: CREATE UNIQUE INDEX pkey_mt_doc_item_id ON passel.mt_doc_item USING btree (id)
+index mt_doc_user.mt_doc_user_idx_dev_name: CREATE UNIQUE INDEX mt_doc_user_idx_dev_name ON passel.mt_doc_user USING btree (dev_name)
+index mt_doc_user.pkey_mt_doc_user_id: CREATE UNIQUE INDEX pkey_mt_doc_user_id ON passel.mt_doc_user USING btree (id)
+table mt_doc_item
+table mt_doc_user

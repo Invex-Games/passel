@@ -1,6 +1,7 @@
 - [Passel](/)
 - [Running Passel locally](/running-locally.md)
 - [The end-to-end check](/end-to-end-check.md)
+- [The database schema](/database.md)
 - [The API contract](/api/README.md)
   - [Fixtures](/api/fixtures/README.md)
 - [Decisions](/decisions/README.md)
