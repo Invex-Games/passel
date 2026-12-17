@@ -57,4 +57,6 @@ from="100.64.0.0/10",command="/usr/local/bin/passel-deploy-gate",restrict ssh-ed
 ## Progress
 
 - **17 December 2026:** steps 1a to 1d done. The keys are in the owner's password manager with an offline copy and a copy at a secure onsite location, and the deploy user is on the server with the key installed.
+- **17 December 2026:** step 2 done by Claude with the GitHub CLI, apart from the three secrets, which the owner sets. The empty public repository `Invex-Games/passel` (created 26 November 2026) is used. Its Actions settings are: a read-only token, and approval required for all outside contributors. The `production` environment has the owner as required reviewer, with self-review allowed, for branch `main` and tags `v*`. Variables `ANDROID_KEY_ALIAS` and `DEPLOY_USER` are set.
+- **Step 6:** the owner already has a Play developer account, **Invex Games**, so only the Chrome Web Store account is new.
 - Steps 2 to 9: the click-by-click list, with every value, is [docs/setup/owner-checklist.md](../setup/owner-checklist.md).
