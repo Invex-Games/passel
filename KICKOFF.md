@@ -107,11 +107,11 @@ The frontends are **bold, and lean hard into Material You**: Material 3 at its e
 A quiet neutral UI with an accent colour is the wrong result.
 
 - **Colour:**
-  - **The seed** is the brand colour, taken from the Passel icon in `resources/`. Work it out once, in milestone 2, from `icon-512.png` with the colour utilities' quantiser and scorer, and record it here as a hex value.
+  - **The seed** is the brand colour, taken from the Passel icon in `resources/`. Work it out once, in milestone 2, from `icon-512.png` with the colour utilities' quantiser and scorer, and record it here as a hex value. **Worked out:** `#00AAFF`, by `packages/ui/scripts/derive-seed.ts`, which a test runs again.
   - **Where each client gets its colours:**
     - On Android 12 and later, the app takes its colours from the wallpaper (dynamic colour, through `dynamic_color`), with the brand palette as the fallback.
     - The web app and the extension always use the brand palette. Browsers can't read the wallpaper, and the owner decided against syncing the phone's palette to them.
-  - **The palette.** `@material/material-color-utilities` turns the seed into the full set of Material 3 colour roles (primary, secondary and tertiary, their containers, and the surface levels), for light and dark. Compute the roles once, in `packages/ui`, with one scheme variant.
+  - **The palette.** `@material/material-color-utilities` turns the seed into the full set of Material 3 colour roles (primary, secondary and tertiary, their containers, and the surface levels), for light and dark. Compute the roles once, in `packages/ui`, with one scheme variant: **Vibrant, on the 2025 colour spec**, which keeps the brand blue as the primary container and tints the surfaces (the 2021 spec's surfaces are close to grey). Both are one constant in `packages/ui/src/tokens/seed.ts`.
     - **On the web** they become CSS custom properties. Tailwind v4's `@theme` maps its utilities to them, so components say `bg-primary-container` and never a raw colour.
     - **For the app** the same computed roles are written into the generated Dart theme. Don't recompute them with Dart's own colour library, which is a separate implementation and can drift.
 - **One source of tokens.** `packages/ui` holds the tokens as data: the seed, the computed colour roles, the type scale, the shape scale and the motion. The web's CSS and the app's generated Dart theme both come from it.
@@ -278,6 +278,8 @@ Checked on 26 and 27 November 2026. Check again if the start slips by weeks.
 | Roboto Flex | `@fontsource-variable/roboto-flex` 5.3.0 | `packages/ui` `dependencies` |
 | Flutter Material | `material_ui` 1.11.1 and `dynamic_color` 2.1.0 (pub.dev) | the app's `pubspec.yaml` |
 | vitest | 5.1.2 | workspace `devDependencies` |
+| `@types/node` | 26.6.12 | workspace `devDependencies` |
+| pngjs | 7.0.0, with `@types/pngjs` 6.0.5, for the seed script | `packages/ui` `devDependencies` |
 | jsdom | 31.0.1 | workspace `devDependencies` |
 
 ## Milestones
