@@ -29,3 +29,27 @@ Some steps need the owner's accounts, money or identity. They are done in one go
 
 - Steps 8 and 9 come from 0010 and 0009.
 - Milestone 2 starts once these are done.
+
+## Generated identifiers
+
+Generated on 17 December 2026 (steps 1b to 1d). These are public values; the private keys and passwords are only in the owner's password manager and offline copy.
+
+| Value | |
+|-|-|
+| Extension id | `eianfkdfjnjfaampejhlkkhmepenfban` |
+| Android release key alias | `passel-release` |
+| Android release key SHA-1 | `B2:FC:E7:8E:E2:D5:7C:81:ED:00:70:2A:93:6F:C7:E1:B3:85:D4:58` |
+| Android release key SHA-256 | `87:7A:59:6D:82:08:91:73:D7:CA:19:48:CB:6A:6F:24:BB:FD:2E:26:C3:FE:4C:60:BC:EA:CD:38:05:B8:0B:4A` |
+| SSH deploy public key | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDd6qW9SKlvwz044m7sPJ9KoSVf4GWxClifuPatWhFlL passel-ci-deploy` |
+
+The extension manifest `key` (the public key, base64 DER), which fixes the id above:
+
+```
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7rJ47UjfvYMSoQo1QkZxjKQI0UKAWfKy2WOmYdZLrW0yg0BzM2nggTFTFFV/01mVBzwUz/zZOtU9T9n6luLK43aaN+KDT0UO6hljJuDjm7zWqKP2tKxnrajIxanduLr9QN6oo/71bWh0p3DTLIDfRGZDwzphZr6EoH/OSP/Lpr8dZdLQ4OAYzZtmr1IUHZg3D19mVBidXlF0rX2JRy6G5qysO6b61l8NZTCNyq6N4SOJ9cPMacNib8xllkmMR6uxtdrwc6GpAsLmD8hBRFXzAM2poFtb8L/tNGP8uxtIStaOohgSMKISNjH1qqKfHnWG//i/Dz5wg8C8RzXXCnUHbwIDAQAB
+```
+
+The deploy user's `authorized_keys` line: only from Tailscale addresses, and only the gate command, which milestone 3 installs at `/usr/local/bin/passel-deploy-gate`. Until then, the key can do nothing.
+
+```
+from="100.64.0.0/10",command="/usr/local/bin/passel-deploy-gate",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDd6qW9SKlvwz044m7sPJ9KoSVf4GWxClifuPatWhFlL passel-ci-deploy
+```
