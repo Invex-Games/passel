@@ -9,7 +9,7 @@
     "dev": "vite dev",
     "build": "svelte-kit sync && svelte-check --fail-on-warnings && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "svelte-kit sync && vitest run"
   },
   "dependencies": {
     "@passel/core": "0.0.0",
