@@ -25,6 +25,28 @@ export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 
 log() { printf '\n==> %s\n' "$*"; }
 
+# ---- 0. System libraries -----------------------------------------------------------------------------------------
+
+# Node's Linux builds need libatomic.so.1, which a bare ubuntu:24.04 doesn't have (the devcontainers base image does)
+if [ "$(uname -s)" = "Linux" ] && ! ldconfig -p 2>/dev/null | grep -q 'libatomic\.so\.1'; then
+    if command -v apt-get >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then
+            sudo_cmd=()
+        elif sudo -n true 2>/dev/null; then
+            sudo_cmd=(sudo -n)
+        else
+            echo "libatomic1 is missing and this user can't install it: run 'sudo apt-get install -y libatomic1'" >&2
+            exit 1
+        fi
+        log "Installing libatomic1, which Node needs"
+        "${sudo_cmd[@]}" apt-get install -y -qq libatomic1 >/dev/null ||
+            { "${sudo_cmd[@]}" apt-get update -qq && "${sudo_cmd[@]}" apt-get install -y -qq libatomic1 >/dev/null; }
+    else
+        echo "libatomic.so.1 is missing: install it with your package manager (Node needs it)" >&2
+        exit 1
+    fi
+fi
+
 # ---- 1. The .NET SDK ---------------------------------------------------------------------------------------------
 
 sdk_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' global.json | head -n 1)"

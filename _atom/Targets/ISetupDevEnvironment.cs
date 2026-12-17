@@ -154,9 +154,27 @@ internal interface ISetupDevEnvironment : IDevToolsHelper
 
         var npm = NpmIn(binDirectory);
 
-        var npmVersion = File.Exists(npm)
-            ? await TryGetOutput(npm, ["--version"], PathWith(binDirectory), cancellationToken)
-            : null;
+        // The npm installed into this Node, read from its package.json. Asking npm.cmd isn't reliable on Windows:
+        // it hands over to an npm in the user's global prefix when there is one, and whether it finds that prefix
+        // differs between Windows PowerShell and PowerShell 7.
+        var npmPackage = IsWindows
+            ? Path.Combine(binDirectory, "node_modules", "npm", "package.json")
+            : Path.Combine(binDirectory, "..", "lib", "node_modules", "npm", "package.json");
+
+        string? npmVersion = null;
+
+        if (File.Exists(npmPackage))
+        {
+            using var package = JsonDocument.Parse(await File.ReadAllTextAsync(npmPackage, cancellationToken));
+
+            npmVersion = package.RootElement.TryGetProperty("version", out var v)
+                ? v.GetString()
+                : null;
+        }
+        else if (File.Exists(npm))
+        {
+            npmVersion = await TryGetOutput(npm, ["--version"], PathWith(binDirectory), cancellationToken);
+        }
 
         return new(binDirectory, version, npmVersion, "");
     }
