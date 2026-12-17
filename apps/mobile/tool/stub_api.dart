@@ -2,12 +2,12 @@
 // docs/api: the development scheme, items with keyset paging, and the event stream starting with
 // `resync`. Items live in memory only.
 //
-//   dart run tool/stub_api.dart [--port 5000] [--seed 0]
+//   dart run tool/stub_api.dart [--port 5080] [--seed 0]
 //
 // The emulator reaches it at http://10.0.2.2:<port>. Send from another "device" with curl:
 //
 //   curl -H "Authorization: Dev dev" -H "Content-Type: application/json" \
-//        -d '{"kind":"note","text":"Hello"}' http://localhost:5000/api/items
+//        -d '{"kind":"note","text":"Hello"}' http://localhost:5080/api/items
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -36,7 +36,7 @@ final _users = <String, _User>{};
 var _sequence = 0;
 
 Future<void> main(List<String> args) async {
-  final port = int.parse(_option(args, '--port') ?? '5000');
+  final port = int.parse(_option(args, '--port') ?? '5080');
   final seed = int.parse(_option(args, '--seed') ?? '0');
 
   for (var i = 1; i <= seed; i++) {

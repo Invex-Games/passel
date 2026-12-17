@@ -7,11 +7,11 @@ import 'api/passel_api.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
 
-/// The API's origin, a build value: `--dart-define=PASSEL_API_URL=http://10.0.2.2:5000`. The default
-/// is the emulator's address for the host, on the port the contract's local server example uses.
+/// The API's origin, a build value: `--dart-define=PASSEL_API_URL=http://10.0.2.2:5080`. The default
+/// is the emulator's address for the host, on the API's fixed port under Aspire (5080).
 const apiUrl = String.fromEnvironment(
   'PASSEL_API_URL',
-  defaultValue: 'http://10.0.2.2:5000',
+  defaultValue: 'http://10.0.2.2:5080',
 );
 
 /// The development user, a build value: `--dart-define=PASSEL_DEV_USER=dev`. With nothing configured,
