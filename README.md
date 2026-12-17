@@ -61,4 +61,4 @@ Every build and test step is an Atom target, run the same way locally and in CI:
 
 ## License
 
-MIT ([decision 0002](docs/decisions/0002-repository.md)). The `LICENSE` file comes in milestone 3.
+MIT, copyright Invex Games: see [LICENSE](LICENSE) and [decision 0002](docs/decisions/0002-repository.md).
