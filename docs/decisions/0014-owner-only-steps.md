@@ -56,5 +56,5 @@ from="100.64.0.0/10",command="/usr/local/bin/passel-deploy-gate",restrict ssh-ed
 
 ## Progress
 
-- **17 December 2026:** steps 1a to 1d done. The keys are in the owner's password manager with an offline copy, the working copy is deleted, and the deploy user is on the server with the key installed.
+- **17 December 2026:** steps 1a to 1d done. The keys are in the owner's password manager with an offline copy and a copy at a secure onsite location, and the deploy user is on the server with the key installed.
 - Steps 2 to 9: the click-by-click list, with every value, is [docs/setup/owner-checklist.md](../setup/owner-checklist.md).
