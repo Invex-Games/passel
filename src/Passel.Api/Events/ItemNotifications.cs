@@ -1,0 +1,44 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Marten;
+
+namespace Passel.Api.Events;
+
+/// <summary>
+///     The PostgreSQL notification sent, inside the transaction that changes an item, on
+///     <see cref="Channel" />. It carries ids only: a <c>NOTIFY</c> payload is limited to about 8,000 bytes, and a
+///     note can be far longer, so the listener loads a created item itself.
+/// </summary>
+public sealed record ItemNotification(
+    [property: JsonPropertyName("t")] string Type,
+    [property: JsonPropertyName("u")] Guid UserId,
+    [property: JsonPropertyName("i")] Guid ItemId)
+{
+    public const string Channel = "passel_items";
+    public const string Created = "created";
+    public const string Deleted = "deleted";
+
+    public string ToJson() => JsonSerializer.Serialize(this);
+
+    public static ItemNotification? Parse(string payload)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ItemNotification>(payload);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
+
+public static class ItemNotificationSessionExtensions
+{
+    /// <summary>
+    ///     Queues the notification in the session's transaction, so listeners hear of the change only once it is
+    ///     committed, and never of one that was rolled back.
+    /// </summary>
+    public static void QueueNotification(this IDocumentSession session, ItemNotification notification) =>
+        session.QueueSqlCommand("select pg_notify(?, ?)", ItemNotification.Channel, notification.ToJson());
+}

@@ -1,0 +1,219 @@
+using System.Text.Json;
+using System.Threading.Channels;
+using Marten;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using Passel.Api.Ids;
+using Passel.Api.Items;
+using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
+
+namespace Passel.Api.Events;
+
+/// <summary>
+///     Holds one PostgreSQL connection that <c>LISTEN</c>s on <see cref="ItemNotification.Channel" />, and turns each
+///     notification into an event on the owner's open streams. Notifications are handled one at a time, in the order
+///     PostgreSQL delivers them, which is commit order.
+/// </summary>
+/// <remarks>
+///     Every API instance hears every change, so streams work with more than one instance. If the connection drops,
+///     notifications sent meanwhile are lost, so after reconnecting every open stream gets a <c>resync</c>.
+/// </remarks>
+public sealed class ItemNotificationListener(
+    NpgsqlDataSource dataSource,
+    IDocumentStore store,
+    EventHub hub,
+    PublicIds ids,
+    IOptions<JsonOptions> jsonOptions,
+    ILogger<ItemNotificationListener> logger) : IHostedService, IAsyncDisposable
+{
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ProbeInterval = TimeSpan.FromSeconds(30);
+
+    private readonly Channel<string> _payloads = Channel.CreateUnbounded<string>(new()
+    {
+        SingleReader = true,
+        SingleWriter = true,
+    });
+
+    private readonly CancellationTokenSource _stopping = new();
+    private NpgsqlConnection? _connection;
+    private Task? _listening;
+    private Task? _dispatching;
+
+    /// <summary>
+    ///     Starts listening before the API serves requests, so a stream opened at once misses nothing. If the database
+    ///     isn't reachable yet, it keeps trying in the background instead of failing the start.
+    /// </summary>
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            _connection = await Connect(cancellationToken);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            logger.LogWarning(ex, "Could not listen for item changes yet; retrying in the background");
+        }
+
+        _listening = Listen(_stopping.Token);
+        _dispatching = Dispatch(_stopping.Token);
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await _stopping.CancelAsync();
+
+        foreach (var task in new[] { _listening, _dispatching })
+            if (task is not null)
+                await task.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stopping.Dispose();
+
+        if (_connection is not null)
+            await _connection.DisposeAsync();
+    }
+
+    private async Task<NpgsqlConnection> Connect(CancellationToken cancellationToken)
+    {
+        var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+
+        try
+        {
+            connection.Notification += (_, e) => _payloads.Writer.TryWrite(e.Payload);
+
+            await using var listen = new NpgsqlCommand($"LISTEN {ItemNotification.Channel}", connection);
+            await listen.ExecuteNonQueryAsync(cancellationToken);
+
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+
+            throw;
+        }
+    }
+
+    private async Task Listen(CancellationToken cancellationToken)
+    {
+        var backoff = TimeSpan.FromSeconds(1);
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (_connection is null)
+                {
+                    _connection = await Connect(cancellationToken);
+                    logger.LogInformation("Listening for item changes again; resyncing every open stream");
+                    hub.PublishToAll(ServerEvent.Resync);
+                }
+
+                backoff = TimeSpan.FromSeconds(1);
+
+                // Notifications arrive through the Notification event while this waits. A quiet connection is
+                // probed now and then, so one that died without a word is noticed and replaced.
+                while (true)
+                    if (!await _connection.WaitAsync(ProbeInterval, cancellationToken))
+                    {
+                        await using var probe = new NpgsqlCommand("select 1", _connection);
+                        await probe.ExecuteScalarAsync(cancellationToken);
+                    }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Lost the connection that listens for item changes; reconnecting in {Delay}",
+                    backoff);
+
+                if (_connection is not null)
+                {
+                    await _connection.DisposeAsync();
+                    _connection = null;
+                }
+
+                try
+                {
+                    await Task.Delay(backoff, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
+            }
+        }
+    }
+
+    private async Task Dispatch(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var payload in _payloads.Reader.ReadAllAsync(cancellationToken))
+            {
+                try
+                {
+                    await Handle(payload, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // An event that can't be delivered is replaced by a resync for that user, if we know who
+                    logger.LogError(ex, "Could not deliver an item change");
+
+                    if (ItemNotification.Parse(payload) is { } notification)
+                        hub.Publish(notification.UserId, ServerEvent.Resync);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping
+        }
+    }
+
+    private async Task Handle(string payload, CancellationToken cancellationToken)
+    {
+        if (ItemNotification.Parse(payload) is not { } notification)
+        {
+            logger.LogWarning("Ignored a malformed item notification");
+
+            return;
+        }
+
+        if (!hub.HasSubscribers(notification.UserId))
+            return;
+
+        switch (notification.Type)
+        {
+            case ItemNotification.Created:
+                await using (var session = store.QuerySession())
+                {
+                    // Already deleted again: its item-deleted event follows, and there is nothing to announce
+                    if (await session.LoadAsync<ItemDocument>(notification.ItemId, cancellationToken) is not
+                        { } item || item.ToResponse(ids) is not { } response)
+                        return;
+
+                    hub.Publish(notification.UserId,
+                        new("item-created",
+                            JsonSerializer.Serialize<ItemResponse>(response, jsonOptions.Value.SerializerOptions)));
+                }
+
+                break;
+
+            case ItemNotification.Deleted:
+                hub.Publish(notification.UserId,
+                    new("item-deleted",
+                        JsonSerializer.Serialize(new ItemDeletedEvent(ids.Encode(notification.ItemId)),
+                            jsonOptions.Value.SerializerOptions)));
+
+                break;
+        }
+    }
+}
