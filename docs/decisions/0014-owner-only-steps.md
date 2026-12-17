@@ -58,5 +58,14 @@ from="100.64.0.0/10",command="/usr/local/bin/passel-deploy-gate",restrict ssh-ed
 
 - **17 December 2026:** steps 1a to 1d done. The keys are in the owner's password manager with an offline copy and a copy at a secure onsite location, and the deploy user is on the server with the key installed.
 - **17 December 2026:** step 2 done by Claude with the GitHub CLI, apart from the three secrets, which the owner sets. The empty public repository `Invex-Games/passel` (created 26 November 2026) is used. Its Actions settings are: a read-only token, and approval required for all outside contributors. The `production` environment has the owner as required reviewer, with self-review allowed, for branch `main` and tags `v*`. Variables `ANDROID_KEY_ALIAS` and `DEPLOY_USER` are set.
-- **Step 6:** the owner already has a Play developer account, **Invex Games**, so only the Chrome Web Store account is new.
+- **Step 6:** the owner already has a Play developer account, **Invex Games**, an organisation account, so there is no closed-test requirement. Only the Chrome Web Store account is new.
+- **17 December 2026:** step 3 done by Claude in the owner's Chrome. The owner accepted the Google API Services User Data Policy. The project `passel-link` ("Passel", no organisation) has an External consent screen in Testing, with the owner as test user, the scopes `openid`, `userinfo.email` and `userinfo.profile`, home, privacy and terms links on `passel.link`, and `passel.link` as authorised domain. Its clients, stored as repository variables with `GOOGLE_CLOUD_PROJECT_ID`:
+
+  | Client | Type | Id | Variable |
+  |-|-|-|-|
+  | Passel web | Web application, origin `https://passel.link` | `1005486395552-bd6seqrn67uo2nehmaprpgvhfm3dvp2l.apps.googleusercontent.com` | `GOOGLE_WEB_CLIENT_ID` |
+  | Passel extension | Web application, redirect `https://eianfkdfjnjfaampejhlkkhmepenfban.chromiumapp.org/` | `1005486395552-68fd934l2g344j02nr87d074rp57jc25.apps.googleusercontent.com` | `GOOGLE_EXTENSION_CLIENT_ID` |
+  | Passel Android (upload key) | Android, `link.passel.app`, upload key SHA-1 | `1005486395552-o20bjt3thtksqnqg61o33b1llf3qrmcg.apps.googleusercontent.com` | `GOOGLE_ANDROID_CLIENT_ID` |
+
+  Passel uses no client secret. The web and extension clients' secrets are unused and stored nowhere.
 - Steps 2 to 9: the click-by-click list, with every value, is [docs/setup/owner-checklist.md](../setup/owner-checklist.md).
