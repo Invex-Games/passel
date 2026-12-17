@@ -1,0 +1,109 @@
+// The shapes in docs/api/openapi.yaml, and the parsing that keeps clients working when the API adds to them.
+
+/** A note, as the API returns it. */
+export interface Note {
+    readonly kind: 'note';
+    readonly id: string;
+    /** UTC with millisecond precision, for display only: clients keep the API's order. */
+    readonly createdAt: string;
+    readonly text: string;
+}
+
+/** A link, as the API returns it. */
+export interface Link {
+    readonly kind: 'link';
+    readonly id: string;
+    readonly createdAt: string;
+    readonly url: string;
+    readonly title: string | null;
+}
+
+/** An item: every kind this client knows. Items of other kinds are skipped where they are read. */
+export type Item = Note | Link;
+
+/** One page of the feed, newest first. `nextCursor` is `null` on the last page. */
+export interface ItemPage {
+    readonly items: readonly Item[];
+    readonly nextCursor: string | null;
+}
+
+/** The signed-in user. */
+export interface User {
+    readonly id: string;
+    readonly name: string | null;
+}
+
+/** What to send: a note, or a link with an optional title. */
+export type SendItemRequest =
+    | { readonly kind: 'note'; readonly text: string }
+    | { readonly kind: 'link'; readonly url: string; readonly title?: string | null };
+
+/** An RFC 9457 problem, as ASP.NET Core writes it. Every property is optional. */
+export interface Problem {
+    readonly type?: string;
+    readonly title?: string;
+    readonly status?: number;
+    readonly detail?: string;
+    readonly traceId?: string;
+    readonly errors?: Readonly<Record<string, readonly string[]>>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Reads one item, or answers `undefined` for an item of a kind this client doesn't know, or one that isn't an
+ * item at all. Unknown properties are ignored.
+ */
+export function parseItem(value: unknown): Item | undefined {
+    if (!isRecord(value)) return undefined;
+    const { kind, id, createdAt } = value;
+    if (typeof id !== 'string' || typeof createdAt !== 'string') return undefined;
+
+    if (kind === 'note') {
+        const { text } = value;
+        return typeof text === 'string' ? { kind, id, createdAt, text } : undefined;
+    }
+
+    if (kind === 'link') {
+        const { url, title } = value;
+        if (typeof url !== 'string') return undefined;
+        if (title !== null && title !== undefined && typeof title !== 'string') return undefined;
+        return { kind, id, createdAt, url, title: title ?? null };
+    }
+
+    return undefined;
+}
+
+/** Reads a page, skipping the items it can't read. */
+export function parseItemPage(value: unknown): ItemPage {
+    if (!isRecord(value) || !Array.isArray(value.items))
+        throw new TypeError('The response is not a page of items');
+    const { nextCursor } = value;
+    if (nextCursor !== null && typeof nextCursor !== 'string')
+        throw new TypeError('The page has no valid nextCursor');
+    const items = value.items.map(parseItem).filter((item): item is Item => item !== undefined);
+    return { items, nextCursor };
+}
+
+/** Reads the signed-in user. */
+export function parseUser(value: unknown): User {
+    if (!isRecord(value) || typeof value.id !== 'string')
+        throw new TypeError('The response is not a user');
+    const { name } = value;
+    return { id: value.id, name: typeof name === 'string' ? name : null };
+}
+
+/** Reads a problem body; anything else answers `null`. */
+export function parseProblem(value: unknown): Problem | null {
+    return isRecord(value) ? (value as Problem) : null;
+}
+
+/**
+ * Whether the text is empty or whitespace only. The API's test is .NET's `string.IsNullOrWhiteSpace`, so this is
+ * only a hint for disabling a Send button: the API's answer decides.
+ */
+export function isBlank(text: string): boolean {
+    return text.trim().length === 0;
+}

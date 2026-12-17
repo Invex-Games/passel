@@ -1,0 +1,54 @@
+// Serves the fake API over HTTP, so the web app and the extension can run before the real API does:
+//
+//   npm run stub --workspace @passel/core
+//
+// PORT sets the port (5080 by default). PASSEL_STUB_CORS=1 adds CORS headers, for opening a client's page outside
+// its own origin. It pings every 20 s like the real API, and starts with a few sample items for the user `dev`.
+
+import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
+import { FakePassel } from './fake-server.ts';
+
+const port = Number(process.env.PORT ?? 5080);
+const fake = new FakePassel({ retryMs: 3000, pingMs: 20_000, cors: process.env.PASSEL_STUB_CORS === '1' });
+
+fake.store('dev', { kind: 'link', url: 'https://github.com/Invex-Games/passel', title: 'Passel on GitHub' });
+fake.store('dev', { kind: 'note', text: 'Sent from the stub API.\nNotes keep their line breaks.' });
+fake.store('dev', { kind: 'link', url: 'https://example.com/article?id=42', title: null });
+
+const server = createServer(async (req, res) => {
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(req.headers)) {
+        if (typeof value === 'string') headers.set(name, value);
+    }
+
+    try {
+        const response = await fake.fetch(`http://localhost:${port}${req.url}`, {
+            method: req.method,
+            headers,
+            body: chunks.length > 0 ? Buffer.concat(chunks) : undefined,
+            signal: controller.signal,
+        });
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.flushHeaders();
+        if (!response.body) {
+            res.end();
+            return;
+        }
+        const body = Readable.fromWeb(response.body as never);
+        body.on('error', () => res.destroy());
+        body.pipe(res);
+    } catch {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+    }
+});
+
+server.listen(port, () => {
+    console.log(`Passel stub API on http://localhost:${port}/api (user "dev" has sample items)`);
+});
