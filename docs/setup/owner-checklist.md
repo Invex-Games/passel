@@ -15,7 +15,7 @@ Names marked *provisional* are the ones milestone 3 will use in the generated wo
   - Name: `passel`.
   - Description: `Send links, notes and files between your own devices.`
   - Visibility: **Public**.
-  - **Don't** add a README, `.gitignore` or license: the local history is pushed as it is in milestone 3, and the MIT `LICENSE` comes with it.
+  - **Don't** add a README, `.gitignore` or license: the local history is pushed as it is. It was pushed early, in milestone 2, and the MIT `LICENSE` was added afterwards in [#7](https://github.com/Invex-Games/passel/pull/7).
 - [ ] **Actions, under Settings, then Actions, then General:**
   - Workflow permissions: **Read repository contents and packages permissions**.
   - Leave "Allow GitHub Actions to create and approve pull requests" off.
