@@ -53,7 +53,7 @@
         if (result.ok) return true;
         const { error } = result;
         message =
-            error.status === 0 || error.status >= 500
+            error.outcomeUnknown
                 ? "Couldn't send. It may have arrived anyway, so check the feed before sending again."
                 : error.isUnauthorized
                   ? 'Passel refused your sign-in.'
@@ -83,7 +83,7 @@
             <p class="text-body-large text-on-surface-variant px-1" role="status">
                 {current.error ? "Can't reach Passel. Trying again…" : 'Loading your feed…'}
             </p>
-        {:else if current.items.length === 0}
+        {:else if current.items.length === 0 && !current.nextCursor}
             <div class="bg-secondary-container text-on-secondary-container rounded-xl p-6">
                 <p class="text-headline-small font-semibold">Nothing here yet</p>
                 <p class="text-body-large mt-2">Send a note, and it shows up on all your devices.</p>

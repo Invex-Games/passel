@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compile } from 'tailwindcss';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { focusRing } from '../src/components/focus.ts';
 
 const require = createRequire(import.meta.url);
 const themeDirectory = fileURLToPath(new URL('../src/theme/', import.meta.url));
@@ -45,6 +46,7 @@ beforeAll(async () => {
         'ease-emphasized-decelerate',
         'bg-blue-500',
         'text-red-600',
+        ...focusRing.split(' '),
     ]);
 });
 
@@ -73,6 +75,12 @@ describe('the Tailwind theme', () => {
         expect(rule('rounded-xl')).toContain('border-radius: var(--md-sys-shape-corner-extra-large)');
         expect(rule('font-sans')).toContain('var(--md-sys-typescale-font)');
         expect(rule('ease-emphasized-decelerate')).toContain('var(--md-sys-motion-easing-emphasized-decelerate)');
+    });
+
+    it('draws a solid focus ring, which outline-none would otherwise hide', () => {
+        // outline-none sets --tw-outline-style to none, and outline-3 reads it, so the ring must set the style itself.
+        const solid = /\.focus-visible\\:outline-solid:focus-visible \{[^}]*--tw-outline-style: solid/.exec(css);
+        expect(solid).not.toBeNull();
     });
 
     it('keeps the tokens in the stylesheet', () => {

@@ -31,13 +31,18 @@ export class SseParser {
     #data = '';
     #hasData = false;
     #lastEventId = '';
+    /** An `id:` seen in the event being read, committed only when its blank line arrives. */
+    #pendingId: string | null = null;
 
     constructor(handlers: SseHandlers) {
         this.#handlers = handlers;
         this.#lastEventId = handlers.lastEventId ?? '';
     }
 
-    /** The last event id seen, which a reconnect sends as `Last-Event-ID`. */
+    /**
+     * The id of the last complete event block, which a reconnect sends as `Last-Event-ID`. An id in a block the
+     * stream cut off is not kept, so a server that replays after it can't skip the event that was lost.
+     */
     get lastEventId(): string {
         return this.#lastEventId;
     }
@@ -76,6 +81,7 @@ export class SseParser {
         this.#eventType = '';
         this.#data = '';
         this.#hasData = false;
+        this.#pendingId = null;
     }
 
     #line(line: string): void {
@@ -103,7 +109,7 @@ export class SseParser {
                 this.#hasData = true;
                 break;
             case 'id':
-                if (!value.includes('\0')) this.#lastEventId = value;
+                if (!value.includes('\0')) this.#pendingId = value;
                 break;
             case 'retry':
                 if (/^\d+$/.test(value)) this.#handlers.onRetry?.(Number(value));
@@ -114,6 +120,9 @@ export class SseParser {
     }
 
     #dispatch(): void {
+        // The block is complete, so its id counts even when the block has no data.
+        if (this.#pendingId !== null) this.#lastEventId = this.#pendingId;
+        this.#pendingId = null;
         const type = this.#eventType;
         this.#eventType = '';
         if (!this.#hasData) return;

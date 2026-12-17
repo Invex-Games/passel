@@ -1,6 +1,9 @@
-/** The focus ring every control shares: visible on keyboard focus only, outside the control. */
+/**
+ * The focus ring every control shares: visible on keyboard focus only, outside the control. `outline-none` sets
+ * Tailwind's outline style to none, so the ring sets it back to solid.
+ */
 export const focusRing =
-    'outline-none focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-secondary';
+    'outline-none focus-visible:outline-solid focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-secondary';
 
 /** Material's state layer: a wash of the content colour on hover and press. */
 export const stateLayer =

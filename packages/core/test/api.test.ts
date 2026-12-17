@@ -77,6 +77,34 @@ describe('ApiClient', () => {
         expect((error as ApiError).problem?.errors?.text).toHaveLength(1);
     });
 
+    it('follows .NET on what counts as whitespace only', async () => {
+        const { api } = setup();
+        await expect(api.sendItem({ kind: 'note', text: '\uFEFF' })).resolves.toMatchObject({ text: '\uFEFF' });
+        await expect(api.sendItem({ kind: 'note', text: '\u0085\u2028 ' })).rejects.toMatchObject({ status: 400 });
+        await expect(api.sendItem({ kind: 'link', url: 'https://example.com/', title: '\u3000' })).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('refuses a body that is JSON but not an object', async () => {
+        const { fake } = setup();
+        for (const body of ['null', '[]', '42']) {
+            const response = await fake.fetch(origin + '/api/items', {
+                method: 'POST',
+                headers: { Authorization: 'Dev dev', 'Content-Type': 'application/json' },
+                body,
+            });
+            expect(response.status).toBe(400);
+        }
+    });
+
+    it('reports a send whose success could not be read as an unknown outcome', async () => {
+        const { fake, api } = setup();
+        fake.intercept = () => new Response('{"kind":', { status: 201, headers: { 'Content-Type': 'application/json' } });
+        const error = (await api.sendItem({ kind: 'note', text: 'maybe' }).catch((e: unknown) => e)) as ApiError;
+        expect(error).toMatchObject({ status: 201, outcomeUnknown: true });
+        expect(new ApiError(400, null).outcomeUnknown).toBe(false);
+        expect(new ApiError(503, null).outcomeUnknown).toBe(true);
+    });
+
     it('treats a 401 with an empty body as signed out', async () => {
         const { api } = setup({ user: 'not valid!' });
         const error = (await api.me().catch((e: unknown) => e)) as ApiError;

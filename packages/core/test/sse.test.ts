@@ -63,6 +63,19 @@ describe('SseParser', () => {
         expect(parser.lastEventId).toBe('7');
     });
 
+    it('keeps an id only once its block is complete', () => {
+        const { events, parser } = parse(['id: 7\ndata: a\n\nid: 8\ndata: cut off']);
+        parser.end();
+        expect(events.map((e) => e.lastEventId)).toEqual(['7']);
+        expect(parser.lastEventId).toBe('7');
+    });
+
+    it('commits the id of a block that has no data', () => {
+        const { events, parser } = parse(['id: 9\n\n']);
+        expect(events).toEqual([]);
+        expect(parser.lastEventId).toBe('9');
+    });
+
     it('ignores a retry that is not all digits', () => {
         expect(parse(['retry: 3s\nretry: 2500\n\n']).retries).toEqual([2500]);
     });

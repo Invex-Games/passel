@@ -58,6 +58,14 @@ export class ApiError extends Error {
         return this.status === 401;
     }
 
+    /**
+     * Whether the request may have taken effect anyway: no response, a server fault, or a success whose body
+     * couldn't be read. A send that fails this way may have been stored.
+     */
+    get outcomeUnknown(): boolean {
+        return this.isTransient || (this.status >= 200 && this.status < 300);
+    }
+
     /** No response, or a server fault: trying again may work. */
     get isTransient(): boolean {
         return this.status === 0 || this.status >= 500;

@@ -65,8 +65,12 @@ function problem(status: number, title: string, errors?: Record<string, string[]
     return json(status, { type: `https://tools.ietf.org/html/rfc9110`, title, status, ...(errors && { errors }) });
 }
 
+/**
+ * .NET's `string.IsNullOrWhiteSpace` for a string: every character is a Unicode space separator, a line or
+ * paragraph separator, U+0009 to U+000D, or U+0085. Unlike JavaScript's `\s`, U+FEFF is not whitespace.
+ */
 function isWhitespaceOnly(text: string): boolean {
-    return /^\s*$/u.test(text);
+    return /^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]*$/u.test(text);
 }
 
 export class FakePassel {
@@ -206,12 +210,15 @@ export class FakePassel {
         if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
             return problem(415, 'Unsupported Media Type');
 
-        let body: Record<string, unknown>;
+        let parsed: unknown;
         try {
-            body = (await request.json()) as Record<string, unknown>;
+            parsed = await request.json();
         } catch {
             return problem(400, 'The request body could not be read.');
         }
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+            return problem(400, 'The request body could not be read.');
+        const body = parsed as Record<string, unknown>;
 
         const invalid = (field: string, message: string) =>
             problem(400, 'One or more validation errors occurred.', { [field]: [message] });
