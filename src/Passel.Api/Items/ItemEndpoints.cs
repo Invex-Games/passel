@@ -176,7 +176,7 @@ public static class ItemEndpoints
         if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType) ||
             !contentType.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) ||
             (contentType.Charset.HasValue &&
-             !contentType.Charset.Equals("utf-8", StringComparison.OrdinalIgnoreCase)))
+             !HeaderUtilities.RemoveQuotes(contentType.Charset).Equals("utf-8", StringComparison.OrdinalIgnoreCase)))
             return (null, TypedResults.Problem(statusCode: StatusCodes.Status415UnsupportedMediaType));
 
         if (request.ContentLength > MaxRequestBodyBytes)

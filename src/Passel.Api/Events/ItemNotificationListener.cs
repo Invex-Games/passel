@@ -70,6 +70,14 @@ public sealed class ItemNotificationListener(
 
     public async ValueTask DisposeAsync()
     {
+        // StopAsync may have given up waiting when shutdown timed out: let the loops finish before their
+        // cancellation source and connection go
+        await _stopping.CancelAsync();
+
+        foreach (var task in new[] { _listening, _dispatching })
+            if (task is not null)
+                await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
         _stopping.Dispose();
 
         if (_connection is not null)

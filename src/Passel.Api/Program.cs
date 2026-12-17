@@ -51,10 +51,12 @@ builder.Services
             .DocumentAlias("user")
             .UniqueIndex(UniqueIndexType.DuplicatedField, u => u.DevName!);
 
-        // The feed reads a user's items newest first: one index on (user_id, id) serves it
+        // The feed reads a user's items newest first: the index on the columns (user_id, id) serves it. Setting the
+        // duplicated field's index columns is ignored, so the composite index is declared on its own.
         options.Schema.For<ItemDocument>()
             .DocumentAlias("item")
-            .Duplicate(i => i.UserId, configure: index => index.Columns = ["user_id", "id"]);
+            .Duplicate(i => i.UserId)
+            .Index([i => i.UserId, i => i.Id]);
 
         // Development creates and updates the schema as it runs. Elsewhere the deploy migrates it first.
         options.AutoCreateSchemaObjects = builder.Environment.IsDevelopment()

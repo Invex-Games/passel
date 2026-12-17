@@ -197,6 +197,30 @@ public sealed class ItemTests(ApiFixture fixture)
 
         using var accepted = await client.PostAsync("/api/items", content, Ct);
         Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+
+        var quoted = new ByteArrayContent("""{"kind":"note","text":"x"}"""u8.ToArray());
+        quoted.Headers.TryAddWithoutValidation("Content-Type", "application/json; charset=\"utf-8\"");
+
+        using var acceptedQuoted = await client.PostAsync("/api/items", quoted, Ct);
+        Assert.Equal(HttpStatusCode.Created, acceptedQuoted.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_feed_is_served_by_an_index_on_user_and_id()
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync(Ct);
+
+        await using var command = new Npgsql.NpgsqlCommand(
+            "select indexdef from pg_indexes where schemaname = 'passel' and tablename = 'mt_doc_item'", connection);
+
+        var definitions = new List<string>();
+
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+            while (await reader.ReadAsync(Ct))
+                definitions.Add(reader.GetString(0));
+
+        Assert.True(definitions.Any(d => d.Contains("(user_id, id)", StringComparison.Ordinal)), string.Join("\n", definitions));
     }
 
     [Fact]
