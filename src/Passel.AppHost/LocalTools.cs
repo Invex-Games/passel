@@ -20,7 +20,7 @@ internal static class LocalTools
         var toolPaths = ToolPaths(appHostDirectory);
 
         var npm = toolPaths
-            .Select(directory => Path.Combine(directory,
+            .Select(directory => Path.Join(directory,
                 OperatingSystem.IsWindows()
                     ? "npm.cmd"
                     : "npm"))
@@ -47,13 +47,13 @@ internal static class LocalTools
     /// </summary>
     static string[] ToolPaths(string appHostDirectory)
     {
-        var repositoryRoot = Path.GetFullPath(Path.Combine(appHostDirectory, "..", ".."));
+        var repositoryRoot = Path.GetFullPath(Path.Join(appHostDirectory, "..", ".."));
 
         var toolsDirectory = Environment.GetEnvironmentVariable("PASSEL_TOOLS_DIR") is { Length: > 0 } configured
             ? Path.GetFullPath(configured)
-            : Path.Combine(repositoryRoot, ".tools");
+            : Path.Join(repositoryRoot, ".tools");
 
-        var pathsFile = Path.Combine(toolsDirectory, "paths.txt");
+        var pathsFile = Path.Join(toolsDirectory, "paths.txt");
 
         return File.Exists(pathsFile)
             ? File.ReadAllLines(pathsFile)
