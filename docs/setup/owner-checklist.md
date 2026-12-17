@@ -172,7 +172,7 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
 - [ ] **The storage account,** in the Azure portal, under Storage accounts, then Create:
   - Subscription: yours. Resource group: new, `passel`. Region: the one nearest the server, for example **Australia East**.
   - Name: `passelbackups`, or the nearest free name (3 to 24 lowercase letters and digits).
-  - Primary service: Azure Blob Storage or Azure Data Lake Storage Gen 2. Performance: **Standard**. Redundancy: **LRS**.
+  - Primary service: Azure Blob Storage or Azure Data Lake Storage Gen 2. Primary workload: **General purpose** ("Backup and archive" leans to cooler tiers, and restic reads its index often). Performance: **Standard**. Redundancy: **LRS**, which you have to choose, since the portal suggests RA-GRS.
   - Advanced:
     - Require secure transfer: on. Minimum TLS: 1.2.
     - **Allow enabling anonymous access on individual containers: off.**
@@ -187,7 +187,7 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
      - Expiry: one year from today.
   2. Under Shared access tokens, choose signing method **Account key** and stored access policy `restic`. Allowed protocols: **HTTPS only**. Then Generate.
   3. Copy the **Blob SAS token**, which starts `sp=` or `si=`.
-  - Revoking it later means deleting or changing the `restic` policy. Set a reminder to renew it before it expires, or backups stop.
+  - Revoking it later means deleting or changing the `restic` policy. Set a reminder to renew it before it expires, or backups stop: renewing means moving the policy's expiry a year on. The token names the policy, so it doesn't change.
 - [ ] **The restic password:** generate a long random one in the password manager, at least 32 characters. Without it the backups can't be read, so it needs the offline copy too.
 - [ ] **Into the password manager,** for milestone 3, which puts them in the server's root-only secrets and never in GitHub:
 
