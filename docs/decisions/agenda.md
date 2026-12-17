@@ -1,5 +1,7 @@
 # Decision agenda
 
+**Decided on 17 December 2026.** Every item below was settled in the session; the answers are records 0001 to 0014 in this folder. The owner chose differently from the recommendation on two points: backups go to Azure Blob Storage, not B2 or R2 (0009), and error alerts are log-based with Loki and Grafana, not Sentry (0011). This agenda is kept as the record of what was asked.
+
 Written at the end of milestone 1, on 17 December 2026, for one decision session with the owner. It lists every [open point](../../KICKOFF.md#open-points), every [question to answer before milestone 2](../../KICKOFF.md#questions-to-answer-before-milestone-2) and every [owner-only step](../../KICKOFF.md#2-owner-only-steps-up-front-and-in-order), each with a recommendation.
 
 **How to use it:** for each item, accept the recommendation, pick an alternative, or write your own answer. Each answer becomes a dated decision record in this folder (`0001-...md` onwards), and KICKOFF.md then marks the point as decided, with a link to its record. Items marked **Blocks M2** must be answered before milestone 2 starts.

@@ -8,7 +8,7 @@ Passel sends things between your own devices. A **link**, a **note** or a **file
 
 ## The shape of the new project
 
-- **One service, run by the owner.** It is hosted on the `passel.link` domain on the owner's own Linux server, with Docker Compose behind Caddy. Nobody else self-hosts it. The app and the extension talk only to Passel's own server, so its address and the sign-in client ids can be build values. Whether the API shares the web app's origin or has its own host (`api.passel.link`) is an [open point](#open-points).
+- **One service, run by the owner.** It is hosted on the `passel.link` domain on the owner's own Linux server, with Docker Compose behind Caddy. Nobody else self-hosts it. The app and the extension talk only to Passel's own server, so its address and the sign-in client ids can be build values. The API shares the web app's origin, under `passel.link/api` ([0003](docs/decisions/0003-one-origin.md)).
 - **At most 100 users.** Registration closes once 100 accounts exist, and a new sign-in after that sees a "Passel is full" page. When the count gets close, the plan is to move to Azure and ask for donations, so keep hosting choices portable ([The path to Azure](#the-path-to-azure)).
 - **Clean slate.** The old GitHub repository, the Google Cloud and Firebase projects, the Key Vault and every credential are being retired. Nothing carries over except this brief, [the proof-of-concept notes](docs/poc-notes.md) and the files kept in this folder.
 
@@ -24,7 +24,7 @@ Record each answer as a decision record in `docs/decisions/`, dated. Then mark t
 
 ### 2. Owner-only steps, up front and in order
 
-Some steps need the owner's accounts, money or identity. Do them all in one go after the decision session and before milestone 2, in this order, since each needs what comes before it:
+Some steps need the owner's accounts, money or identity. Do them all in one go after the decision session and before milestone 2, in this order, since each needs what comes before it. The session added email forwarding and Azure Blob Storage for backups as steps 8 and 9 ([0014](docs/decisions/0014-owner-only-steps.md)):
 
 1. **Identifiers and keys:**
    - **The Android application id** is decided in the session. It is permanent on Play, and developer verification registers it against the signing key.
@@ -88,7 +88,7 @@ Chosen for small bundles, so the popup opens at once, and for polished UI with l
 - **Layout of the workspace:**
   - `packages/core`: plain TypeScript with no framework (the feed store, server-sent events, parsing and the API client), tested with vitest.
   - `packages/ui`: Passel's Material 3 Svelte components, and the design tokens that the app's theme is generated from too.
-  - `apps/web`: SvelteKit with the static adapter served by Caddy, or a plain Vite single-page app, with a PWA plugin for install and the share target. Which of the two is an [open point](#open-points).
+  - `apps/web`: SvelteKit with the static adapter served by Caddy, with `@vite-pwa/sveltekit` for install and the share target ([0004](docs/decisions/0004-web-app-base.md)).
   - `apps/extension`: **WXT**, using `ui` and `core`. It is built on Vite and Manifest V3, hot-reloads the popup, the side panel and the service worker, and generates the manifest from the entry points. It ships its own browser types (`@wxt-dev/browser`), so `@types/chrome` isn't needed.
 - **Styling:** Tailwind CSS v4 on the Material 3 tokens ([Design](#design)). Components are built on **Bits UI**, which is headless and accessible.
 - **Build:** Vite (on Rolldown) for both apps, and vitest for tests.
@@ -337,16 +337,16 @@ After milestone 4, the product's features are built on top of this skeleton, and
 
 ## Open points
 
-Each is tagged with the milestone it would block. All of them are settled together in the decision session after milestone 1.
+Each is tagged with the milestone it would block. **All were settled in the decision session on 17 December 2026**; the records are in [docs/decisions/](docs/decisions/).
 
-- **The Android application id (before milestone 2):** it is permanent on Play and is registered against the signing key, and the Firebase app and the Android OAuth client need it. The proof of concept used `com.invex.passel.mobileapp`.
-- **The repository (before milestone 2):** public or private, its name, and the license (MIT, AGPL or none). Visibility sets the deploy gate ([Secrets](#secrets)): a private repository needs GitHub Pro for environment secrets, and gets no required reviewers below Enterprise.
-- **One origin or two (milestone 2):** the web app and the API both on `passel.link`, or the API on its own host, `api.passel.link`. This sets CORS, the OAuth origins and the extension's host permissions.
-- **The web app's base (milestone 2):** SvelteKit with the static adapter, or a plain Vite single-page app.
-- **Sign-in providers for launch (milestone 2):** Google only, or Microsoft too.
-- **The signup cap's rules (milestone 2):** whether there is a waitlist, how invites work under it, and whether a deleted account frees a place. Its mechanics are under [questions to answer](#questions-to-answer-before-milestone-2).
-- **Pre-prod (milestone 3):** whether there is one, and where it runs. If it shares the production server, its deploys need production's approval, because a deploy gets the whole Docker daemon.
-- **Android distribution (milestone 3):** the Play Store, or signed APKs on GitHub Releases installed with Obtainium. These facts are from developer.android.com/developer-verification, with its FAQ updated 10 November 2026:
+- **The Android application id (before milestone 2):** **Decided:** `link.passel.app` ([0001](docs/decisions/0001-android-application-id.md)). it is permanent on Play and is registered against the signing key, and the Firebase app and the Android OAuth client need it. The proof of concept used `com.invex.passel.mobileapp`.
+- **The repository (before milestone 2):** **Decided:** public, named `passel`, MIT ([0002](docs/decisions/0002-repository.md)). public or private, its name, and the license (MIT, AGPL or none). Visibility sets the deploy gate ([Secrets](#secrets)): a private repository needs GitHub Pro for environment secrets, and gets no required reviewers below Enterprise.
+- **One origin or two (milestone 2):** **Decided:** one origin, the API at `passel.link/api` ([0003](docs/decisions/0003-one-origin.md)). the web app and the API both on `passel.link`, or the API on its own host, `api.passel.link`. This sets CORS, the OAuth origins and the extension's host permissions.
+- **The web app's base (milestone 2):** **Decided:** SvelteKit with the static adapter ([0004](docs/decisions/0004-web-app-base.md)). SvelteKit with the static adapter, or a plain Vite single-page app.
+- **Sign-in providers for launch (milestone 2):** **Decided:** Google only ([0005](docs/decisions/0005-sign-in-providers.md)). Google only, or Microsoft too.
+- **The signup cap's rules (milestone 2):** **Decided:** no waitlist, owner-only invites, a deleted account frees its place ([0006](docs/decisions/0006-signup-cap.md)). whether there is a waitlist, how invites work under it, and whether a deleted account frees a place. Its mechanics are under [questions to answer](#questions-to-answer-before-milestone-2).
+- **Pre-prod (milestone 3):** **Decided:** none at launch ([0007](docs/decisions/0007-no-pre-prod.md)). whether there is one, and where it runs. If it shares the production server, its deploys need production's approval, because a deploy gets the whole Docker daemon.
+- **Android distribution (milestone 3):** **Decided:** Play with a full account, plus signed APKs on GitHub Releases ([0008](docs/decisions/0008-android-distribution.md)). the Play Store, or signed APKs on GitHub Releases installed with Obtainium. These facts are from developer.android.com/developer-verification, with its FAQ updated 10 November 2026:
   - **When:** enforcement started on 30 September 2026 in Brazil, Indonesia, Singapore and Thailand, for apps from participating stores. It goes global in 2027, sideloaded apps included, with no date yet.
   - **Exempt:** installs over ADB.
   - **The free account** is a "limited distribution" account for a few devices that end users authorise. Google's own pages disagree on the limit: 20 devices on the main page and in the FAQ, 50 in the limited-distribution guide. Either way it is fewer than 100.
@@ -357,30 +357,30 @@ Each is tagged with the milestone it would block. All of them are settled togeth
 
 A one-owner service capped at 100 users needs these settled early, in the same decision session:
 
-- **The signup cap:**
+- **The signup cap:** **Decided** ([0006](docs/decisions/0006-signup-cap.md)).
   - Count accounts under a lock or a unique sequence, so two sign-ins at the same moment can't make account 101.
   - Decide whether the owner's account counts.
   - A new device for an existing user must still work past the cap; only new accounts are refused.
   - Keep an admin override.
-- **Backups and restore:**
+- **Backups and restore:** **Decided:** restic to Azure Blob Storage ([0009](docs/decisions/0009-backups.md)).
   - an encrypted copy off the server (the proof of concept dumped onto the same host)
   - a stated recovery point and retention
   - a restore drill as a milestone task
 
   The retention also sets how long a deleted account's data survives.
-- **Privacy and deletion:**
+- **Privacy and deletion:** **Decided** ([0010](docs/decisions/0010-privacy-and-deletion.md)).
   - **Legal:** the owner is the data controller, so the service needs a privacy policy and terms. Google's OAuth consent screen, the Chrome Web Store and Play all require a privacy policy.
   - **Play's rules:** Play also requires account deletion both in the app and on the web.
   - **What deletion covers:** an export of the user's data, and deletion of their files, devices and push tokens, with a stated time for backups.
   - **Contact:** an address for abuse reports.
-- **Monitoring:** nothing replaces the Application Insights that was left behind. Name the tools for:
+- **Monitoring:** **Decided:** Loki and Grafana, UptimeRobot, Healthchecks.io ([0011](docs/decisions/0011-monitoring.md)). nothing replaces the Application Insights that was left behind. Name the tools for:
   - an external uptime check
   - disk-usage alerts, since files have a quota
   - error alerts
   - log retention
   - an alert when certificate renewal fails
-- **How the server authenticates to FCM.** Where secrets live is decided ([Secrets](#secrets)). A Google Cloud organisation created after May 2024 blocks service-account keys by default, so choose between workload identity federation and a project outside the organisation.
-- **Cost:** domain renewal, Play ($25 once), the Chrome Web Store ($5 once), GitHub Pro if the repository is private, and off-site backup storage. Also the donation channel, and any tax or terms it brings.
+- **How the server authenticates to FCM.** **Decided:** a no-organisation project and a scoped key ([0012](docs/decisions/0012-fcm-authentication.md)). Where secrets live is decided ([Secrets](#secrets)). A Google Cloud organisation created after May 2024 blocks service-account keys by default, so choose between workload identity federation and a project outside the organisation.
+- **Cost:** **Decided:** donations through GitHub Sponsors ([0013](docs/decisions/0013-cost-and-donations.md)). domain renewal, Play ($25 once), the Chrome Web Store ($5 once), GitHub Pro if the repository is private, and off-site backup storage. Also the donation channel, and any tax or terms it brings.
 
 ### The path to Azure
 
