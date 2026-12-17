@@ -36,7 +36,7 @@ Some steps need the owner's accounts, money or identity. Do them all in one go a
    - **The OAuth consent screen.** It can stay in "Testing" until the privacy policy is live at `passel.link/privacy` in milestone 3, because publishing it needs that URL.
    - **The OAuth clients:** web, extension (with the id from step 1) and Android (with the application id and the release key's SHA-1).
 4. **The Firebase project,** with the Android app under the application id, and the FCM credential in whichever form the session chose.
-5. **The Tailscale tailnet,** its access rules and the CI OAuth client.
+5. **The Tailscale tailnet,** its access rules and the CI credential (OpenID Connect, so no stored secret).
 6. **The Android developer and Chrome Web Store accounts,** if the distribution decision needs them.
 7. **DNS** for `passel.link`, and for `api.passel.link` if the API gets its own host.
 
@@ -220,7 +220,7 @@ From code.claude.com/docs/en/cloud-environments, read on 27 November 2026:
 Decided by the owner on 27 November 2026: **GitHub's variables and secrets now, Azure Key Vault only when Passel moves to Azure.**
 
 - **What goes through CI:**
-  - the deploy credentials: the Tailscale OAuth client, with which the runner joins the tailnet, and the SSH key for the deploy gate's forced command
+  - the deploy credentials: the Tailscale OpenID Connect credential, with which the runner joins the tailnet without a stored secret, and the SSH key for the deploy gate's forced command
   - the Android release keystore and its passwords
   - later, the Chrome Web Store and Play upload credentials
 

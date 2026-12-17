@@ -100,7 +100,7 @@ Decisions [0003](../decisions/0003-one-origin.md), [0005](../decisions/0005-sign
 
 The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the tailnet as a short-lived `tag:ci` node that may reach only port 22 on the server.
 
-- [ ] **The server is on the tailnet.** Note its Tailscale IPv4 address, `100.x.y.z`.
+- [ ] **The server is on the tailnet.** Note its Tailscale IPv4 address, `100.x.y.z`. Under Machines, choose **Disable key expiry** for it, or it drops off the tailnet after 180 days.
 - [ ] **The access policy,** under Access controls. Merge the following into the policy file, replacing `100.x.y.z` with the server's address:
 
   ```jsonc
@@ -119,11 +119,12 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
   ```
 
   **Check the existing rules first.** If the policy still has the default allow-all rule (`"src": ["*"]` to `"dst": ["*"]`), that rule also lets `tag:ci` reach every device and port. Replace `*` as the source with `autogroup:member`, so tagged CI nodes get only the grant above. Use the policy editor's **Preview rules** to confirm `tag:ci` reaches only `passel-server:22`.
-- [ ] **The CI OAuth client,** under Settings, then OAuth clients (named "Trust credentials" in newer admin consoles), then Generate:
-  - Scope: **Auth Keys**, write, with tag `tag:ci`.
-  - Add two **environment secrets** on `production`: `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` (*provisional*). The secret is shown only once.
+- [ ] **The CI credential,** under Settings, then Trust credentials, then Credential. Decided by the owner on 17 December 2026: **OpenID Connect, not an OAuth client**, so no Tailscale secret is stored anywhere. GitHub proves the workflow's identity to Tailscale.
+  - Type: **OpenID Connect**. Issuer: **GitHub**. Subject: `repo:Invex-Games/passel:environment:production`, so only jobs in the `production` environment can join.
+  - Scope: **Auth Keys**, write, with tag `tag:ci`. No other scope.
+  - Add two **environment variables** on `production`: `TS_OAUTH_CLIENT_ID` (the client id) and `TS_AUDIENCE` (the audience). Neither is a secret. The deploy job needs `permissions: id-token: write` and passes both to `tailscale/github-action`.
 - [ ] **The server's SSH host key,** from any machine on the tailnet, as GitHub variables (*provisional*):
-  - Run `ssh-keyscan -t ed25519 100.x.y.z` and set the whole output line as `DEPLOY_KNOWN_HOSTS`.
+  - Run `ssh-keyscan -t ed25519 100.x.y.z` and set the whole output line as `DEPLOY_KNOWN_HOSTS`. Or build it on the server from `/etc/ssh/ssh_host_ed25519_key.pub` as `100.x.y.z ssh-ed25519 <key>`, without the comment, which holds the server's name.
   - Set `100.x.y.z` itself as `DEPLOY_HOST`.
 
 ## Step 6: the store accounts
