@@ -9,8 +9,15 @@ var postgres = builder.AddPostgres("postgres")
 
 var database = postgres.AddDatabase("passel");
 
-// The API, in Development so it accepts the `Dev <user>` sign-in. It serves every route under /api.
-var api = builder.AddDotnetProject("api", "../Passel.Api/Passel.Api.csproj")
+// The API, in Development so it accepts the `Dev <user>` sign-in. It serves every route under /api. Its launch
+// profile is left out, so the AppHost assigns its ports and parallel runs don't collide; the clients get its address
+// from here. The http endpoint is the one the Android emulator uses.
+var api = builder
+    .AddDotnetProject("api", "../Passel.Api/Passel.Api.csproj", options => options.ExcludeLaunchProfile = true)
+    .WithHttpEndpoint(name: "http")
+    .WithHttpsEndpoint(name: "https")
+    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+    .WithHttpHealthCheck("/health")
     .WithReference(database)
     .WaitFor(database);
 
