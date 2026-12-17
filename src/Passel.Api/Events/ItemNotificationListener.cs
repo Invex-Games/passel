@@ -32,11 +32,18 @@ public sealed class ItemNotificationListener(
     /// <summary>Queued after a reconnect: not a payload PostgreSQL can send, since a payload is never empty.</summary>
     private const string ResyncAll = "";
 
-    private readonly Channel<string> _payloads = Channel.CreateUnbounded<string>(new()
+    /// <summary>How many notifications may wait for the dispatcher before the backlog is replaced by a resync.</summary>
+    private const int MaxBacklog = 1024;
+
+    private readonly Channel<string> _payloads = Channel.CreateBounded<string>(new BoundedChannelOptions(MaxBacklog)
     {
         SingleReader = true,
         SingleWriter = true,
+        FullMode = BoundedChannelFullMode.Wait,
     });
+
+    /// <summary>1 once a notification was dropped because the backlog was full.</summary>
+    private int _overflowed;
 
     private readonly CancellationTokenSource _stopping = new();
     private NpgsqlConnection? _connection;
@@ -91,7 +98,7 @@ public sealed class ItemNotificationListener(
 
         try
         {
-            connection.Notification += (_, e) => _payloads.Writer.TryWrite(e.Payload);
+            connection.Notification += (_, e) => Enqueue(e.Payload);
 
             await using var listen = new NpgsqlCommand($"LISTEN {ItemNotification.Channel}", connection);
             await listen.ExecuteNonQueryAsync(cancellationToken);
@@ -120,7 +127,7 @@ public sealed class ItemNotificationListener(
                     logger.LogInformation("Listening for item changes again; resyncing every open stream");
                     // Through the dispatcher, so a change it is still handling from before the outage can't be
                     // announced after the resync
-                    _payloads.Writer.TryWrite(ResyncAll);
+                    Enqueue(ResyncAll);
                 }
 
                 backoff = TimeSpan.FromSeconds(1);
@@ -169,6 +176,20 @@ public sealed class ItemNotificationListener(
         {
             await foreach (var payload in _payloads.Reader.ReadAllAsync(cancellationToken))
             {
+                if (Interlocked.Exchange(ref _overflowed, 0) == 1)
+                {
+                    // Changes were dropped, so the backlog is incomplete: skip what is left of it and start every
+                    // stream again. Anything queued after this point is announced after the resync, in order.
+                    while (_payloads.Reader.TryRead(out _))
+                    {
+                    }
+
+                    logger.LogWarning("The item change backlog overflowed: sent resync to every stream");
+                    hub.PublishToAll(ServerEvent.Resync);
+
+                    continue;
+                }
+
                 try
                 {
                     await Handle(payload, cancellationToken);
@@ -187,6 +208,16 @@ public sealed class ItemNotificationListener(
         {
             // Stopping
         }
+    }
+
+    /// <summary>
+    ///     Queues a payload for the dispatcher. When the backlog is full the payload is dropped and the dispatcher told,
+    ///     so it sends a resync instead: a slow database never makes the backlog grow without limit.
+    /// </summary>
+    private void Enqueue(string payload)
+    {
+        if (!_payloads.Writer.TryWrite(payload))
+            Volatile.Write(ref _overflowed, 1);
     }
 
     private async Task Handle(string payload, CancellationToken cancellationToken)

@@ -339,6 +339,7 @@ public sealed class ItemTests(ApiFixture fixture)
     }
 
     [Theory]
+    [InlineData("limit=", "limit")]
     [InlineData("limit=0", "limit")]
     [InlineData("limit=101", "limit")]
     [InlineData("limit=-1", "limit")]
@@ -365,7 +366,6 @@ public sealed class ItemTests(ApiFixture fixture)
     [Theory]
     [InlineData("limit=1")]
     [InlineData("limit=100")]
-    [InlineData("limit=")]
     public async Task A_good_limit_is_accepted(string query)
     {
         using var client = fixture.Api.CreateClient(Users.New());

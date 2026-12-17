@@ -56,7 +56,8 @@ public static class Paging
     {
         var limit = DefaultLimit;
 
-        if (query.TryGetValue("limit", out var limitValues) && !StringValues.IsNullOrEmpty(limitValues))
+        // Present but empty (limit=) is invalid too: the default applies only when limit is left out
+        if (query.TryGetValue("limit", out var limitValues))
         {
             if (limitValues.Count != 1 ||
                 !int.TryParse(limitValues[0],
