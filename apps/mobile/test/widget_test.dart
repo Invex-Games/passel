@@ -1,0 +1,418 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:passel/app.dart';
+import 'package:passel/providers.dart';
+import 'package:passel/theme/motion.dart';
+import 'package:passel/theme/passel_tokens.g.dart';
+import 'package:passel/ui/item_card.dart';
+
+import 'support/fake_passel_api.dart';
+
+void main() {
+  late FakePasselApi api;
+
+  Future<void> pumpApp(WidgetTester tester) async {
+    api = FakePasselApi();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          passelApiProvider.overrideWithValue(api),
+          randomProvider.overrideWithValue(FixedRandom()),
+        ],
+        child: const PasselApp(useDynamicColor: false),
+      ),
+    );
+    await tester.pump();
+  }
+
+  Future<void> resyncWith(WidgetTester tester, List<NoteItemArgs> notes) async {
+    api.stream.resync();
+    await tester.pump();
+    api.pendingLists.single.succeed(
+      page([for (final n in notes) note(n.id, n.text)]),
+    );
+    await tester.pump();
+  }
+
+  // Lets an animation that starts on the next frame run to its end. pumpAndSettle would wait
+  // forever on the progress indicators.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+  }
+
+  // Closes the stream and its timers before the test ends
+  Future<void> unmount(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  }
+
+  testWidgets('uses the brand palette without dynamic colour, light and dark', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    var scheme = Theme.of(tester.element(find.text('Passel').first))
+        .colorScheme;
+    expect(scheme.primaryContainer, PasselColorsLight.primaryContainer);
+    expect(scheme.surfaceContainerHigh, PasselColorsLight.surfaceContainerHigh);
+
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await settle(tester);
+
+    scheme = Theme.of(tester.element(find.text('Passel').first)).colorScheme;
+    expect(scheme.primaryContainer, PasselColorsDark.primaryContainer);
+    expect(scheme.brightness, Brightness.dark);
+    expect(
+      Theme.of(tester.element(find.text('Passel').first))
+          .textTheme
+          .bodyLarge
+          ?.fontFamily,
+      passelFontFamily,
+    );
+
+    await unmount(tester);
+  });
+
+  testWidgets(
+    'shows progress until the first page, then the items newest first',
+    (tester) async {
+      await pumpApp(tester);
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Live'), findsOneWidget);
+
+      await resyncWith(tester, [('b', 'Second'), ('a', 'First')]);
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      final second = tester.getTopLeft(find.text('Second'));
+      final first = tester.getTopLeft(find.text('First'));
+      expect(second.dy, lessThan(first.dy));
+
+      await unmount(tester);
+    },
+  );
+
+  testWidgets('shows the empty feed', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, []);
+
+    expect(find.text('Nothing here yet'), findsOneWidget);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a live arrival springs in on top', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+    expect(
+      find.byType(SpringArrival),
+      findsNothing,
+      reason: 'the first page arrives without motion',
+    );
+
+    api.stream.created(note('b', 'Arrived'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    expect(find.byType(SpringArrival), findsOneWidget);
+    final opacity = tester.widget<Opacity>(
+      find.descendant(
+        of: find.byType(SpringArrival),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, lessThan(1));
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      tester
+          .widget<Opacity>(
+            find.descendant(
+              of: find.byType(SpringArrival),
+              matching: find.byType(Opacity),
+            ),
+          )
+          .opacity,
+      1,
+    );
+
+    await unmount(tester);
+  });
+
+  testWidgets('an earlier arrival keeps its state when another arrives', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    Finder arrivalOf(String text) => find.ancestor(
+      of: find.text(text),
+      matching: find.byType(SpringArrival),
+    );
+
+    api.stream.created(note('b', 'Arrived'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final before = tester.state(arrivalOf('Arrived'));
+
+    api.stream.created(note('c', 'Arrived later'));
+    await tester.pump();
+
+    expect(
+      tester.state(arrivalOf('Arrived')),
+      same(before),
+      reason: 'moving down the list must not restart its animation',
+    );
+
+    await unmount(tester);
+  });
+
+  testWidgets('an arrival scrolled out and back does not spring in again', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [for (var i = 0; i < 40; i++) ('n$i', 'Note $i')]);
+
+    api.stream.created(note('b', 'Arrived'));
+    await settle(tester);
+
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.text('Arrived'), findsNothing, reason: 'its card is disposed');
+
+    scrollable.position.jumpTo(0);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    final opacity = tester.widget<Opacity>(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Arrived'),
+          matching: find.byType(SpringArrival),
+        ),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, 1);
+
+    await unmount(tester);
+  });
+
+  testWidgets('with animations turned off, an arrival appears at once', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    api.stream.created(note('b', 'Arrived'));
+    await tester.pump();
+
+    final opacity = tester.widget<Opacity>(
+      find.descendant(
+        of: find.byType(SpringArrival),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, 1);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a system animation scale of 0 turns arrivals off too', (
+    tester,
+  ) async {
+    SystemMotion.scale.value = 0;
+    addTearDown(() => SystemMotion.scale.value = 1);
+
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    api.stream.created(note('b', 'Arrived'));
+    await tester.pump();
+
+    final opacity = tester.widget<Opacity>(
+      find.descendant(
+        of: find.byType(SpringArrival),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, 1);
+
+    await unmount(tester);
+  });
+
+  testWidgets('sends a note from the sheet', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+
+    expect(find.text('Send a note'), findsOneWidget);
+    final sendButton = find.widgetWithText(FilledButton, 'Send');
+    expect(
+      tester.widget<FilledButton>(sendButton).onPressed,
+      isNull,
+      reason: 'nothing to send yet',
+    );
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(
+      tester.widget<FilledButton>(sendButton).onPressed,
+      isNull,
+      reason: 'whitespace only',
+    );
+
+    await tester.enterText(find.byType(TextField), 'Pick up milk');
+    await tester.pump();
+    await tester.tap(sendButton);
+    await tester.pump();
+
+    expect(api.sendRequests.single.argument, 'Pick up milk');
+
+    api.sendRequests.single.succeed(note('b', 'Pick up milk'));
+    await tester.pump();
+    await settle(tester);
+
+    expect(find.text('Send a note'), findsNothing);
+    expect(find.text('Sent'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(ItemCard),
+        matching: find.text('Pick up milk'),
+      ),
+      findsOneWidget,
+    );
+
+    await unmount(tester);
+  });
+
+  testWidgets("the sheet scrolls when it doesn't fit above the keyboard", (
+    tester,
+  ) async {
+    // A landscape phone with the keyboard up leaves about 130 points for the sheet
+    tester.view.devicePixelRatio = 3;
+    tester.view.physicalSize = const Size(2400, 1000);
+    addTearDown(tester.view.reset);
+
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 600);
+    await tester.enterText(
+      find.byType(TextField),
+      List.generate(8, (i) => 'Line ${i + 1}').join('\n'),
+    );
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+
+    final sendButton = find.widgetWithText(FilledButton, 'Send');
+    await tester.ensureVisible(sendButton);
+    await tester.pump();
+    await tester.tap(sendButton);
+    await tester.pump();
+
+    expect(api.sendRequests, hasLength(1));
+
+    // The keyboard closes with the sheet
+    tester.view.resetViewInsets();
+    api.sendRequests.single.succeed(note('b', 'Line 1'));
+    await settle(tester);
+
+    await unmount(tester);
+  });
+
+  testWidgets(
+    'a send that succeeds after the sheet is dismissed leaves the feed',
+    (tester) async {
+      await pumpApp(tester);
+      await resyncWith(tester, [('a', 'First')]);
+
+      await tester.tap(find.text('Send'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'Pick up milk');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+
+      // Dismissed while sending, and the response arrives as the sheet leaves
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pump();
+      api.sendRequests.single.succeed(note('b', 'Pick up milk'));
+      await tester.pump();
+      await settle(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Send a note'), findsNothing);
+      expect(find.byType(FloatingActionButton), findsOneWidget);
+
+      await unmount(tester);
+    },
+  );
+
+  testWidgets('a failed send keeps the text and says so, without retrying', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'Pick up milk');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    api.sendRequests.single.fail(serverError);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+
+    expect(find.text('Send a note'), findsOneWidget);
+    expect(find.textContaining('Not sent'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Pick up milk'), findsOneWidget);
+    expect(api.sendRequests, hasLength(1));
+
+    await unmount(tester);
+  });
+
+  testWidgets('shows that it is signed out after a 401, and can try again', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    api.stream.resync();
+    await tester.pump();
+    api.pendingLists.single.fail(unauthorized);
+    await tester.pump();
+
+    expect(find.text('Signed out'), findsOneWidget);
+    expect(find.textContaining('did not accept this device'), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    expect(api.streams, hasLength(2));
+    expect(find.text('Live'), findsOneWidget);
+
+    await unmount(tester);
+  });
+}
+
+typedef NoteItemArgs = (String id, String text);
+
+extension on (String, String) {
+  String get id => $1;
+  String get text => $2;
+}

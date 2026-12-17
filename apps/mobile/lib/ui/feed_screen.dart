@@ -1,0 +1,305 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../feed/feed_state.dart';
+import '../providers.dart';
+import 'item_card.dart';
+import 'send_sheet.dart';
+
+/// The feed: newest first, live, with older pages fetched as the user scrolls.
+class FeedScreen extends ConsumerStatefulWidget {
+  const FeedScreen({super.key});
+
+  @override
+  ConsumerState<FeedScreen> createState() => _FeedScreenState();
+}
+
+class _FeedScreenState extends ConsumerState<FeedScreen> {
+  final _scroll = ScrollController();
+
+  // The ids already shown, and the live arrivals among them, which spring in on top
+  final _seen = <String>{};
+  final _arrived = <String>{};
+
+  // The arrivals whose spring has started, which a rebuilt card shows settled
+  final _played = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_maybeLoadOlder);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _maybeLoadOlder() {
+    if (_scroll.hasClients && _scroll.position.extentAfter < 800) {
+      ref.read(feedProvider.notifier).loadOlder();
+    }
+  }
+
+  Future<void> _openSendSheet() async {
+    final sent = await showSendSheet(context);
+
+    if (sent && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Sent')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final feed = ref.watch(feedProvider);
+    final theme = Theme.of(context);
+
+    // A page that doesn't fill the screen can't be scrolled to fetch the next one
+    if (feed.firstPageLoaded &&
+        feed.hasOlder &&
+        !feed.loadingOlder &&
+        feed.olderError == null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => mounted ? _maybeLoadOlder() : null,
+      );
+    }
+
+    if (feed.firstPageLoaded) {
+      // New ids above the first one already shown arrived live; older pages add theirs below.
+      // A list with nothing already shown (a resync after the data changed) just appears.
+      if (feed.items.any((i) => _seen.contains(i.id))) {
+        for (final item in feed.items) {
+          if (_seen.contains(item.id)) break;
+          _arrived.add(item.id);
+        }
+      }
+      _seen.addAll(feed.items.map((i) => i.id));
+    }
+
+    final indexes = {
+      for (final (index, item) in feed.items.indexed) item.id: index,
+    };
+
+    return Scaffold(
+      body: CustomScrollView(
+        controller: _scroll,
+        slivers: [
+          SliverAppBar.large(
+            title: Text('Passel', style: theme.textTheme.displaySmall),
+            actions: [_StreamBadge(feed.stream), const SizedBox(width: 12)],
+          ),
+          if (feed.stream == StreamStatus.signedOut)
+            SliverToBoxAdapter(
+              child: _Banner(
+                text: 'Signed out: Passel did not accept this device.',
+                action: 'Try again',
+                onPressed: ref.read(feedProvider.notifier).reconnect,
+              ),
+            ),
+          if (!feed.firstPageLoaded)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (feed.items.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _EmptyFeed(theme: theme),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: feed.items.length,
+                // Live changes move items; this lets each card keep its state as its index changes
+                findChildIndexCallback: (key) =>
+                    key is ValueKey<String> ? indexes[key.value] : null,
+                itemBuilder: (context, index) {
+                  final item = feed.items[index];
+                  final card = Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: ItemCard(item: item),
+                  );
+
+                  return KeyedSubtree(
+                    key: ValueKey(item.id),
+                    child: _arrived.contains(item.id)
+                        ? SpringArrival(
+                            play: !_played.contains(item.id),
+                            onPlay: () => _played.add(item.id),
+                            child: card,
+                          )
+                        : card,
+                  );
+                },
+              ),
+            ),
+          SliverToBoxAdapter(child: _Footer(feed: feed)),
+          const SliverToBoxAdapter(child: SizedBox(height: 112)),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openSendSheet,
+        icon: const Icon(Icons.edit_rounded),
+        label: const Text('Send'),
+      ),
+    );
+  }
+}
+
+class _StreamBadge extends StatelessWidget {
+  const _StreamBadge(this.status);
+
+  final StreamStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    final (String label, Color background, Color foreground) = switch (status) {
+      StreamStatus.live => (
+        'Live',
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+      ),
+      StreamStatus.connecting => (
+        'Connecting',
+        scheme.surfaceContainerHighest,
+        scheme.onSurfaceVariant,
+      ),
+      StreamStatus.reconnecting => (
+        'Reconnecting',
+        scheme.surfaceContainerHighest,
+        scheme.onSurfaceVariant,
+      ),
+      StreamStatus.signedOut => (
+        'Signed out',
+        scheme.errorContainer,
+        scheme.onErrorContainer,
+      ),
+    };
+
+    return Semantics(
+      label: 'Connection: $label',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: ShapeDecoration(
+          color: background,
+          shape: const StadiumBorder(),
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(color: foreground),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyFeed extends StatelessWidget {
+  const _EmptyFeed({required this.theme});
+
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.inbox_rounded, size: 72, color: theme.colorScheme.primary),
+          const SizedBox(height: 16),
+          Text(
+            'Nothing here yet',
+            style: theme.textTheme.headlineMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Send a note, and it appears on your other devices.',
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Footer extends ConsumerWidget {
+  const _Footer({required this.feed});
+
+  final FeedState feed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (feed.loadingOlder) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (feed.olderError case final error?) {
+      return _Banner(
+        text: 'Older items did not load: $error',
+        action: 'Retry',
+        onPressed: ref.read(feedProvider.notifier).loadOlder,
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+}
+
+class _Banner extends StatelessWidget {
+  const _Banner({
+    required this.text,
+    required this.action,
+    required this.onPressed,
+  });
+
+  final String text;
+  final String action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Card(
+        color: scheme.errorContainer,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  text,
+                  style: Theme.of(context).textTheme.bodyLarge
+                      ?.copyWith(color: scheme.onErrorContainer),
+                ),
+              ),
+              TextButton(
+                onPressed: onPressed,
+                style: TextButton.styleFrom(
+                  foregroundColor: scheme.onErrorContainer,
+                ),
+                child: Text(action),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

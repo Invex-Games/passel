@@ -1,0 +1,31 @@
+name: passel
+description: "Passel for Android: send links, notes and files between your own devices."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: 3.50.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Pinned in KICKOFF.md's Versions table
+  material_ui: 1.11.1
+  dynamic_color: 2.1.0
+  flutter_riverpod: ^3.5.0
+  http: ^1.7.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  fake_async: ^1.3.3
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Roboto Flex, variable, under the SIL Open Font License (assets/fonts/OFL.txt)
+    - family: Roboto Flex
+      fonts:
+        - asset: assets/fonts/RobotoFlex.ttf

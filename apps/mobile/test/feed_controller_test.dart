@@ -1,0 +1,833 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:passel/api/api_exception.dart';
+import 'package:passel/api/items.dart';
+import 'package:passel/feed/feed_controller.dart';
+import 'package:passel/feed/feed_state.dart';
+import 'package:passel/providers.dart';
+
+import 'support/fake_passel_api.dart';
+
+/// The feed's state against a fake of the contract, following docs/api/README.md's "Live events"
+/// and "Ordering and paging".
+void main() {
+  late FakePasselApi api;
+  late ProviderContainer container;
+  late FakeAsync async;
+
+  FeedState feed() => container.read(feedProvider);
+  FeedController controller() => container.read(feedProvider.notifier);
+  List<String> ids() => feed().items.map((i) => i.id).toList();
+
+  /// Runs [body] in fake time with a fresh feed whose stream is open.
+  void run(void Function() body, {double jitter = 0}) {
+    fakeAsync((a) {
+      async = a;
+      api = FakePasselApi();
+      container = ProviderContainer(
+        overrides: [
+          passelApiProvider.overrideWithValue(api),
+          randomProvider.overrideWithValue(FixedRandom(jitter)),
+        ],
+      );
+      container.listen(feedProvider, (_, _) {});
+      async.flushMicrotasks();
+
+      body();
+
+      container.dispose();
+      async.flushMicrotasks();
+    });
+  }
+
+  /// Answers the first-page fetch a resync started.
+  void answerFirstPage(List<Item> items, [String? cursor]) {
+    final request = api.pendingLists.single;
+    expect(request.argument, isNull, reason: 'a resync fetches the first page');
+    request.succeed(page(items, cursor));
+    async.flushMicrotasks();
+  }
+
+  void resyncWith(List<Item> items, [String? cursor]) {
+    api.stream.resync();
+    async.flushMicrotasks();
+    answerFirstPage(items, cursor);
+  }
+
+  group('starting and resyncing', () {
+    test('opens the stream and fetches nothing until resync arrives', () {
+      run(() {
+        expect(api.streams, hasLength(1));
+        expect(api.listRequests, isEmpty);
+        expect(feed().stream, StreamStatus.live);
+        expect(feed().firstPageLoaded, isFalse);
+
+        api.stream.resync();
+        async.flushMicrotasks();
+
+        expect(api.listRequests, hasLength(1));
+
+        answerFirstPage([note('b'), note('a')], 'cursor1');
+
+        expect(ids(), ['b', 'a']);
+        expect(feed().nextCursor, 'cursor1');
+        expect(feed().firstPageLoaded, isTrue);
+      });
+    });
+
+    test(
+      'holds events back during the fetch and applies them in order after it',
+      () {
+        run(() {
+          api.stream.resync();
+          api.stream.created(note('c'));
+          api.stream.deleted('a');
+          api.stream.created(note('b', 'B, edited'));
+          async.flushMicrotasks();
+
+          expect(
+            feed().items,
+            isEmpty,
+            reason: 'held back until the page arrives',
+          );
+
+          // The page was read before c was created and still has a
+          answerFirstPage([note('b'), note('a')]);
+
+          expect(ids(), ['c', 'b']);
+          expect((feed().items[1] as NoteItem).text, 'B, edited');
+        });
+      },
+    );
+
+    test(
+      'an item created during the fetch appears once even when the page has it',
+      () {
+        run(() {
+          api.stream.resync();
+          api.stream.created(note('c'));
+          async.flushMicrotasks();
+
+          answerFirstPage([note('c'), note('b')]);
+
+          expect(ids(), ['c', 'b']);
+        });
+      },
+    );
+
+    test(
+      'an item deleted during the fetch stays deleted when the page has it',
+      () {
+        run(() {
+          api.stream.resync();
+          api.stream.deleted('b');
+          async.flushMicrotasks();
+
+          answerFirstPage([note('c'), note('b')]);
+
+          expect(ids(), ['c']);
+        });
+      },
+    );
+
+    test('replaces the whole list, dropping older pages', () {
+      run(() {
+        resyncWith([note('d')], 'c1');
+        async.elapse(Duration.zero);
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('c')], 'c2'));
+        async.flushMicrotasks();
+        expect(ids(), ['d', 'c']);
+
+        resyncWith([note('e'), note('d')], 'c3');
+
+        expect(ids(), ['e', 'd']);
+        expect(feed().nextCursor, 'c3');
+      });
+    });
+
+    test(
+      'a second resync discards held events and abandons the first fetch',
+      () {
+        run(() {
+          api.stream.resync();
+          api.stream.created(note('x'));
+          async.flushMicrotasks();
+          final first = api.pendingLists.single;
+
+          api.stream.resync();
+          api.stream.created(note('y'));
+          async.flushMicrotasks();
+          final second = api.pendingLists.last;
+          expect(api.pendingLists, hasLength(2));
+
+          first.succeed(page([note('old')]));
+          async.flushMicrotasks();
+          expect(
+            feed().items,
+            isEmpty,
+            reason: "the first fetch's result is abandoned",
+          );
+
+          second.succeed(page([note('b')]));
+          async.flushMicrotasks();
+
+          expect(ids(), [
+            'y',
+            'b',
+          ], reason: 'x was held before the second resync');
+        });
+      },
+    );
+
+    test('retries a failed fetch with backoff, still holding events back', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+        api.pendingLists.single.fail(serverError);
+        api.stream.created(note('c'));
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(milliseconds: 999));
+        expect(api.listRequests, hasLength(1));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.listRequests, hasLength(2));
+
+        api.pendingLists.single.fail(const ApiException.network('offline'));
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 2));
+        expect(api.listRequests, hasLength(3));
+
+        answerFirstPage([note('b')]);
+
+        expect(ids(), ['c', 'b']);
+      });
+    });
+
+    test('a 401 on the fetch signs out and stops', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+        api.pendingLists.single.fail(unauthorized);
+        async.flushMicrotasks();
+
+        expect(feed().stream, StreamStatus.signedOut);
+        expect(api.stream.isCancelled, isTrue);
+
+        async.elapse(const Duration(minutes: 5));
+        expect(api.listRequests, hasLength(1));
+        expect(api.streams, hasLength(1));
+      });
+    });
+
+    test('a first-page fetch in flight at a sign-out is not retried', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+
+        controller().sendNote('Hi').ignore();
+        async.flushMicrotasks();
+        api.sendRequests.single.fail(unauthorized);
+        async.flushMicrotasks();
+        expect(feed().stream, StreamStatus.signedOut);
+
+        api.pendingLists.single.fail(serverError);
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(minutes: 5));
+        expect(api.listRequests, hasLength(1));
+
+        controller().reconnect();
+        async.flushMicrotasks();
+        resyncWith([note('a')]);
+        expect(ids(), ['a']);
+      });
+    });
+
+    test(
+      'a stream that drops during the fetch still gets the fetch applied',
+      () {
+        run(() {
+          api.stream.resync();
+          async.flushMicrotasks();
+          api.stream.close();
+          async.flushMicrotasks();
+
+          answerFirstPage([note('a')]);
+
+          expect(ids(), ['a']);
+          expect(feed().stream, StreamStatus.reconnecting);
+
+          async.elapse(FeedController.defaultRetry);
+          expect(api.streams, hasLength(2));
+
+          resyncWith([note('b'), note('a')]);
+          expect(ids(), ['b', 'a']);
+        });
+      },
+    );
+  });
+
+  group('live events', () {
+    test('item-created goes on top, and replaces an item with the same id in place', () {
+      run(() {
+        resyncWith([note('b'), note('a')]);
+
+        api.stream.created(note('c'));
+        async.flushMicrotasks();
+        expect(ids(), ['c', 'b', 'a']);
+
+        api.stream.created(note('a', 'A again'));
+        async.flushMicrotasks();
+        expect(ids(), ['c', 'b', 'a']);
+        expect((feed().items.last as NoteItem).text, 'A again');
+      });
+    });
+
+    test('item-deleted removes the item, and an unknown id does nothing', () {
+      run(() {
+        resyncWith([note('b'), note('a')]);
+
+        api.stream.deleted('b');
+        api.stream.deleted('zzz');
+        api.stream.deleted('b');
+        async.flushMicrotasks();
+
+        expect(ids(), ['a']);
+      });
+    });
+
+    test(
+      'links appear; unknown kinds, unknown events and pings are ignored',
+      () {
+        run(() {
+          resyncWith([note('a')]);
+
+          api.stream.event('item-created', {
+            'kind': 'file',
+            'id': 'f1',
+            'createdAt': '2026-12-17T10:15:30.123Z',
+          });
+          api.stream.event('item-updated', {'id': 'a'});
+          api.stream.ping();
+          api.stream.event('item-created', {
+            'title': null,
+            'url': 'https://example.com/',
+            'createdAt': '2026-12-17T10:15:30.123Z',
+            'id': 'l1',
+            'kind': 'link',
+            'unknownProperty': 42,
+          });
+          api.stream.write('event: item-created\ndata: not json\n\n');
+          async.flushMicrotasks();
+
+          expect(ids(), ['l1', 'a']);
+          expect(feed().items.first, isA<LinkItem>());
+        });
+      },
+    );
+
+    test('the list is never sorted: it keeps the order events give it', () {
+      run(() {
+        resyncWith([note('b')]);
+
+        // Sent at almost the same moment, announced in the opposite order to the API's
+        api.stream.created(note('d'));
+        api.stream.created(note('c'));
+        async.flushMicrotasks();
+
+        expect(ids(), ['c', 'd', 'b']);
+      });
+    });
+  });
+
+  group('older pages', () {
+    test('appends the next page, and stops at a null cursor', () {
+      run(() {
+        resyncWith([note('c')], 'c1');
+
+        controller().loadOlder();
+        controller().loadOlder();
+        async.flushMicrotasks();
+        expect(api.pendingLists, hasLength(1), reason: 'one fetch at a time');
+        expect(api.pendingLists.single.argument, 'c1');
+        expect(feed().loadingOlder, isTrue);
+
+        api.pendingLists.single.succeed(page([note('b'), note('a')]));
+        async.flushMicrotasks();
+
+        expect(ids(), ['c', 'b', 'a']);
+        expect(feed().hasOlder, isFalse);
+        expect(feed().loadingOlder, isFalse);
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        expect(api.pendingLists, isEmpty);
+      });
+    });
+
+    test(
+      'an item already in the list is replaced in place, not added twice',
+      () {
+        run(() {
+          resyncWith([note('c'), note('b')], 'c1');
+
+          controller().loadOlder();
+          async.flushMicrotasks();
+          api.pendingLists.single.succeed(
+            page([note('b', 'B from the older page'), note('a')]),
+          );
+          async.flushMicrotasks();
+
+          expect(ids(), ['c', 'b', 'a']);
+          expect((feed().items[1] as NoteItem).text, 'B from the older page');
+        });
+      },
+    );
+
+    test('a 401 signs out, and no page is fetched until it reconnects', () {
+      run(() {
+        resyncWith([note('c')], 'c1');
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.pendingLists.single.fail(unauthorized);
+        async.flushMicrotasks();
+
+        expect(feed().stream, StreamStatus.signedOut);
+        expect(feed().loadingOlder, isFalse);
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 5));
+        expect(api.listRequests, hasLength(2));
+
+        controller().reconnect();
+        async.flushMicrotasks();
+        resyncWith([note('c')], 'c1');
+        controller().loadOlder();
+        async.flushMicrotasks();
+        expect(api.pendingLists.single.argument, 'c1');
+      });
+    });
+
+    test('leaves out ids deleted while the fetch was in flight', () {
+      run(() {
+        resyncWith([note('c')], 'c1');
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.stream.deleted('a');
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('b'), note('a')]));
+        async.flushMicrotasks();
+
+        expect(ids(), ['c', 'b']);
+      });
+    });
+
+    test('a resync abandons the fetch in flight and discards its result', () {
+      run(() {
+        resyncWith([note('c')], 'c1');
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        final older = api.pendingLists.single;
+
+        api.stream.resync();
+        async.flushMicrotasks();
+        expect(feed().loadingOlder, isFalse);
+
+        older.succeed(page([note('b')]));
+        async.flushMicrotasks();
+        answerFirstPage([note('d'), note('c')], 'c2');
+
+        expect(ids(), ['d', 'c']);
+        expect(feed().nextCursor, 'c2');
+      });
+    });
+
+    test(
+      'retries a server fault, then shows the failure and can be tried again',
+      () {
+        run(() {
+          resyncWith([note('c')], 'c1');
+
+          controller().loadOlder();
+          async.flushMicrotasks();
+
+          for (
+            var attempt = 1;
+            attempt <= FeedController.olderPageAttempts;
+            attempt++
+          ) {
+            expect(api.listRequests, hasLength(1 + attempt));
+            api.pendingLists.single.fail(serverError);
+            async.flushMicrotasks();
+            async.elapse(const Duration(seconds: 30));
+          }
+
+          expect(feed().olderError, isNotNull);
+          expect(feed().loadingOlder, isFalse);
+          expect(api.pendingLists, isEmpty);
+
+          controller().loadOlder();
+          async.flushMicrotasks();
+          expect(feed().olderError, isNull);
+          api.pendingLists.single.succeed(page([note('b')]));
+          async.flushMicrotasks();
+          expect(ids(), ['c', 'b']);
+        });
+      },
+    );
+  });
+
+  group('sending', () {
+    test("the response puts the item on top, and its item-created event doesn't add it twice", () {
+      run(() {
+        resyncWith([note('a')]);
+
+        final sent = controller().sendNote('Pick up milk');
+        async.flushMicrotasks();
+        expect(api.sendRequests.single.argument, 'Pick up milk');
+
+        api.sendRequests.single.succeed(note('b', 'Pick up milk'));
+        async.flushMicrotasks();
+        api.stream.created(note('b', 'Pick up milk'));
+        async.flushMicrotasks();
+
+        expect(ids(), ['b', 'a']);
+        expect(sent, completion(isA<NoteItem>()));
+      });
+    });
+
+    test('item-created first, then the response: still once', () {
+      run(() {
+        resyncWith([note('a')]);
+
+        controller().sendNote('Hi');
+        async.flushMicrotasks();
+        api.stream.created(note('b', 'Hi'));
+        async.flushMicrotasks();
+        api.sendRequests.single.succeed(note('b', 'Hi'));
+        async.flushMicrotasks();
+
+        expect(ids(), ['b', 'a']);
+      });
+    });
+
+    test('a response for an item deleted meanwhile adds nothing', () {
+      run(() {
+        resyncWith([note('a')]);
+
+        controller().sendNote('Hi');
+        async.flushMicrotasks();
+        api.stream.created(note('b', 'Hi'));
+        api.stream.deleted('b');
+        async.flushMicrotasks();
+        api.sendRequests.single.succeed(note('b', 'Hi'));
+        async.flushMicrotasks();
+
+        expect(ids(), ['a']);
+      });
+    });
+
+    test(
+      'across a resync the response adds nothing, but still reports success',
+      () {
+        run(() {
+          resyncWith([note('a')]);
+
+          final sent = controller().sendNote('Hi');
+          async.flushMicrotasks();
+
+          // The stream drops and comes back; the item was deleted while it was down
+          api.stream.close();
+          async.flushMicrotasks();
+          async.elapse(FeedController.defaultRetry);
+          resyncWith([note('a')]);
+
+          api.sendRequests.single.succeed(note('b', 'Hi'));
+          async.flushMicrotasks();
+
+          expect(ids(), ['a']);
+          expect(sent, completion(isA<NoteItem>()));
+        });
+      },
+    );
+
+    test('a failed send throws and is never retried on its own', () {
+      run(() {
+        resyncWith([note('a')]);
+
+        Object? error;
+        controller().sendNote('Hi').catchError((Object e) {
+          error = e;
+          return note('never');
+        });
+        async.flushMicrotasks();
+        api.sendRequests.single.fail(serverError);
+        async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 5));
+
+        expect(error, isA<ApiException>());
+        expect(api.sendRequests, hasLength(1));
+        expect(ids(), ['a']);
+      });
+    });
+  });
+
+  group('reconnecting', () {
+    test("waits the server's retry: delay after a stream ends", () {
+      run(() {
+        api.stream.retry(5000);
+        resyncWith([note('a')]);
+        api.stream.close();
+        async.flushMicrotasks();
+
+        expect(feed().stream, StreamStatus.reconnecting);
+        async.elapse(const Duration(milliseconds: 4999));
+        expect(api.streams, hasLength(1));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.streams, hasLength(2));
+        expect(feed().stream, StreamStatus.live);
+        expect(
+          feed().items,
+          hasLength(1),
+          reason: 'the list stays until the next resync',
+        );
+      });
+    });
+
+    test('waits 3 seconds plus up to 50% jitter when no retry: arrived', () {
+      run(jitter: 0.999, () {
+        api.stream.close();
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(milliseconds: 4490));
+        expect(api.streams, hasLength(1));
+        async.elapse(const Duration(milliseconds: 10));
+        expect(api.streams, hasLength(2));
+      });
+    });
+
+    test('doubles the wait after each failed attempt, up to 60 seconds, and resets once open', () {
+      run(() {
+        api.openFailures.addAll(List.filled(6, serverError));
+        api.stream.close();
+        async.flushMicrotasks();
+
+        // 3 s after the stream ends, then 6, 12, 24 and 48 after failed attempts, then at most 60;
+        // the seventh attempt opens
+        final waits = [3, 6, 12, 24, 48, 60, 60];
+        for (final (index, seconds) in waits.indexed) {
+          async.elapse(
+            Duration(seconds: seconds) - const Duration(milliseconds: 1),
+          );
+          expect(
+            api.lastEventIds,
+            hasLength(1 + index),
+            reason: 'attempt ${index + 1} not yet',
+          );
+          async.elapse(const Duration(milliseconds: 1));
+          expect(
+            api.lastEventIds,
+            hasLength(2 + index),
+            reason: 'attempt ${index + 1}',
+          );
+        }
+
+        expect(api.streams, hasLength(2));
+
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+        expect(
+          api.streams,
+          hasLength(3),
+          reason: 'back to the retry delay once a stream opened',
+        );
+      });
+    });
+
+    test('keeps waiting 60 seconds however long the failures go on', () {
+      run(() {
+        api.openFailures.addAll(List.filled(500, serverError));
+        api.stream.close();
+        async.flushMicrotasks();
+
+        // Let the attempts run until the shift would have overflowed a 64-bit int
+        async.elapse(const Duration(hours: 2));
+        expect(api.lastEventIds.length, greaterThan(64));
+
+        // Step to just after the next attempt
+        final before = api.lastEventIds.length;
+        while (api.lastEventIds.length == before) {
+          async.elapse(const Duration(milliseconds: 100));
+        }
+        final attempts = api.lastEventIds.length;
+
+        async.elapse(const Duration(milliseconds: 59800));
+        expect(
+          api.lastEventIds,
+          hasLength(attempts),
+          reason: 'still 60 s apart',
+        );
+        async.elapse(const Duration(milliseconds: 200));
+        expect(api.lastEventIds, hasLength(attempts + 1));
+      });
+    });
+
+    test('a retry: below half a second is raised to it', () {
+      run(() {
+        api.stream.retry(0);
+        async.flushMicrotasks();
+        api.openFailures.add(serverError);
+        api.stream.close();
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(milliseconds: 499));
+        expect(api.lastEventIds, hasLength(1));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.lastEventIds, hasLength(2));
+
+        // Failed: doubled from the floor, not from zero
+        async.elapse(const Duration(milliseconds: 999));
+        expect(api.lastEventIds, hasLength(2));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.lastEventIds, hasLength(3));
+      });
+    });
+
+    test('a stream that never answers is given up and opened again', () {
+      run(() {
+        final hung = Completer<Stream<List<int>>>();
+        api.openOverride = () => hung.future;
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+        expect(api.lastEventIds, hasLength(2));
+
+        api.openOverride = null;
+        async.elapse(FeedController.silenceLimit);
+        expect(feed().stream, StreamStatus.reconnecting);
+        async.elapse(FeedController.defaultRetry * 2);
+        expect(api.streams, hasLength(2));
+        expect(feed().stream, StreamStatus.live);
+
+        // The hung request opening late is closed at once
+        final late = FakeEventStream();
+        hung.complete(late.stream);
+        async.flushMicrotasks();
+        expect(late.isCancelled, isTrue);
+      });
+    });
+
+    test('a resync fetch that never answers times out and is retried', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+        expect(api.listRequests, hasLength(1));
+
+        async.elapse(FeedController.requestTimeout);
+        async.elapse(const Duration(seconds: 1));
+        expect(api.listRequests, hasLength(2));
+
+        // The timed-out request answering late changes nothing
+        api.listRequests.first.succeed(page([note('stale')]));
+        api.listRequests.last.succeed(page([note('a')]));
+        async.flushMicrotasks();
+        expect(ids(), ['a']);
+      });
+    });
+
+    test('sends the last event id when it reconnects', () {
+      run(() {
+        api.stream.event('item-created', toJson(note('a')), id: 'e1');
+        api.stream.event('ping', <String, Object?>{}, id: 'e2');
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+
+        expect(api.lastEventIds, [null, 'e2']);
+      });
+    });
+
+    test('keeps the last event id across a stream whose events carry none', () {
+      run(() {
+        api.stream.event('item-created', toJson(note('a')), id: 'e7');
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+
+        api.stream.ping();
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+
+        expect(api.lastEventIds, [null, 'e7', 'e7']);
+      });
+    });
+
+    test('treats 45 seconds without a byte as a dead stream', () {
+      run(() {
+        resyncWith([note('a')]);
+
+        async.elapse(const Duration(seconds: 44));
+        api.stream.ping();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 44));
+        expect(api.stream.isCancelled, isFalse);
+
+        // Any bytes count, even a partial line
+        api.stream.write(':');
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 44));
+        expect(api.stream.isCancelled, isFalse);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(api.stream.isCancelled, isTrue);
+        expect(feed().stream, StreamStatus.reconnecting);
+
+        async.elapse(FeedController.defaultRetry);
+        expect(api.streams, hasLength(2));
+      });
+    });
+
+    test(
+      'a 401 when opening signs out, and stops until the user asks again',
+      () {
+        run(() {
+          api.openFailures.add(unauthorized);
+          api.stream.close();
+          async.flushMicrotasks();
+          async.elapse(FeedController.defaultRetry);
+
+          expect(feed().stream, StreamStatus.signedOut);
+          async.elapse(const Duration(minutes: 10));
+          expect(api.lastEventIds, hasLength(2));
+
+          controller().reconnect();
+          async.flushMicrotasks();
+          expect(api.streams, hasLength(2));
+          expect(feed().stream, StreamStatus.live);
+        });
+      },
+    );
+
+    test('closes the stream when the feed is disposed', () {
+      run(() {
+        final stream = api.stream;
+        container.dispose();
+        async.flushMicrotasks();
+
+        expect(stream.isCancelled, isTrue);
+        container = ProviderContainer();
+      });
+    });
+  });
+}
