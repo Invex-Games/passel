@@ -83,7 +83,7 @@ Until the AppHost runs them, start the stub API and then either client:
 
 | What | Command | Configuration |
 |-|-|-|
-| The stub API, on port 5080 | `npm run stub --workspace @passel/core` | `PORT` |
+| The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset) |
 | The web app, on port 5173 | `npm run dev --workspace @passel/web` | `PASSEL_API_URL`: where the dev server proxies `/api` (the stub when unset). `VITE_PASSEL_DEV_USER`: the development user (`dev` when unset) |
 | The extension | `npm run dev --workspace @passel/extension`, then load `apps/extension/.output/chrome-mv3-dev` unpacked | `WXT_PASSEL_API_URL`: the API's origin, which also sets the host permission (the stub when unset; `https://passel.link` in a production build). `WXT_PASSEL_DEV_USER`: the development user |
 

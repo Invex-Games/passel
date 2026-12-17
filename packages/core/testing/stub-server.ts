@@ -2,14 +2,17 @@
 //
 //   npm run stub --workspace @passel/core
 //
-// PORT sets the port (5080 by default). PASSEL_STUB_CORS=1 adds CORS headers, for opening a client's page outside
-// its own origin. It pings every 20 s like the real API, and starts with a few sample items for the user `dev`.
+// PORT sets the port (5080 by default). It listens on the loopback address only, since anyone can sign in as
+// `Dev dev`; HOST sets another address, such as 0.0.0.0 to reach it from a phone. PASSEL_STUB_CORS=1 adds CORS
+// headers, for opening a client's page outside its own origin. It pings every 20 s like the real API, and starts
+// with a few sample items for the user `dev`.
 
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { FakePassel } from './fake-server.ts';
 
 const port = Number(process.env.PORT ?? 5080);
+const host = process.env.HOST ?? '127.0.0.1';
 const fake = new FakePassel({ retryMs: 3000, pingMs: 20_000, cors: process.env.PASSEL_STUB_CORS === '1' });
 
 fake.store('dev', { kind: 'link', url: 'https://github.com/Invex-Games/passel', title: 'Passel on GitHub' });
@@ -50,6 +53,6 @@ const server = createServer(async (req, res) => {
     }
 });
 
-server.listen(port, () => {
+server.listen(port, host, () => {
     console.log(`Passel stub API on http://localhost:${port}/api (user "dev" has sample items)`);
 });
