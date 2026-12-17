@@ -1,3 +1,43 @@
-# passel
+# Passel for Android
 
-A new Flutter project.
+The Flutter app: the feed, newest first and live, and a sheet to send a note. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
+
+## Build and test
+
+From the repository's root, after `dotnet atom SetupDevEnvironment`:
+
+| Target | What it does |
+|-|-|
+| `dotnet atom TestMobile` | Checks formatting, runs `flutter analyze`, and runs the unit and widget tests |
+| `dotnet atom BuildMobile` | Builds the debug APK into `build/app/outputs/flutter-apk/`. Needs a JDK (17 or later) and the Android SDK |
+
+Both skip when `PASSEL_SETUP_MOBILE=0`.
+
+## Run it
+
+The app talks to the API's `http` endpoint, which the debug build may reach on `10.0.2.2` (the emulator's address for the host) and `localhost` only. Two build values configure it:
+
+| `--dart-define` | Default | What it sets |
+|-|-|-|
+| `PASSEL_API_URL` | `http://10.0.2.2:5000` | The API's origin |
+| `PASSEL_DEV_USER` | `dev` | The user in `Authorization: Dev <user>` |
+| `PASSEL_DYNAMIC_COLOR` | `true` | `false` shows the brand palette instead of the wallpaper's colours |
+
+Before the real API runs, [`tool/stub_api.dart`](tool/stub_api.dart) stands in for it, in memory:
+
+```
+dart run tool/stub_api.dart --port 5000 --seed 60
+flutter run --dart-define=PASSEL_API_URL=http://10.0.2.2:5000
+```
+
+## Layout
+
+| Path | What it holds |
+|-|-|
+| `lib/api/` | The items, the HTTP client and the server-sent events parser |
+| `lib/feed/` | The feed's state: resync, live events, paging, and late responses |
+| `lib/theme/` | The theme from the tokens (`passel_tokens.g.dart` is generated: don't edit it), and spring motion |
+| `lib/ui/` | The feed screen, item cards and the send sheet |
+| `test/support/` | A fake of the API that follows the contract, driven step by step by the tests |
+| `assets/fonts/` | Roboto Flex, under the SIL Open Font License |
+| `docs/screenshots/` | The feed in the brand palette and in the wallpaper's colours, light and dark |

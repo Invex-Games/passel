@@ -47,8 +47,12 @@ dotnet atom --help
 | `SetupDevEnvironment` | Installs the pinned Node, npm and Flutter where needed, restores npm and pub packages once they exist, and reports versions |
 | `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root) |
 | `TestWeb` | Runs the npm workspace's tests (`npm test` in the root), including the check that the generated token files are up to date |
+| `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
+| `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 
 `BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The API, the apps and their targets, and the generated GitHub workflows arrive in milestones 2 and 3.
+
+`TestMobile` and `BuildMobile` use the pinned Flutter and install nothing either, and skip when `PASSEL_SETUP_MOBILE=0`. [apps/mobile/README.md](apps/mobile/README.md) covers running the app.
 
 ## Layout
 
@@ -60,6 +64,7 @@ dotnet atom --help
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
 | `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and later the Svelte components |
+| `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `docs/decisions/` | Decision records, and the decision agenda |
 | `resources/` | Icons, and the banner and icon sources |

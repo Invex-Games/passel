@@ -4,11 +4,18 @@ import 'package:material_ui/material_ui.dart';
 import 'theme/passel_theme.dart';
 import 'ui/feed_screen.dart';
 
+/// Whether to take colours from the wallpaper where Android offers them, a build value:
+/// `--dart-define=PASSEL_DYNAMIC_COLOR=false` shows the brand palette on any device.
+const dynamicColor = bool.fromEnvironment(
+  'PASSEL_DYNAMIC_COLOR',
+  defaultValue: true,
+);
+
 /// The app: the wallpaper's colours on Android 12 and later, the brand palette otherwise.
 class PasselApp extends StatelessWidget {
-  const PasselApp({super.key, this.useDynamicColor = true});
+  const PasselApp({super.key, this.useDynamicColor = dynamicColor});
 
-  /// Tests turn dynamic colour off to see the brand palette.
+  /// False shows the brand palette even where dynamic colour is available.
   final bool useDynamicColor;
 
   @override
