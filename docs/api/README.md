@@ -20,10 +20,10 @@
 The API serves every route under `/api` itself, so the paths are the same everywhere ([0003](../decisions/0003-one-origin.md)).
 
 - **Production:** `https://passel.link/api/...`, on the web app's origin, with Caddy routing `/api` to the API.
-- **Under Aspire:** the API listens on a port the AppHost assigns, and the AppHost hands its address to each client:
+- **Under Aspire:** the API's `http` endpoint is on a fixed port, `http://localhost:5080`, which is every client's development default. The AppHost also hands that address to the web app and the extension:
   - **The web app:** its Vite dev server proxies `/api` to the API, so the browser sees one origin as it does in production, and the web app always calls relative `/api/...` paths.
   - **The extension:** WXT's environment carries the API's origin. The unpacked development build has a host permission for it, so the service worker's requests need no CORS.
-  - **The Android app:** a `--dart-define` carries the API's origin, through `10.0.2.2` on the emulator. The app reaches the API's `http` endpoint, since the emulator doesn't trust the development certificate, so the debug build allows cleartext traffic to `10.0.2.2` and `localhost` only.
+  - **The Android app:** a `--dart-define` carries the API's origin, through `10.0.2.2` on the emulator; the default is `http://10.0.2.2:5080`. The app reaches the API's `http` endpoint, since the emulator doesn't trust the development certificate, so the debug build allows cleartext traffic to `10.0.2.2` and `localhost` only.
 
 The API sends no CORS headers in milestone 2.
 

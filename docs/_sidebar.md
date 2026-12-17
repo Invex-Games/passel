@@ -1,0 +1,8 @@
+- [Passel](/)
+- [Running Passel locally](/running-locally.md)
+- [The end-to-end check](/end-to-end-check.md)
+- [The API contract](/api/README.md)
+  - [Fixtures](/api/fixtures/README.md)
+- [Decisions](/decisions/README.md)
+  - [The decision agenda](/decisions/agenda.md)
+- [The owner's checklist](/setup/owner-checklist.md)

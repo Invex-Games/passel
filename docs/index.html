@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Passel docs</title>
+    <meta name="description" content="Passel sends links, notes and files between your own devices.">
+    <!-- Docsify renders the Markdown in this folder in the browser: there is no build step. Its files are pinned
+         to one version, with subresource integrity. To move to a new version, change every URL and hash together. -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/themes/core.min.css"
+          integrity="sha384-EHVG4GyaSD3YEuLBkKV9+uYAxVxDbhmNuPVXRdvHjrC0+eLbs8F7fFiR2aeuXY5S" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/themes/addons/core-dark.min.css"
+          integrity="sha384-0nrMf7u5/wUF0pWYWts1RzfUixk93lq2QuCgzLlH5YIAjqgIqoaZq4H4tuYp1k60" crossorigin="anonymous"
+          media="(prefers-color-scheme: dark)">
+    <style>
+        :root {
+            --theme-color: #00aaff;
+        }
+    </style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+    window.$docsify = {
+        name: 'Passel',
+        repo: 'https://github.com/Invex-Games/passel',
+        loadSidebar: true,
+        // One sidebar for every page, including those in subfolders.
+        alias: { '/.*/_sidebar.md': '/_sidebar.md' },
+        subMaxLevel: 2,
+        relativePath: true,
+        auto2top: true,
+        // Links to files outside docs/ (KICKOFF.md, AGENTS.md) land on _404.md, which points to GitHub.
+        notFoundPage: true,
+        search: { depth: 3 },
+        plugins: [
+            // Docsify routes every relative link as a page. Point links to other files (openapi.yaml, the JSON
+            // fixtures) at the file itself.
+            (hook) => hook.doneEach(() => {
+                for (const link of document.querySelectorAll('.markdown-section a[href^="#/"]')) {
+                    const path = link.getAttribute('href').slice(2).split('?')[0];
+                    if (/\.[a-z0-9]+$/i.test(path) && !/\.md$/i.test(path)) link.setAttribute('href', path);
+                }
+            }),
+        ],
+    };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/docsify.min.js"
+        integrity="sha384-hx+mDRaRp2tw2tlDV9AVMMkU5zRLpaEIGGYt3k1ZiWSxGxIzCyP3FceVHUAMb1bI" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/plugins/search.min.js"
+        integrity="sha384-mkjQDRnwrfyRbChj7+qlTfCEvrsSsxs6VVslNDhuufsMKuF4STph3BezVwzTknga" crossorigin="anonymous"></script>
+</body>
+</html>

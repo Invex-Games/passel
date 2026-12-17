@@ -1,0 +1,23 @@
+# Decisions
+
+Each record says what was decided, when and why. All of them so far were made in the decision session on 17 December 2026, from [the agenda](agenda.md).
+
+| Record | Decision |
+|-|-|
+| [0001](0001-android-application-id.md) | The Android application id |
+| [0002](0002-repository.md) | The repository: public, MIT |
+| [0003](0003-one-origin.md) | One origin for the web app and the API |
+| [0004](0004-web-app-base.md) | SvelteKit with the static adapter for the web app |
+| [0005](0005-sign-in-providers.md) | Google sign-in only at launch |
+| [0006](0006-signup-cap.md) | The signup cap: rules and mechanics |
+| [0007](0007-no-pre-prod.md) | No pre-production environment at launch |
+| [0008](0008-android-distribution.md) | Android distribution: Play, plus APKs on GitHub Releases |
+| [0009](0009-backups.md) | Backups: restic to Azure Blob Storage |
+| [0010](0010-privacy-and-deletion.md) | Privacy, deletion and contact |
+| [0011](0011-monitoring.md) | Monitoring: log-based alerts with Loki and Grafana |
+| [0012](0012-fcm-authentication.md) | FCM authentication: a no-organisation project and a scoped key |
+| [0013](0013-cost-and-donations.md) | Costs and the donation channel |
+| [0014](0014-owner-only-steps.md) | The owner-only steps, in order |
+| [0015](0015-pull-requests-from-milestone-2.md) | Pull requests from milestone 2 |
+
+A new decision gets the next number, the date and its status, in the same shape.

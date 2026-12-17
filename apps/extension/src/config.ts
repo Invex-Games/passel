@@ -14,12 +14,12 @@ export const extensionId = 'eianfkdfjnjfaampejhlkkhmepenfban';
 /** Where a production build calls the API ([0003]: the API shares the web app's origin). */
 export const productionApiOrigin = 'https://passel.link';
 
-/** Where a development build calls the API when nothing is configured: the stub API's default port. */
+/** Where a development build calls the API when nothing is configured: the API's local port under Aspire, which the stub API uses too. */
 export const developmentApiOrigin = 'http://localhost:5080';
 
 /**
- * The API's origin for a build: `WXT_PASSEL_API_URL` when it is set (PR 6's AppHost sets it to the API's address),
- * otherwise the production origin for a production build and the stub's for any other.
+ * The API's origin for a build: `WXT_PASSEL_API_URL` when it is set (the AppHost sets it to the API's address),
+ * otherwise the production origin for a production build and the local API's for any other.
  */
 export function apiOrigin(mode: string, configured: string | undefined): string {
     const url = configured || (mode === 'production' ? productionApiOrigin : developmentApiOrigin);
