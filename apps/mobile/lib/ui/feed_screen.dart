@@ -75,6 +75,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       _seen.addAll(feed.items.map((i) => i.id));
     }
 
+    final indexes = {
+      for (final (index, item) in feed.items.indexed) item.id: index,
+    };
+
     return Scaffold(
       body: CustomScrollView(
         controller: _scroll,
@@ -106,6 +110,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverList.builder(
                 itemCount: feed.items.length,
+                // Live changes move items; this lets each card keep its state as its index changes
+                findChildIndexCallback: (key) =>
+                    key is ValueKey<String> ? indexes[key.value] : null,
                 itemBuilder: (context, index) {
                   final item = feed.items[index];
                   final card = Padding(

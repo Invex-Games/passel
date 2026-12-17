@@ -67,20 +67,26 @@ final class SseLastEventId extends SseMessage {
 /// across chunk boundaries, lines ending in LF, CR or CRLF (also when a CRLF is split between two
 /// chunks), comments ignored, and `data:` lines joined with LF. An event that isn't ended by a blank
 /// line before the stream closes is discarded.
+///
+/// [lastEventId] is the id a reconnection starts from: an event without an `id:` field carries it,
+/// as the specification's last event ID buffer persists across reconnections. An empty `id:` clears it.
 final class SseParser extends StreamTransformerBase<List<int>, SseMessage> {
-  const SseParser();
+  const SseParser({this.lastEventId = ''});
+
+  /// The last event ID before this stream.
+  final String lastEventId;
 
   @override
   Stream<SseMessage> bind(Stream<List<int>> stream) {
     return Stream<SseMessage>.eventTransformed(
       stream.transform(utf8.decoder),
-      (EventSink<SseMessage> sink) => _SseSink(sink),
+      (EventSink<SseMessage> sink) => _SseSink(sink, lastEventId),
     );
   }
 }
 
 final class _SseSink implements EventSink<String> {
-  _SseSink(this._out);
+  _SseSink(this._out, this._lastEventId);
 
   final EventSink<SseMessage> _out;
 
@@ -88,7 +94,7 @@ final class _SseSink implements EventSink<String> {
   final StringBuffer _data = StringBuffer();
   bool _hasData = false;
   String _eventType = '';
-  String _lastEventId = '';
+  String _lastEventId;
   bool _idSetInBlock = false;
 
   bool _first = true;

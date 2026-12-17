@@ -225,6 +225,26 @@ void main() {
       },
     );
 
+    test('aborts the event stream when it does not answer in time', () async {
+      var aborted = false;
+      final api = HttpPasselApi(
+        client: MockClient.streaming((request, _) async {
+          await (request as http.Abortable).abortTrigger;
+          aborted = true;
+          throw http.RequestAbortedException(request.url);
+        }),
+        baseUri: base,
+        devUser: 'dev',
+        openTimeout: const Duration(milliseconds: 20),
+      );
+
+      await expectLater(
+        api.openEvents(),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', null)),
+      );
+      expect(aborted, isTrue);
+    });
+
     test('a refused stream throws with its status', () async {
       final api = HttpPasselApi(
         client: MockClient.streaming(

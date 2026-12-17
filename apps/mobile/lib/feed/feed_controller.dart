@@ -75,11 +75,13 @@ final class FeedController extends Notifier<FeedState> {
     return const FeedState();
   }
 
-  /// Fetches the next, older page, if there is one and nothing else is fetching.
+  /// Fetches the next, older page, if there is one, nothing else is fetching and the feed isn't
+  /// signed out.
   Future<void> loadOlder() async {
     final cursor = state.nextCursor;
 
     if (_disposed ||
+        state.stream == StreamStatus.signedOut ||
         cursor == null ||
         state.loadingOlder ||
         _resyncing ||
@@ -127,7 +129,6 @@ final class FeedController extends Notifier<FeedState> {
           final error = e is ApiException ? e : ApiException.network('$e');
 
           if (error.isUnauthorized) {
-            state = state.copyWith(loadingOlder: false);
             _signedOut();
             return;
           }
@@ -240,7 +241,7 @@ final class FeedController extends Notifier<FeedState> {
           _resetSilenceTimer(connection);
           return chunk;
         })
-        .transform(const SseParser())
+        .transform(SseParser(lastEventId: _lastEventId))
         .listen(
           _onMessage,
           onError: (Object _) => _streamEnded(connection),
@@ -286,14 +287,24 @@ final class FeedController extends Notifier<FeedState> {
     );
   }
 
+  /// Stops everything until the user asks to [reconnect]: the stream, and any list fetch or retry
+  /// in flight, which a new generation abandons.
   void _signedOut() {
     _connection++;
+    _generation++;
+    _resyncing = false;
+    _held = [];
     _subscription?.cancel();
     _subscription = null;
     _silenceTimer?.cancel();
     _reconnectTimer?.cancel();
     _resyncRetryTimer?.cancel();
-    if (!_disposed) state = state.copyWith(stream: StreamStatus.signedOut);
+    if (!_disposed) {
+      state = state.copyWith(
+        stream: StreamStatus.signedOut,
+        loadingOlder: false,
+      );
+    }
   }
 
   void _onMessage(SseMessage message) {

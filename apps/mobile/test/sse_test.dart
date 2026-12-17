@@ -91,6 +91,21 @@ void main() {
     },
   );
 
+  test(
+    'starts from the last event id it is given, and an empty id: clears it',
+    () async {
+      final messages = await Stream<List<int>>.value(
+        utf8.encode('event: ping\ndata: {}\n\nid:\n\nevent: a\ndata: 1\n\n'),
+      ).transform(const SseParser(lastEventId: 'e7')).toList();
+
+      expect(messages, [
+        const SseEvent('ping', '{}', lastEventId: 'e7'),
+        const SseLastEventId(''),
+        const SseEvent('a', '1'),
+      ]);
+    },
+  );
+
   test('retry takes ASCII digits only', () async {
     final messages = await parseText([
       'retry: 1500\nretry: 2s\nretry: -1\nretry:\n\n',

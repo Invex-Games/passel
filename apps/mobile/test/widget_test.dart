@@ -142,6 +142,34 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('an earlier arrival keeps its state when another arrives', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    Finder arrivalOf(String text) => find.ancestor(
+      of: find.text(text),
+      matching: find.byType(SpringArrival),
+    );
+
+    api.stream.created(note('b', 'Arrived'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final before = tester.state(arrivalOf('Arrived'));
+
+    api.stream.created(note('c', 'Arrived later'));
+    await tester.pump();
+
+    expect(
+      tester.state(arrivalOf('Arrived')),
+      same(before),
+      reason: 'moving down the list must not restart its animation',
+    );
+
+    await unmount(tester);
+  });
+
   testWidgets('with animations turned off, an arrival appears at once', (
     tester,
   ) async {
@@ -232,6 +260,44 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    await unmount(tester);
+  });
+
+  testWidgets("the sheet scrolls when it doesn't fit above the keyboard", (
+    tester,
+  ) async {
+    // A landscape phone with the keyboard up leaves about 130 points for the sheet
+    tester.view.devicePixelRatio = 3;
+    tester.view.physicalSize = const Size(2400, 1000);
+    addTearDown(tester.view.reset);
+
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 600);
+    await tester.enterText(
+      find.byType(TextField),
+      List.generate(8, (i) => 'Line ${i + 1}').join('\n'),
+    );
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+
+    final sendButton = find.widgetWithText(FilledButton, 'Send');
+    await tester.ensureVisible(sendButton);
+    await tester.pump();
+    await tester.tap(sendButton);
+    await tester.pump();
+
+    expect(api.sendRequests, hasLength(1));
+
+    // The keyboard closes with the sheet
+    tester.view.resetViewInsets();
+    api.sendRequests.single.succeed(note('b', 'Line 1'));
+    await settle(tester);
 
     await unmount(tester);
   });

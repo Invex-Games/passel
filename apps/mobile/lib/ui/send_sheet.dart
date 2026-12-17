@@ -81,56 +81,55 @@ class _SendSheetState extends ConsumerState<SendSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
+    // Scrolls when the note, the error and the button don't fit above the keyboard
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Send a note', style: theme.textTheme.headlineMedium),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _text,
-            autofocus: true,
-            enabled: !_sending,
-            minLines: 3,
-            maxLines: 8,
-            keyboardType: TextInputType.multiline,
-            textCapitalization: TextCapitalization.sentences,
-            style: theme.textTheme.titleLarge,
-            decoration: const InputDecoration(
-              hintText: 'What do you want on your other devices?',
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Send a note', style: theme.textTheme.headlineMedium),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _text,
+              autofocus: true,
+              enabled: !_sending,
+              minLines: 3,
+              maxLines: 8,
+              keyboardType: TextInputType.multiline,
+              textCapitalization: TextCapitalization.sentences,
+              style: theme.textTheme.titleLarge,
+              decoration: const InputDecoration(
+                hintText: 'What do you want on your other devices?',
+              ),
             ),
-          ),
-          if (_error case final error?) ...[
-            const SizedBox(height: 12),
-            Text(
-              error,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.error,
+            if (_error case final error?) ...[
+              const SizedBox(height: 12),
+              Text(
+                error,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _canSend ? _send : null,
+                icon: _sending
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
+                    : const Icon(Icons.send_rounded),
+                label: const Text('Send'),
               ),
             ),
           ],
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: _canSend ? _send : null,
-              icon: _sending
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    )
-                  : const Icon(Icons.send_rounded),
-              label: const Text('Send'),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

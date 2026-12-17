@@ -224,6 +224,30 @@ void main() {
       });
     });
 
+    test('a first-page fetch in flight at a sign-out is not retried', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+
+        controller().sendNote('Hi').ignore();
+        async.flushMicrotasks();
+        api.sendRequests.single.fail(unauthorized);
+        async.flushMicrotasks();
+        expect(feed().stream, StreamStatus.signedOut);
+
+        api.pendingLists.single.fail(serverError);
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(minutes: 5));
+        expect(api.listRequests, hasLength(1));
+
+        controller().reconnect();
+        async.flushMicrotasks();
+        resyncWith([note('a')]);
+        expect(ids(), ['a']);
+      });
+    });
+
     test(
       'a stream that drops during the fetch still gets the fetch applied',
       () {
@@ -364,6 +388,32 @@ void main() {
         });
       },
     );
+
+    test('a 401 signs out, and no page is fetched until it reconnects', () {
+      run(() {
+        resyncWith([note('c')], 'c1');
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.pendingLists.single.fail(unauthorized);
+        async.flushMicrotasks();
+
+        expect(feed().stream, StreamStatus.signedOut);
+        expect(feed().loadingOlder, isFalse);
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 5));
+        expect(api.listRequests, hasLength(2));
+
+        controller().reconnect();
+        async.flushMicrotasks();
+        resyncWith([note('c')], 'c1');
+        controller().loadOlder();
+        async.flushMicrotasks();
+        expect(api.pendingLists.single.argument, 'c1');
+      });
+    });
 
     test('leaves out ids deleted while the fetch was in flight', () {
       run(() {
@@ -704,6 +754,22 @@ void main() {
         async.elapse(FeedController.defaultRetry);
 
         expect(api.lastEventIds, [null, 'e2']);
+      });
+    });
+
+    test('keeps the last event id across a stream whose events carry none', () {
+      run(() {
+        api.stream.event('item-created', toJson(note('a')), id: 'e7');
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+
+        api.stream.ping();
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+
+        expect(api.lastEventIds, [null, 'e7', 'e7']);
       });
     });
 

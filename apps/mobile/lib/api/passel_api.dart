@@ -27,9 +27,14 @@ final class HttpPasselApi implements PasselApi {
     required http.Client client,
     required Uri baseUri,
     required String devUser,
+    this.openTimeout = const Duration(seconds: 45),
   }) : _client = client,
        _baseUri = baseUri,
        _authorization = 'Dev $devUser';
+
+  /// How long the event stream may take to answer. The request is aborted after it, so a server
+  /// that accepts the connection but never answers doesn't leave it open.
+  final Duration openTimeout;
 
   final http.Client _client;
   final Uri _baseUri;
@@ -96,19 +101,33 @@ final class HttpPasselApi implements PasselApi {
       if (!abort.isCompleted) abort.complete();
     }
 
+    var timedOut = false;
+    final deadline = Timer(openTimeout, () {
+      timedOut = true;
+      cancel();
+    });
+
     final http.StreamedResponse response;
 
     try {
-      response = await _client.send(request);
-    } on http.ClientException catch (e) {
-      cancel();
-      throw ApiException.network(e.message);
-    }
+      try {
+        response = await _client.send(request);
+      } on http.ClientException catch (e) {
+        cancel();
+        throw ApiException.network(
+          timedOut ? 'The event stream did not answer in time' : e.message,
+        );
+      }
 
-    if (response.statusCode != 200) {
-      final body = await response.stream.bytesToString().catchError((_) => '');
-      cancel();
-      throw ApiException.fromResponse(response.statusCode, body);
+      if (response.statusCode != 200) {
+        final body = await response.stream.bytesToString().catchError(
+          (_) => '',
+        );
+        cancel();
+        throw ApiException.fromResponse(response.statusCode, body);
+      }
+    } finally {
+      deadline.cancel();
     }
 
     // Cancelling the subscription aborts the request, so a stream the app gives up on (a dead one,
