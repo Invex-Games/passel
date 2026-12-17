@@ -5,16 +5,10 @@ namespace Atom.Targets;
 ///     and reports every tool's version. The bootstraps (<c>eng/bootstrap.sh</c> and <c>eng/bootstrap.ps1</c>) run it
 ///     after they have made sure the .NET SDK is there.
 /// </summary>
-internal interface ISetupDevEnvironment : IDevToolsHelper
+internal interface ISetupDevEnvironment : INodeHelper
 {
     [ParamDefinition("flutter-version", "The Flutter version the repository pins")]
     string FlutterVersion => GetParam(() => FlutterVersion, "3.50.1");
-
-    [ParamDefinition("npm-version", "The npm version installed into the pinned Node")]
-    string NpmVersion => GetParam(() => NpmVersion, "12.2.3");
-
-    /// <summary>The Node version, from <c>.node-version</c>, which <c>actions/setup-node</c> reads too.</summary>
-    string NodeVersion => File.ReadAllText(Path.Combine(RepositoryRoot, ".node-version")).Trim().TrimStart('v');
 
     Target SetupDevEnvironment =>
         t => t
@@ -75,36 +69,20 @@ internal interface ISetupDevEnvironment : IDevToolsHelper
 
     // ---- Node and npm ------------------------------------------------------------------------------------------
 
-    private string NodeDirectory => Path.Combine(ToolsDirectory, "node");
-
-    private static string NodeBinDirectoryOf(string nodeDirectory) =>
-        IsWindows
-            ? nodeDirectory
-            : Path.Combine(nodeDirectory, "bin");
-
-    private static string NpmIn(string binDirectory) =>
-        Path.Combine(binDirectory,
-            IsWindows
-                ? "npm.cmd"
-                : "npm");
-
     /// <summary>
     ///     The Node on the PATH when both it and its npm are the pinned versions; otherwise the Node in the tools
     ///     directory, installed and given the pinned npm as needed. A global Node is never changed.
     /// </summary>
     private async Task<NodeTool> EnsureNode(CancellationToken cancellationToken)
     {
-        if (FindOnPath("node") is { } pathNode &&
-            await ProbeNode(Path.GetDirectoryName(pathNode)!, cancellationToken) is { } onPath &&
-            onPath.Version == NodeVersion &&
-            onPath.NpmVersion == NpmVersion)
+        if (await FindPinnedNodeOnPath(cancellationToken) is { } onPath)
         {
             Logger.LogInformation("Using Node {Version} and npm {NpmVersion} from the PATH ({Path})",
                 onPath.Version,
                 onPath.NpmVersion,
-                pathNode);
+                onPath.BinDirectory);
 
-            return onPath with { Source = "PATH" };
+            return onPath;
         }
 
         var binDirectory = NodeBinDirectoryOf(NodeDirectory);
@@ -134,49 +112,6 @@ internal interface ISetupDevEnvironment : IDevToolsHelper
         }
 
         return installed with { Source = NodeDirectory };
-    }
-
-    private async Task<NodeTool?> ProbeNode(string binDirectory, CancellationToken cancellationToken)
-    {
-        var nodeCommand = Path.Combine(binDirectory,
-            IsWindows
-                ? "node.exe"
-                : "node");
-
-        if (!File.Exists(nodeCommand))
-            return null;
-
-        var version = (await TryGetOutput(nodeCommand, ["--version"], cancellationToken: cancellationToken))
-            ?.TrimStart('v');
-
-        if (version is null)
-            return null;
-
-        var npm = NpmIn(binDirectory);
-
-        // The npm installed into this Node, read from its package.json. Asking npm.cmd isn't reliable on Windows:
-        // it hands over to an npm in the user's global prefix when there is one, and whether it finds that prefix
-        // differs between Windows PowerShell and PowerShell 7.
-        var npmPackage = IsWindows
-            ? Path.Combine(binDirectory, "node_modules", "npm", "package.json")
-            : Path.Combine(binDirectory, "..", "lib", "node_modules", "npm", "package.json");
-
-        string? npmVersion = null;
-
-        if (File.Exists(npmPackage))
-        {
-            using var package = JsonDocument.Parse(await File.ReadAllTextAsync(npmPackage, cancellationToken));
-
-            npmVersion = package.RootElement.TryGetProperty("version", out var v)
-                ? v.GetString()
-                : null;
-        }
-        else if (File.Exists(npm))
-        {
-            npmVersion = await TryGetOutput(npm, ["--version"], PathWith(binDirectory), cancellationToken);
-        }
-
-        return new(binDirectory, version, npmVersion, "");
     }
 
     private async Task InstallNode(CancellationToken cancellationToken)
@@ -338,10 +273,7 @@ internal interface ISetupDevEnvironment : IDevToolsHelper
         {
             Logger.LogInformation("Installing the npm workspace");
 
-            await Run(NpmIn(node.BinDirectory),
-                ["ci", "--no-fund", "--no-audit"],
-                environment: PathWith(node.BinDirectory),
-                cancellationToken: cancellationToken);
+            await RunNpm(node, ["ci", "--no-fund", "--no-audit"], cancellationToken);
         }
         else
         {
@@ -402,8 +334,6 @@ internal interface ISetupDevEnvironment : IDevToolsHelper
         if (Environment.GetEnvironmentVariable("GITHUB_PATH") is { Length: > 0 } githubPath)
             File.AppendAllLines(githubPath, distinct);
     }
-
-    private sealed record NodeTool(string BinDirectory, string Version, string? NpmVersion, string Source);
 
     private sealed record FlutterTool(string Command, string Version, string? DartVersion, string Source);
 

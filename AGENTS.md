@@ -29,7 +29,8 @@ The bootstrap prints the line that puts installed tools on your `PATH`. The list
 | Atom, the Aspire CLI | `dotnet-tools.json` |
 | Atom's packages | `Directory.Packages.props` |
 | Node | `.node-version` |
-| npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`) |
+| npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`); npm also in `packageManager` in `package.json` |
+| npm packages | `package.json` in the root and in each workspace package, locked in `package-lock.json` |
 | Claude Code in the dev container | `.devcontainer/devcontainer.json` |
 
 ## Run targets
@@ -44,8 +45,10 @@ dotnet atom --help
 | Target | What it does |
 |-|-|
 | `SetupDevEnvironment` | Installs the pinned Node, npm and Flutter where needed, restores npm and pub packages once they exist, and reports versions |
+| `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root) |
+| `TestWeb` | Runs the npm workspace's tests (`npm test` in the root), including the check that the generated token files are up to date |
 
-The API, the apps, their build and test targets, and the generated GitHub workflows arrive in milestones 2 and 3.
+`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The API, the apps and their targets, and the generated GitHub workflows arrive in milestones 2 and 3.
 
 ## Layout
 
@@ -55,6 +58,9 @@ The API, the apps, their build and test targets, and the generated GitHub workfl
 | `eng/` | The bootstraps |
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
+| `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
+| `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and later the Svelte components |
+| `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `docs/decisions/` | Decision records, and the decision agenda |
 | `resources/` | Icons, and the banner and icon sources |
 
@@ -65,4 +71,6 @@ The API, the apps, their build and test targets, and the generated GitHub workfl
 - **Line endings:** LF everywhere (`.gitattributes`). `eng/bootstrap.sh` is committed as executable; after changing it on Windows, run `git update-index --chmod=+x eng/bootstrap.sh`.
 - **No secrets to build or test.** Targets run with nothing configured.
 - **When to stop and ask the owner:** a decision that isn't recorded in `docs/decisions/`, an owner-only step, or anything irreversible or outward-facing. Do everything else, and verify it.
+- **Design tokens:** edit the data in `packages/ui/src/tokens/`, then run `npm run generate --workspace @passel/ui`, which rewrites the colour roles (`colors.g.ts`), the CSS (`src/theme/tokens.css` and the Tailwind theme `theme.css`) and the Dart constants. Commit them together: `TestWeb` fails when a generated file is stale. Components use the Tailwind utilities (`bg-primary-container`), never a raw colour.
+- **npm install scripts:** npm 12 runs a dependency's install script only when `allowScripts` in the root `package.json` allows it. The workspace needs none; `fsevents` (macOS only, shipped prebuilt) is denied. After adding a dependency, `npm approve-scripts --allow-scripts-pending` lists new scripts to review, but only of packages installed on this platform: check `package-lock.json` for new `hasInstallScript` entries too.
 - **GitVersion** can't read a worktree's `.git` file, so run version-dependent targets from a normal clone.

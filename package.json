@@ -1,0 +1,25 @@
+{
+  "name": "passel",
+  "private": true,
+  "description": "Passel's npm workspace: the web app, the extension and the packages they share",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "npm@12.2.3",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "~6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "fsevents": false
+  }
+}

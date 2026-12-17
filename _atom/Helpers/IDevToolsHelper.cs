@@ -23,8 +23,24 @@ internal interface IDevToolsHelper : IBuildAccessor
 
     static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
-    /// <summary>The repository's root directory, where <c>global.json</c> is.</summary>
-    string RepositoryRoot => RootedFileSystem.AtomRootDirectory.Path;
+    /// <summary>
+    ///     The repository's root directory: the nearest directory, from the current one up, that holds both
+    ///     <c>global.json</c> and the <c>_atom</c> project. Atom's own root looks for a <c>.git</c> directory, which a
+    ///     git worktree doesn't have (its <c>.git</c> is a file), so in a worktree it finds the main checkout instead;
+    ///     that is the fallback here.
+    /// </summary>
+    string RepositoryRoot
+    {
+        get
+        {
+            for (var dir = new DirectoryInfo(Environment.CurrentDirectory); dir is not null; dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, "global.json")) &&
+                    Directory.Exists(Path.Combine(dir.FullName, "_atom")))
+                    return dir.FullName;
+
+            return RootedFileSystem.AtomRootDirectory.Path;
+        }
+    }
 
     /// <summary>
     ///     <c>$PASSEL_TOOLS_DIR</c> when it is set, otherwise <c>.tools/</c> in the repository.
