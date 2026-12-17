@@ -126,7 +126,7 @@ void main() {
   });
 
   group('over HTTP', () {
-    final base = Uri.parse('http://10.0.2.2:5000');
+    final base = Uri.parse('http://10.0.2.2:5080');
 
     test('lists items with the Dev scheme and the cursor', () async {
       late http.Request seen;
@@ -141,7 +141,7 @@ void main() {
 
       final page = await api.listItems(cursor: 'n1');
 
-      expect(seen.url.toString(), 'http://10.0.2.2:5000/api/items?cursor=n1');
+      expect(seen.url.toString(), 'http://10.0.2.2:5080/api/items?cursor=n1');
       expect(seen.headers['Authorization'], 'Dev dev');
       expect(page.nextCursor, 'n2');
     });

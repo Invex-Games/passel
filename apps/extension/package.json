@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "wxt",
+    "dev": "wxt prepare && wxt",
     "build": "wxt prepare && svelte-check --fail-on-warnings && wxt build",
     "test": "wxt prepare && vitest run",
     "zip": "wxt zip"

@@ -325,7 +325,7 @@ Docker Desktop isn't running on this machine at the moment, and points 2, 3 and 
 
 Before milestone 2: **the decision session and the owner-only steps.**
 
-2. **Every part running end to end, on the owner's machine.**
+2. **Every part running end to end, on the owner's machine.** **Done** on 18 December 2026: [the check](docs/end-to-end-check.md), with screenshots.
    - **Build:** the API, its tests, the AppHost, the Flutter app and the npm workspace with the web app and the extension. Each gets a build and a test target in Atom, and a thin first version of the feed and of sending.
    - **Done when:** `aspire run` starts everything, and a note sent from any of the web app, the extension (loaded unpacked) and the app on the emulator appears live on the other two.
    - **Also:** work out the brand seed as a hex value ([Design](#design)). Add `README.md` and a `docs/` site.
@@ -408,6 +408,10 @@ The parcel store interface and configuration from the environment are not enough
 - **Flutter 3.50** needs Gradle 9.3.1 or later, AGP 9.1.1 or later and Kotlin 2.4.10 or later. AGP 9 turns `resValue` off unless you turn it back on. Since Flutter 3.47, Material comes from the `material_ui` package.
 - **Marten 9** generates no code at runtime. It logs lost optimistic-concurrency races at Error even when the code handles them.
 - **Tests that start their own server** copy the API's `appsettings.json`. Its `AllowedHosts` then answers every request with 400 unless the test overrides it.
+- **The emulator can't follow Aspire's ports.** An endpoint port the AppHost assigns reaches the web clients through the environment, but the Android app's address is a build value. So the API's `http` endpoint has a fixed port, 5080, not proxied, and every client defaults to it.
+- **Aspire's JavaScript resources run the `npm` they find first on the `PATH`,** whatever its version, and their `WithNpm` installs packages before starting unless told not to. The AppHost names the pinned `npm` by its full path in the resource's package-manager annotation. `AddViteApp` and `WithNpm` each add one, so remove both before adding your own: `WithAnnotation` with `Replace` throws when there are two.
+- **Driving the AppHost from a script:** `dotnet aspire start` runs it in the background, `dotnet aspire logs <resource>` reads a resource's output (including the command line it started), and `dotnet aspire stop` stops everything it started.
+- **`wxt dev` in a fresh clone** logs a failed dependency scan, because `.wxt/tsconfig.json` doesn't exist yet. The extension's `dev` script runs `wxt prepare` first.
 
 **Push and distribution:**
 

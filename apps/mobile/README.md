@@ -19,15 +19,21 @@ The app talks to the API's `http` endpoint, which the debug build may reach on `
 
 | `--dart-define` | Default | What it sets |
 |-|-|-|
-| `PASSEL_API_URL` | `http://10.0.2.2:5000` | The API's origin |
+| `PASSEL_API_URL` | `http://10.0.2.2:5080` | The API's origin |
 | `PASSEL_DEV_USER` | `dev` | The user in `Authorization: Dev <user>` |
 | `PASSEL_DYNAMIC_COLOR` | `true` | `false` shows the brand palette instead of the wallpaper's colours |
 
-Before the real API runs, [`tool/stub_api.dart`](tool/stub_api.dart) stands in for it, in memory:
+With `dotnet aspire run` going in the repository's root, which puts the API on the host's port 5080, start an emulator and run the app with the defaults:
 
 ```
-dart run tool/stub_api.dart --port 5000 --seed 60
-flutter run --dart-define=PASSEL_API_URL=http://10.0.2.2:5000
+flutter run
+```
+
+Without Aspire, [`tool/stub_api.dart`](tool/stub_api.dart) stands in for the API, in memory, on the same port:
+
+```
+dart run tool/stub_api.dart --seed 60
+flutter run
 ```
 
 ## Layout

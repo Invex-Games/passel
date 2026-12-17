@@ -42,7 +42,7 @@ export default defineConfig(({ mode }) => {
         ],
         server: {
             // The browser calls relative /api paths, so the app and the API share an origin as in production
-            // ([0003]). PR 6's AppHost sets PASSEL_API_URL to the API's address.
+            // ([0003]). The AppHost sets PASSEL_API_URL to the API's address.
             proxy: {
                 '/api': {
                     target: apiProxyTarget(env.PASSEL_API_URL),

@@ -52,18 +52,33 @@ dotnet atom --help
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 
-`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The web apps' targets and the generated GitHub workflows arrive later in milestones 2 and 3.
-
-`aspire run` in the root (or `dotnet run --project src/Passel.AppHost`) starts PostgreSQL 18 and the API in Development, where it accepts `Authorization: Dev <user>`. The API's address is in the Aspire dashboard.
+`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The generated GitHub workflows arrive in milestone 3.
 
 `TestMobile` and `BuildMobile` use the pinned Flutter and install nothing either, and skip when `PASSEL_SETUP_MOBILE=0`. [apps/mobile/README.md](apps/mobile/README.md) covers running the app.
+
+## Running everything
+
+`dotnet aspire run` in the root (or `aspire run` with the tools on the `PATH`, or `dotnet run --project src/Passel.AppHost`) needs Docker, and starts:
+
+| Resource | Address | What it is |
+|-|-|-|
+| `postgres` | assigned by Aspire | PostgreSQL 18, with a data volume per checkout |
+| `api` | `http://localhost:5080` | The API in Development, where it accepts `Authorization: Dev <user>`. Its `https` endpoint gets a port from Aspire |
+| `web` | `http://localhost:5173` | The web app's Vite dev server, proxying `/api` to the API |
+| `extension` | port 3000 | The extension's `wxt dev`: load `apps/extension/.output/chrome-mv3-dev` unpacked |
+
+The API's and the web app's ports are fixed in `src/Passel.AppHost/LocalPorts.cs` (the extension's is WXT's default), and every client's development default points at 5080: the API's port can't come from Aspire, because the Android emulator can't read Aspire's environment. So only one run fits on a machine, and the stub API can't run beside it. The AppHost runs the web app and the extension on the npm in the tools directory's `paths.txt` (`PASSEL_TOOLS_DIR`, or `.tools/`) when setup installed one there, and installs no packages itself.
+
+The Android app stays outside Aspire: start an emulator, then `flutter run` in `apps/mobile`. Its debug build calls `http://10.0.2.2:5080`, the host's port 5080 as the emulator sees it. All three clients sign in as `dev`, so they share one feed. [docs/end-to-end-check.md](docs/end-to-end-check.md) is milestone 2's check that a note sent from each appears live on the other two; repeat it after a change that touches how the clients reach the API.
+
+`npm run docs` serves the docs site, the Markdown in `docs/` rendered by Docsify, on port 3001.
 
 ## Layout
 
 | Path | What it holds |
 |-|-|
 | `_atom/` | The Atom build project: targets in `Targets/`, shared helpers in `Helpers/` |
-| `eng/` | The bootstraps |
+| `eng/` | The bootstraps, and the Vite configuration that serves the docs site (`npm run docs`) |
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
@@ -78,13 +93,14 @@ dotnet atom --help
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
+| `docs/` | The docs site: `index.html` (Docsify, with no build step), `_sidebar.md` and the pages |
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |
 | `resources/` | Icons, and the banner and icon sources |
 
-## Running the web clients
+## Running the web clients without Aspire
 
-Until the AppHost runs them, start the stub API and then either client:
+Start the stub API, in memory, and then either client:
 
 | What | Command | Configuration |
 |-|-|-|

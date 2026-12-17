@@ -21,11 +21,11 @@ servers:
   - url: https://passel.link
     description: Production. The web app shares this origin; the API is under `/api`.
   - url: http://localhost:{port}
-    description: Local run under Aspire. The AppHost assigns the port and hands it to each client.
+    description: Local run under Aspire, or the stub API. The API's http endpoint has a fixed port, which every client defaults to.
     variables:
       port:
-        default: '5000'
-        description: Assigned by the AppHost.
+        default: '5080'
+        description: Fixed by the AppHost (LocalPorts.Api).
 security:
   - dev: []
 tags:
