@@ -182,6 +182,7 @@ public sealed class ItemNotificationListener(
                     // stream again. Anything queued after this point is announced after the resync, in order.
                     while (_payloads.Reader.TryRead(out _))
                     {
+                        // Discard: the resync below replaces every change still queued
                     }
 
                     logger.LogWarning("The item change backlog overflowed: sent resync to every stream");
@@ -216,8 +217,14 @@ public sealed class ItemNotificationListener(
     /// </summary>
     private void Enqueue(string payload)
     {
-        if (!_payloads.Writer.TryWrite(payload))
-            Volatile.Write(ref _overflowed, 1);
+        if (_payloads.Writer.TryWrite(payload))
+            return;
+
+        Volatile.Write(ref _overflowed, 1);
+
+        // The dispatcher may have emptied the backlog since the write failed, and then nothing would wake it to see
+        // the flag. Queue a resync too: if that fails, the backlog is still full, so the dispatcher will wake anyway.
+        _payloads.Writer.TryWrite(ResyncAll);
     }
 
     private async Task Handle(string payload, CancellationToken cancellationToken)
