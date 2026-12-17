@@ -75,4 +75,5 @@ from="100.64.0.0/10",command="/usr/local/bin/passel-deploy-gate",restrict ssh-ed
   - created the CI credential as **OpenID Connect** rather than an OAuth client, by the owner's decision, so no Tailscale secret exists: issuer GitHub, subject `repo:Invex-Games/passel:environment:production`, scope Auth Keys write with `tag:ci` only.
 
   GitHub now holds `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` as `production` environment variables, and `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` as repository variables. The known-hosts line was built from the server's host key, fingerprint `SHA256:pby0ER7Bo2ER20WkXEgrb1ySIXDS6IEO7sXuiwwfn+0`.
+- **17 December 2026:** step 6 done by the owner. The Chrome Web Store developer account is registered, with publisher name **Invex** and a verified contact email. Claude in Chrome can't script the Chrome Web Store, so later steps there, including the extension's first upload, are the owner's.
 - Steps 2 to 9: the click-by-click list, with every value, is [docs/setup/owner-checklist.md](../setup/owner-checklist.md).

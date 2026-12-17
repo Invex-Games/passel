@@ -135,7 +135,7 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
   - **Personal:** needs government ID. A new personal account must run a **closed test with at least 12 testers for 14 continuous days** before it can publish to production. Plan for it: milestone 3 then needs 12 testers, a two-week wait, or both.
   - **Organisation:** needs a D-U-N-S number for the organisation and its verification, but has no closed-test requirement.
   - **Send to Claude:** which type, and the developer account's name as it will show on the store.
-- [ ] **Chrome Web Store developer account** at chrome.google.com/webstore/devconsole ($5 once). The Google account needs 2-step verification. Set the publisher name and contact email; a verified contact email is required before publishing.
+- [ ] **Chrome Web Store developer account** at chrome.google.com/webstore/devconsole ($5 once). The Google account needs 2-step verification. Set the publisher name and contact email; a verified contact email is required before publishing. Chrome doesn't let extensions script the Chrome Web Store, so Claude in Chrome can't help here: every step in this dashboard, including the first upload, is the owner's.
 
 ## Step 7: DNS
 
