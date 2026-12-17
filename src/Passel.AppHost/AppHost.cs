@@ -46,7 +46,8 @@ builder.AddViteApp("web", "../../apps/web")
 
 // The extension's `wxt dev`: it writes apps/extension/.output/chrome-mv3-dev, which is loaded unpacked, and serves
 // its hot reload on WXT's default port, 3000. The popup calls the API's origin directly, under the host permission
-// that WXT_PASSEL_API_URL sets. WXT takes its port from its own configuration, not from Aspire, so it has no endpoint here.
+// that WXT_PASSEL_API_URL sets. WXT takes its port from its own configuration, not from Aspire, so it has no
+// endpoint here.
 builder.AddJavaScriptApp("extension", "../../apps/extension", "dev")
     .WithNpm(install: false)
     .WithPinnedNode(builder.AppHostDirectory)

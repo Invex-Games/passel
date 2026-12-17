@@ -36,4 +36,4 @@ The site is the Markdown in `docs/`, rendered in the browser by [Docsify](https:
 npm run docs
 ```
 
-Then open the address it prints (port 3001). Every page also reads well on GitHub as it is.
+Then open the address it prints (port 3001). Wherever it is served, serve `docs/` at the root of its host: the sidebar and the images use root paths. Every page also reads well on GitHub as it is.

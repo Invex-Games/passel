@@ -9,10 +9,10 @@ namespace Passel.AppHost;
 internal static class LocalTools
 {
     /// <summary>
-    ///     Call after <c>WithNpm</c>. Runs the resource's npm from the tools directory (<c>PASSEL_TOOLS_DIR</c>, or
-    ///     <c>.tools</c> in the repository) with that directory's tools first on its PATH, so npm's scripts get the pinned Node too. When
-    ///     setup installed nothing there (the tools on the PATH were already the pinned versions), the resource is
-    ///     left as it is.
+    ///     Call after <c>WithNpm</c>. Runs the resource's npm from the tools directory (<c>PASSEL_TOOLS_DIR</c>,
+    ///     resolved as Atom resolves it, or <c>.tools</c> in the repository) with that directory's tools first on its
+    ///     PATH, so npm's scripts get the pinned Node too. When setup installed nothing there (the tools on the PATH
+    ///     were already the pinned versions), the resource is left as it is.
     /// </summary>
     public static IResourceBuilder<T> WithPinnedNode<T>(this IResourceBuilder<T> resource, string appHostDirectory)
         where T : JavaScriptAppResource
@@ -42,13 +42,15 @@ internal static class LocalTools
             .WithEnvironment("PATH", path);
     }
 
-    /// <summary>The directories listed in <c>paths.txt</c> in the tools directory, or none when there is no such file.</summary>
+    /// <summary>
+    ///     The directories listed in <c>paths.txt</c> in the tools directory, or none when there is no such file.
+    /// </summary>
     static string[] ToolPaths(string appHostDirectory)
     {
         var repositoryRoot = Path.GetFullPath(Path.Combine(appHostDirectory, "..", ".."));
 
         var toolsDirectory = Environment.GetEnvironmentVariable("PASSEL_TOOLS_DIR") is { Length: > 0 } configured
-            ? Path.GetFullPath(configured, repositoryRoot)
+            ? Path.GetFullPath(configured)
             : Path.Combine(repositoryRoot, ".tools");
 
         var pathsFile = Path.Combine(toolsDirectory, "paths.txt");

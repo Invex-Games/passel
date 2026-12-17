@@ -14,7 +14,10 @@ export const extensionId = 'eianfkdfjnjfaampejhlkkhmepenfban';
 /** Where a production build calls the API ([0003]: the API shares the web app's origin). */
 export const productionApiOrigin = 'https://passel.link';
 
-/** Where a development build calls the API when nothing is configured: the API's local port under Aspire, which the stub API uses too. */
+/**
+ * Where a development build calls the API when nothing is configured: the API's local port under Aspire, which the
+ * stub API uses too.
+ */
 export const developmentApiOrigin = 'http://localhost:5080';
 
 /**
