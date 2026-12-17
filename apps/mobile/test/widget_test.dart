@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:passel/app.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/theme/motion.dart';
 import 'package:passel/theme/passel_tokens.g.dart';
 import 'package:passel/ui/item_card.dart';
 
@@ -147,6 +148,29 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    api.stream.created(note('b', 'Arrived'));
+    await tester.pump();
+
+    final opacity = tester.widget<Opacity>(
+      find.descendant(
+        of: find.byType(SpringArrival),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, 1);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a system animation scale of 0 turns arrivals off too', (
+    tester,
+  ) async {
+    SystemMotion.scale.value = 0;
+    addTearDown(() => SystemMotion.scale.value = 1);
 
     await pumpApp(tester);
     await resyncWith(tester, [('a', 'First')]);

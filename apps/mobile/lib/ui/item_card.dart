@@ -1,4 +1,3 @@
-import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/items.dart';
@@ -145,9 +144,7 @@ class _SpringArrivalState extends State<SpringArrival>
     if (SystemMotion.reduced(context)) {
       _controller.value = 1;
     } else {
-      _controller.animateWith(
-        SpringSimulation(springOf(PasselMotion.defaultSpatial), 0, 1, 0),
-      );
+      _controller.animateWith(scaledSpring(PasselMotion.defaultSpatial));
     }
   }
 

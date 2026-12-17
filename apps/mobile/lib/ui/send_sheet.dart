@@ -8,7 +8,7 @@ import '../theme/passel_tokens.g.dart';
 
 /// Opens the send sheet, which springs up from the bottom. Answers true when a note was sent.
 Future<bool> showSendSheet(BuildContext context) async {
-  final spring = SpringCurve(PasselMotion.defaultSpatial);
+  final spring = SpringCurve(PasselMotion.defaultSpatial, overshoot: false);
   final sent = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
