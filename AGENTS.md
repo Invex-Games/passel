@@ -45,8 +45,8 @@ dotnet atom --help
 | Target | What it does |
 |-|-|
 | `SetupDevEnvironment` | Installs the pinned Node, npm and Flutter where needed, restores npm and pub packages once they exist, and reports versions |
-| `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root) |
-| `TestWeb` | Runs the npm workspace's tests (`npm test` in the root), including the check that the generated token files are up to date |
+| `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root): `svelte-check` on every Svelte package, and the web app's and the extension's production builds |
+| `TestWeb` | Runs the npm workspace's vitest tests (`npm test` in the root), including the check that the generated token files are up to date |
 | `BuildApi` | Builds `Passel.slnx`: the API, the AppHost and the API's tests |
 | `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES` |
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
@@ -67,7 +67,10 @@ dotnet atom --help
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
-| `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and later the Svelte components |
+| `packages/core/` | The client core with no framework: the API client, the event stream reader and the feed store, and a fake API (`testing/`) for tests and local runs |
+| `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and the Material 3 Svelte components (`src/components/`) |
+| `apps/web/` | The SvelteKit web app, with the static adapter and the PWA plugin |
+| `apps/extension/` | The WXT Chrome extension (Manifest V3) |
 | `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/`) |
@@ -78,6 +81,16 @@ dotnet atom --help
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |
 | `resources/` | Icons, and the banner and icon sources |
+
+## Running the web clients
+
+Until the AppHost runs them, start the stub API and then either client:
+
+| What | Command | Configuration |
+|-|-|-|
+| The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset) |
+| The web app, on port 5173 | `npm run dev --workspace @passel/web` | `PASSEL_API_URL`: where the dev server proxies `/api` (the stub when unset). `VITE_PASSEL_DEV_USER`: the development user (`dev` when unset) |
+| The extension | `npm run dev --workspace @passel/extension`, then load `apps/extension/.output/chrome-mv3-dev` unpacked | `WXT_PASSEL_API_URL`: the API's origin, which also sets the host permission (the stub when unset; `https://passel.link` in a production build). `WXT_PASSEL_DEV_USER`: the development user |
 
 ## Conventions
 

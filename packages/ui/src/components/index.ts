@@ -1,0 +1,12 @@
+// Passel's Material 3 components, built on Bits UI and the tokens. Import the theme too
+// (`@passel/ui/theme.css`), and point Tailwind at this package's sources with `@source`.
+
+export { default as AppBar } from './AppBar.svelte';
+export { default as Button } from './Button.svelte';
+export { default as ComposeField } from './ComposeField.svelte';
+export { default as FeedItemCard } from './FeedItemCard.svelte';
+export { default as FeedScreen } from './FeedScreen.svelte';
+export { default as Snackbar } from './Snackbar.svelte';
+export { default as StatusChip } from './StatusChip.svelte';
+export { focusRing, stateLayer } from './focus.ts';
+export { svelteSpring, type SvelteSpringOptions } from '../motion.ts';

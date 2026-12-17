@@ -1,0 +1,17 @@
+{
+  "name": "@passel/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Passel's client core, with no framework: the API client, the event stream reader and the feed store",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./testing/fake-server.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "stub": "node testing/stub-server.ts"
+  }
+}

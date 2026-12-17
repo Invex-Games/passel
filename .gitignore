@@ -564,3 +564,6 @@ http-client.private.env.json
 *.jks
 coverage/
 
+
+# The web app's static build
+apps/web/build/

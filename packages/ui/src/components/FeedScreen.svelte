@@ -1,0 +1,108 @@
+<!--
+    The feed and the send field, on one screen: what both the web app and the extension show. It starts the store's
+    event stream when it mounts and stops it when it unmounts, so in the extension the open popup holds the stream.
+-->
+<script lang="ts">
+    import type { FeedStore } from '@passel/core';
+    import { onMount } from 'svelte';
+    import { fromStore } from 'svelte/store';
+    import AppBar from './AppBar.svelte';
+    import Button from './Button.svelte';
+    import ComposeField from './ComposeField.svelte';
+    import FeedItemCard from './FeedItemCard.svelte';
+    import Snackbar from './Snackbar.svelte';
+    import StatusChip from './StatusChip.svelte';
+
+    interface Props {
+        store: FeedStore;
+        /** The development user the client signs in as, shown under the title. */
+        user: string;
+        /** `compact` for the extension's popup, `large` for a page. */
+        size?: 'compact' | 'large';
+    }
+
+    let { store, user, size = 'large' }: Props = $props();
+
+    // svelte-ignore state_referenced_locally
+    const feed = fromStore(store);
+    const current = $derived(feed.current);
+
+    let message = $state<string | null>(null);
+
+    // Which items were already shown, so that only new arrivals at the top spring in. Not reactive on purpose: it
+    // is read as each card is created.
+    const seen = new Set<string>();
+    const flags = { primed: false };
+    $effect(() => {
+        for (const item of current.items) seen.add(item.id);
+        if (current.status === 'ready') flags.primed = true;
+    });
+
+    onMount(() => {
+        store.start();
+        return () => store.stop();
+    });
+
+    async function loadOlder(): Promise<void> {
+        await store.loadOlder();
+        if (store.state.error) message = "Couldn't load older items. Try again in a moment.";
+    }
+
+    async function send(text: string): Promise<boolean> {
+        const result = await store.send({ kind: 'note', text });
+        if (result.ok) return true;
+        const { error } = result;
+        message =
+            error.outcomeUnknown
+                ? "Couldn't send. It may have arrived anyway, so check the feed before sending again."
+                : error.isUnauthorized
+                  ? 'Passel refused your sign-in.'
+                  : `Couldn't send: ${error.message}`;
+        return false;
+    }
+</script>
+
+<div class="bg-surface text-on-surface flex min-h-full flex-col font-sans">
+    <AppBar title="Passel" subtitle="Signed in as {user}" {size}>
+        {#snippet trailing()}
+            <StatusChip connection={current.connection} />
+        {/snippet}
+    </AppBar>
+
+    <main class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 {size === 'large' ? 'p-6' : 'p-4'}">
+        <ComposeField onsend={send} disabled={current.status === 'signed-out'} />
+
+        <h2 class="text-title-large mt-2 px-1 font-semibold">Your feed</h2>
+
+        {#if current.status === 'signed-out'}
+            <div class="bg-error-container text-on-error-container rounded-xl p-5" role="alert">
+                <p class="text-title-medium font-semibold">Signed out</p>
+                <p class="text-body-large mt-1">Passel refused the development user “{user}”.</p>
+            </div>
+        {:else if current.status === 'loading'}
+            <p class="text-body-large text-on-surface-variant px-1" role="status">
+                {current.error ? "Can't reach Passel. Trying again…" : 'Loading your feed…'}
+            </p>
+        {:else if current.items.length === 0 && !current.nextCursor}
+            <div class="bg-secondary-container text-on-secondary-container rounded-xl p-6">
+                <p class="text-headline-small font-semibold">Nothing here yet</p>
+                <p class="text-body-large mt-2">Send a note, and it shows up on all your devices.</p>
+            </div>
+        {:else}
+            <ol class="flex flex-col gap-3" aria-label="Your feed, newest first">
+                {#each current.items as item, index (item.id)}
+                    <li><FeedItemCard {item} arriving={flags.primed && index === 0 && !seen.has(item.id)} /></li>
+                {/each}
+            </ol>
+            {#if current.nextCursor}
+                <div class="flex justify-center py-2">
+                    <Button variant="tonal" disabled={current.loadingOlder} onclick={loadOlder}>
+                        {current.loadingOlder ? 'Loading…' : 'Load older'}
+                    </Button>
+                </div>
+            {/if}
+        {/if}
+    </main>
+
+    <Snackbar {message} onclose={() => (message = null)} />
+</div>

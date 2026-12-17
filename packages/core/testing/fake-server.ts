@@ -1,0 +1,331 @@
+// An in-memory Passel API that follows docs/api: the development sign-in, the feed with keyset paging, sends and
+// deletes, and the event stream. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// app and the extension can run before the real API does. It is for tests and local runs only.
+
+import type { Item } from '../src/types.ts';
+
+/**
+ * Answers a request instead of the fake, or `undefined` to let the fake answer it. It may wait first, or call `next`
+ * for the fake's own answer and hold that back.
+ */
+export type Intercept = (
+    request: Request,
+    next: () => Promise<Response>,
+) => Promise<Response | undefined> | Response | undefined;
+
+export interface FakePasselOptions {
+    /** The `retry:` the stream's first frame carries, in ms. */
+    readonly retryMs?: number;
+    /** Sends `ping` after this many ms without another event; 0 (the default) never pings. */
+    readonly pingMs?: number;
+    /** Adds CORS headers, for previewing a client outside its own origin. The real API sends none. */
+    readonly cors?: boolean;
+}
+
+/** An item to store: an item's own properties, with the id and time made up when left out. */
+export type NewItem = DistributiveOmit<Item, 'id' | 'createdAt'> & { readonly id?: string; readonly createdAt?: string };
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+interface StoredItem {
+    readonly seq: number;
+    readonly item: Item;
+}
+
+interface UserRecord {
+    readonly id: string;
+    readonly name: string;
+    /** Newest first. */
+    items: StoredItem[];
+}
+
+interface OpenStream {
+    readonly user: string;
+    readonly controller: ReadableStreamDefaultController<Uint8Array>;
+    ping: ReturnType<typeof setTimeout> | undefined;
+}
+
+const encoder = new TextEncoder();
+const devUserPattern = /^Dev ([A-Za-z0-9._-]{1,64})$/;
+const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+
+function newId(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(22));
+    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+    return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json', ...headers },
+    });
+}
+
+function problem(status: number, title: string, errors?: Record<string, string[]>): Response {
+    return json(status, { type: `https://tools.ietf.org/html/rfc9110`, title, status, ...(errors && { errors }) });
+}
+
+/**
+ * .NET's `string.IsNullOrWhiteSpace` for a string: every character is a Unicode space separator, a line or
+ * paragraph separator, U+0009 to U+000D, or U+0085. Unlike JavaScript's `\s`, U+FEFF is not whitespace.
+ */
+function isWhitespaceOnly(text: string): boolean {
+    return /^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]*$/u.test(text);
+}
+
+export class FakePassel {
+    readonly #users = new Map<string, UserRecord>();
+    readonly #streams = new Set<OpenStream>();
+    readonly #options: FakePasselOptions;
+    #seq = 0;
+
+    /** Set by a test to fail, delay or replace requests. */
+    intercept: Intercept | null = null;
+
+    /** Every request the fake received, in order, as `METHOD /path?query`. */
+    readonly requests: string[] = [];
+
+    constructor(options: FakePasselOptions = {}) {
+        this.#options = options;
+    }
+
+    /** The fake's `fetch`, which a client takes in place of the global one. */
+    readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const request = new Request(input, init);
+        const signal = request.signal;
+        const url = new URL(request.url);
+        this.requests.push(`${request.method} ${url.pathname}${url.search}`);
+        if (signal.aborted) throw abortError();
+
+        const next = () => this.#handle(request, url);
+        const intercepted = await raceAbort(Promise.resolve(this.intercept?.(request, next)), signal);
+        const response = intercepted ?? (await next());
+        return this.#options.cors ? withCors(response) : response;
+    };
+
+    /** Adds an item to a user's feed without announcing it, as if it was stored while no stream was open. */
+    store(user: string, item: NewItem): Item {
+        const record = this.#user(user);
+        const full = { ...item, id: item.id ?? newId(), createdAt: item.createdAt ?? new Date().toISOString() } as Item;
+        record.items.unshift({ seq: ++this.#seq, item: full });
+        return full;
+    }
+
+    /** Adds an item and announces it, as a send from another client would. */
+    create(user: string, item: NewItem): Item {
+        const full = this.store(user, item);
+        this.emit(user, 'item-created', full);
+        return full;
+    }
+
+    /** Deletes an item and announces it, as a delete from another client would. */
+    remove(user: string, id: string): void {
+        const record = this.#user(user);
+        record.items = record.items.filter((stored) => stored.item.id !== id);
+        this.emit(user, 'item-deleted', { id });
+    }
+
+    /** A user's items, newest first. */
+    items(user: string): Item[] {
+        return this.#user(user).items.map((stored) => stored.item);
+    }
+
+    /** Sends one event to every open stream of a user. */
+    emit(user: string, event: string, data: unknown): void {
+        this.write(user, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    }
+
+    /** Writes raw text to every open stream of a user. */
+    write(user: string, text: string): void {
+        for (const stream of this.#streams) {
+            if (stream.user !== user) continue;
+            stream.controller.enqueue(encoder.encode(text));
+            this.#schedulePing(stream);
+        }
+    }
+
+    /** Ends every open stream, or a user's, as a server restart would. */
+    closeStreams(user?: string): void {
+        for (const stream of [...this.#streams]) {
+            if (user !== undefined && stream.user !== user) continue;
+            this.#close(stream);
+            stream.controller.close();
+        }
+    }
+
+    /** How many streams are open, for a user or for everyone. */
+    openStreams(user?: string): number {
+        return [...this.#streams].filter((stream) => user === undefined || stream.user === user).length;
+    }
+
+    async #handle(request: Request, url: URL): Promise<Response> {
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
+        if (!url.pathname.startsWith('/api/')) return problem(404, 'Not Found');
+
+        const auth = devUserPattern.exec(request.headers.get('Authorization') ?? '');
+        if (!auth) return new Response(null, { status: 401 });
+        const user = this.#user(auth[1]!);
+        const path = url.pathname;
+
+        if (path === '/api/me' && request.method === 'GET') return json(200, { id: user.id, name: user.name });
+        if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
+        if (path === '/api/items' && request.method === 'POST') return this.#send(user, request);
+        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal);
+
+        const match = /^\/api\/items\/([^/]+)$/.exec(path);
+        if (match) {
+            const id = decodeURIComponent(match[1]!);
+            const stored = user.items.find((s) => s.item.id === id);
+            if (!stored) return problem(404, 'Not Found');
+            if (request.method === 'GET') return json(200, stored.item);
+            if (request.method === 'DELETE') {
+                this.remove(user.name, id);
+                return new Response(null, { status: 204 });
+            }
+        }
+        return problem(405, 'Method Not Allowed');
+    }
+
+    #list(user: UserRecord, url: URL): Response {
+        const limitText = url.searchParams.get('limit');
+        const limit = limitText === null ? 50 : Number(limitText);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+            return problem(400, 'One or more validation errors occurred.', { limit: ['The limit must be 1 to 100.'] });
+
+        let items = user.items;
+        const cursor = url.searchParams.get('cursor');
+        if (cursor !== null) {
+            const match = /^c(\d+)$/.exec(cursor);
+            if (!match) return problem(400, 'One or more validation errors occurred.', { cursor: ['The cursor is not valid.'] });
+            const after = Number(match[1]);
+            items = items.filter((stored) => stored.seq < after);
+        }
+
+        const page = items.slice(0, limit);
+        const more = items.length > limit;
+        return json(200, { items: page.map((s) => s.item), nextCursor: more ? `c${page.at(-1)!.seq}` : null });
+    }
+
+    async #send(user: UserRecord, request: Request): Promise<Response> {
+        if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
+            return problem(415, 'Unsupported Media Type');
+
+        let parsed: unknown;
+        try {
+            parsed = await request.json();
+        } catch {
+            return problem(400, 'The request body could not be read.');
+        }
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+            return problem(400, 'The request body could not be read.');
+        const body = parsed as Record<string, unknown>;
+
+        const invalid = (field: string, message: string) =>
+            problem(400, 'One or more validation errors occurred.', { [field]: [message] });
+
+        let item: Item;
+        if (body.kind === 'note') {
+            const text = body.text;
+            if (typeof text !== 'string' || text.length < 1 || text.length > 65536 || isWhitespaceOnly(text))
+                return invalid('text', 'The text must be 1 to 65,536 characters and not only whitespace.');
+            item = { kind: 'note', id: newId(), createdAt: new Date().toISOString(), text };
+        } else if (body.kind === 'link') {
+            const { url, title } = body;
+            if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\/[^\s]+$/i.test(url) || !URL.canParse(url))
+                return invalid('url', 'The URL must be an absolute http or https URL.');
+            if (title !== undefined && title !== null && (typeof title !== 'string' || title.length > 256 || isWhitespaceOnly(title)))
+                return invalid('title', 'The title must be 1 to 256 characters and not only whitespace.');
+            item = { kind: 'link', id: newId(), createdAt: new Date().toISOString(), url, title: (title as string | undefined) ?? null };
+        } else {
+            return problem(400, 'The request body could not be read.');
+        }
+
+        user.items.unshift({ seq: ++this.#seq, item });
+        this.emit(user.name, 'item-created', item);
+        return json(201, item, { Location: `/api/items/${item.id}` });
+    }
+
+    #events(user: UserRecord, signal: AbortSignal): Response {
+        let open: OpenStream | undefined;
+        const body = new ReadableStream<Uint8Array>({
+            start: (controller) => {
+                open = { user: user.name, controller, ping: undefined };
+                this.#streams.add(open);
+                const retry = this.#options.retryMs ?? 3000;
+                controller.enqueue(encoder.encode(`retry: ${retry}\nevent: resync\ndata: {}\n\n`));
+                this.#schedulePing(open);
+            },
+            cancel: () => {
+                if (open) this.#close(open);
+            },
+        });
+        signal.addEventListener(
+            'abort',
+            () => {
+                if (!open || !this.#streams.has(open)) return;
+                this.#close(open);
+                open.controller.error(abortError());
+            },
+            { once: true },
+        );
+        return new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
+        });
+    }
+
+    #schedulePing(stream: OpenStream): void {
+        const pingMs = this.#options.pingMs ?? 0;
+        if (pingMs <= 0) return;
+        clearTimeout(stream.ping);
+        stream.ping = setTimeout(() => {
+            if (!this.#streams.has(stream)) return;
+            stream.controller.enqueue(encoder.encode('event: ping\ndata: {}\n\n'));
+            this.#schedulePing(stream);
+        }, pingMs);
+    }
+
+    #close(stream: OpenStream): void {
+        clearTimeout(stream.ping);
+        this.#streams.delete(stream);
+    }
+
+    #user(name: string): UserRecord {
+        let record = this.#users.get(name);
+        if (!record) {
+            record = { id: newId(), name, items: [] };
+            this.#users.set(name, record);
+        }
+        return record;
+    }
+}
+
+function abortError(): DOMException {
+    return new DOMException('The operation was aborted', 'AbortError');
+}
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(abortError());
+    return new Promise((resolve, reject) => {
+        const onAbort = () => reject(abortError());
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+            (value) => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            },
+            (error: unknown) => {
+                signal.removeEventListener('abort', onAbort);
+                reject(error);
+            },
+        );
+    });
+}
+
+function withCors(response: Response): Response {
+    const headers = new Headers(response.headers);
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
