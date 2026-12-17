@@ -1,0 +1,23 @@
+{
+  "name": "@passel/extension",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Passel's Chrome extension: WXT and Manifest V3",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt prepare && svelte-check --fail-on-warnings && wxt build",
+    "test": "vitest run",
+    "zip": "wxt zip"
+  },
+  "dependencies": {
+    "@passel/core": "0.0.0",
+    "@passel/ui": "0.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5",
+    "wxt": "0.21.5"
+  }
+}

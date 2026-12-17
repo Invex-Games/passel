@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@import "@passel/ui/theme.css";
+
+/* The components live in packages/ui, which Tailwind doesn't scan on its own. */
+@source "../../../../packages/ui/src";
+
+/* Chrome sizes a popup to its content, up to 800 by 600: a fixed width, and a vertical scrollbar inside it. */
+html {
+    width: 400px;
+    min-height: 560px;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+}
+
+body {
+    @apply bg-surface text-on-surface m-0 font-sans antialiased;
+}
