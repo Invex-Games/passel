@@ -2,9 +2,7 @@ import adapter from '@sveltejs/adapter-static';
 import tailwindcss from '@tailwindcss/vite';
 import { withPwa } from '@vite-pwa/sveltekit';
 import { defineConfig, loadEnv } from 'vite';
-
-/** Where the dev server sends `/api` when PASSEL_API_URL isn't set: the stub API's default port. */
-const defaultApiUrl = 'http://localhost:5080';
+import { apiProxyTarget } from './src/lib/dev-config.ts';
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), 'PASSEL_');
@@ -45,7 +43,7 @@ export default defineConfig(({ mode }) => {
             // ([0003]). PR 6's AppHost sets PASSEL_API_URL to the API's address.
             proxy: {
                 '/api': {
-                    target: env.PASSEL_API_URL || defaultApiUrl,
+                    target: apiProxyTarget(env.PASSEL_API_URL),
                     changeOrigin: true,
                     secure: false,
                 },

@@ -29,12 +29,12 @@
     });
 </script>
 
-<div class="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center p-4">
+<!-- The live region is always present, so screen readers announce the message when it appears in it. -->
+<div class="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center p-4" role="status">
     {#if message}
         <div
             class="bg-inverse-surface text-inverse-on-surface text-body-large pointer-events-auto flex min-h-14 w-full max-w-xl items-center gap-2 rounded-lg py-2 pr-2 pl-5 shadow-lg"
             style:transform="translateY({offset.current * 120}%)"
-            role="status"
         >
             <p class="flex-1">{message}</p>
             {#if actionLabel && onaction}

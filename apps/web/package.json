@@ -8,7 +8,8 @@
   "scripts": {
     "dev": "vite dev",
     "build": "svelte-kit sync && svelte-check --fail-on-warnings && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@passel/core": "0.0.0",
