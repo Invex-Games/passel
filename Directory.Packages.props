@@ -7,6 +7,7 @@
 
   <ItemGroup Label="Build">
     <PackageVersion Include="Invex.Atom.Build" Version="5.3.1" />
+    <PackageVersion Include="Invex.Atom.Module.GitHubWorkflows" Version="5.3.1" />
   </ItemGroup>
 
   <!-- The API, the AppHost and their tests. Aspire's packages match the Aspire CLI in dotnet-tools.json -->

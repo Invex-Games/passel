@@ -1,0 +1,155 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions: { }
+
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: false
+
+jobs:
+
+  BuildApi:
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+        env:
+          PASSEL_SETUP_MOBILE: 0
+
+      - name: BuildApi
+        id: BuildApi
+        run: dotnet run --project _atom/_atom.csproj -- BuildApi --skip --headless
+
+  TestApi:
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+        env:
+          PASSEL_SETUP_MOBILE: 0
+
+      - name: TestApi
+        id: TestApi
+        run: dotnet run --project _atom/_atom.csproj -- TestApi --skip --headless
+
+  BuildWeb:
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+        env:
+          PASSEL_SETUP_MOBILE: 0
+
+      - name: BuildWeb
+        id: BuildWeb
+        run: dotnet run --project _atom/_atom.csproj -- BuildWeb --skip --headless
+
+  TestWeb:
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+        env:
+          PASSEL_SETUP_MOBILE: 0
+
+      - name: TestWeb
+        id: TestWeb
+        run: dotnet run --project _atom/_atom.csproj -- TestWeb --skip --headless
+
+  TestMobile:
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+
+      - name: TestMobile
+        id: TestMobile
+        run: dotnet run --project _atom/_atom.csproj -- TestMobile --skip --headless
+
+  BuildMobile:
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Setup Java 21 (v6.3.0)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+
+      - name: BuildMobile
+        id: BuildMobile
+        run: dotnet run --project _atom/_atom.csproj -- BuildMobile --skip --headless
+
