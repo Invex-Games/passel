@@ -1,0 +1,25 @@
+# Contract fixtures
+
+JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [README](../README.md), for every test suite to share. The API's integration tests check its real responses against these files, so a client that parses them parses what the API sends.
+
+| File | What it is |
+|-|-|
+| `me.json` | `GET /api/me` |
+| `items/note.json`, `items/note-multiline.json` | A note, as a list entry, a send response, `GET /api/items/{id}` and the `item-created` event's data |
+| `items/link.json`, `items/link-without-title.json` | A link with a title, and one whose `title` is `null` |
+| `item-page.json` | `GET /api/items`: one page, here the last (`nextCursor` is `null`) |
+| `send/*.json` | `POST /api/items` bodies that are accepted. `send/X.json` answers with `items/X.json`; `note-kind-last.json` answers with `items/note.json` |
+| `send/rejected.json` | Bodies that are refused: the status, and for a 400 the keys of `errors`. A case has `body` (JSON) or `rawBody` (sent as is). `contentType` is `application/json` unless the case sets it, and `null` means no `Content-Type` header |
+| `events/resync.json`, `events/ping.json`, `events/item-deleted.json` | The `data` of those events. `item-created`'s data is an item, as in `items/` |
+| `events/stream.txt` | The example stream from the README, byte for byte |
+| `problems/validation.json`, `problems/not-found.json` | A 400 with `errors`, and a 404 |
+
+## How the API's tests compare
+
+A response matches a fixture when both have the same properties, recursively, with the same JSON types and the same values, except for values the server makes:
+
+- `id`, `createdAt` and `traceId` must match the contract's patterns, not the fixture's values.
+- `nextCursor`, when the fixture's isn't `null`, must match the cursor pattern.
+- A problem's `errors` must have the same keys; the messages are for people and may differ.
+
+The ids in these files are examples in the right format. They don't decode with the server's alphabet.

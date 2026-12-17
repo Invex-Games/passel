@@ -27,7 +27,7 @@ The bootstrap prints the line that puts installed tools on your `PATH`. The list
 |-|-|
 | .NET SDK | `global.json` |
 | Atom, the Aspire CLI | `dotnet-tools.json` |
-| Atom's packages | `Directory.Packages.props` |
+| Atom's packages, and the API's, AppHost's and tests' NuGet packages (Aspire's match the Aspire CLI) | `Directory.Packages.props` |
 | Node | `.node-version` |
 | npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`); npm also in `packageManager` in `package.json` |
 | npm packages | `package.json` in the root and in each workspace package, locked in `package-lock.json` |
@@ -47,8 +47,12 @@ dotnet atom --help
 | `SetupDevEnvironment` | Installs the pinned Node, npm and Flutter where needed, restores npm and pub packages once they exist, and reports versions |
 | `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root) |
 | `TestWeb` | Runs the npm workspace's tests (`npm test` in the root), including the check that the generated token files are up to date |
+| `BuildApi` | Builds `Passel.slnx`: the API, the AppHost and the API's tests |
+| `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES` |
 
-`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The API, the apps and their targets, and the generated GitHub workflows arrive in milestones 2 and 3.
+`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The apps' targets and the generated GitHub workflows arrive later in milestones 2 and 3.
+
+`aspire run` in the root (or `dotnet run --project src/Passel.AppHost`) starts PostgreSQL 18 and the API in Development, where it accepts `Authorization: Dev <user>`. The API's address is in the Aspire dashboard.
 
 ## Layout
 
@@ -61,6 +65,12 @@ dotnet atom --help
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
 | `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and later the Svelte components |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
+| `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/`) |
+| `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL |
+| `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
+| `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
+| `tests/Passel.Api.Tests/` | The API's integration tests |
+| `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |
 | `resources/` | Icons, and the banner and icon sources |
 

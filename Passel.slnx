@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Passel.Api/Passel.Api.csproj" />
+    <Project Path="src/Passel.AppHost/Passel.AppHost.csproj" />
+    <Project Path="src/Passel.ServiceDefaults/Passel.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Passel.Api.Tests/Passel.Api.Tests.csproj" />
+  </Folder>
+</Solution>

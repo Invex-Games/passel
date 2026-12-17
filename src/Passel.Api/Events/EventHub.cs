@@ -1,0 +1,138 @@
+using System.Threading.Channels;
+
+namespace Passel.Api.Events;
+
+/// <summary>One server-sent event, with its <c>data</c> already serialised to one line of JSON.</summary>
+public sealed record ServerEvent(string Name, string Data)
+{
+    public static readonly ServerEvent Resync = new("resync", "{}");
+    public static readonly ServerEvent Ping = new("ping", "{}");
+}
+
+/// <summary>
+///     The open event streams in this process, by user. <see cref="ItemNotificationListener" /> publishes to them;
+///     each stream reads its own bounded queue.
+/// </summary>
+public sealed class EventHub(ILogger<EventHub> logger)
+{
+    /// <summary>How many events a stream may fall behind by before it is closed. The client reconnects and resyncs.</summary>
+    private const int QueueCapacity = 256;
+
+    private readonly ILogger<EventHub> _logger = logger;
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<Guid, List<Subscription>> _byUser = [];
+
+    public bool HasSubscribers(Guid userId)
+    {
+        lock (_lock)
+            return _byUser.ContainsKey(userId);
+    }
+
+    /// <summary>Opens a queue for one stream of <paramref name="userId" />'s events. Dispose it when the stream ends.</summary>
+    public Subscription Subscribe(Guid userId)
+    {
+        var subscription = new Subscription(this,
+            userId,
+            Channel.CreateBounded<ServerEvent>(new BoundedChannelOptions(QueueCapacity)
+            {
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.Wait,
+            }));
+
+        lock (_lock)
+        {
+            if (!_byUser.TryGetValue(userId, out var list))
+                _byUser[userId] = list = [];
+
+            list.Add(subscription);
+        }
+
+        return subscription;
+    }
+
+    /// <summary>Queues an event on every open stream of <paramref name="userId" />.</summary>
+    public void Publish(Guid userId, ServerEvent serverEvent)
+    {
+        foreach (var subscription in Snapshot(userId))
+            subscription.Offer(serverEvent);
+    }
+
+    /// <summary>Queues an event on every open stream, of every user.</summary>
+    public void PublishToAll(ServerEvent serverEvent)
+    {
+        foreach (var subscription in Snapshot(null))
+            subscription.Offer(serverEvent);
+    }
+
+    /// <summary>Ends every open stream, so that shutting down doesn't wait for clients to leave.</summary>
+    public void CompleteAll()
+    {
+        foreach (var subscription in Snapshot(null))
+            subscription.Complete();
+    }
+
+    private Subscription[] Snapshot(Guid? userId)
+    {
+        lock (_lock)
+            return userId is { } id
+                ? _byUser.TryGetValue(id, out var list) ? [..list] : []
+                : [.._byUser.Values.SelectMany(l => l)];
+    }
+
+    private void Remove(Subscription subscription)
+    {
+        lock (_lock)
+        {
+            if (_byUser.TryGetValue(subscription.UserId, out var list) && list.Remove(subscription) && list.Count is 0)
+                _byUser.Remove(subscription.UserId);
+        }
+    }
+
+    /// <summary>One stream's queue of events.</summary>
+    public sealed class Subscription(EventHub hub, Guid userId, Channel<ServerEvent> channel) : IDisposable
+    {
+        public Guid UserId { get; } = userId;
+
+        private readonly CancellationTokenSource _overflowed = new();
+
+        public ChannelReader<ServerEvent> Reader => channel.Reader;
+
+        /// <summary>
+        ///     Cancelled when the stream falls behind. Its events are stale by then, so the stream must end at once,
+        ///     even in the middle of a write, rather than drain them.
+        /// </summary>
+        public CancellationToken Overflowed => _overflowed.Token;
+
+        public void Dispose()
+        {
+            channel.Writer.TryComplete();
+            hub.Remove(this);
+            _overflowed.Dispose();
+        }
+
+        internal void Offer(ServerEvent serverEvent)
+        {
+            if (channel.Writer.TryWrite(serverEvent))
+                return;
+
+            // Full (the client is too slow) or already complete. Closing the stream makes the client reconnect and
+            // start again from a resync, so nothing is lost.
+            if (!channel.Writer.TryComplete())
+                return;
+
+            hub._logger.LogWarning("Closed an event stream of user {UserId} that fell behind", UserId);
+
+            try
+            {
+                _overflowed.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The stream has already ended
+            }
+        }
+
+        internal void Complete() => channel.Writer.TryComplete();
+    }
+}

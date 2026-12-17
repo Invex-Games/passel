@@ -1,0 +1,102 @@
+using System.Text;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
+using Passel.Api.Auth;
+
+namespace Passel.Api.Events;
+
+/// <summary>The <c>Events</c> configuration section.</summary>
+public sealed class EventOptions
+{
+    public const string SectionName = "Events";
+
+    /// <summary>How long a stream may be quiet before the server sends <c>ping</c>. The contract says 20 seconds.</summary>
+    public TimeSpan PingInterval { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>The <c>retry:</c> the first frame carries, in milliseconds.</summary>
+    public int RetryMilliseconds { get; set; } = 3000;
+}
+
+/// <summary><c>GET /api/events</c>: the server-sent events stream of the caller's changes.</summary>
+public static class EventEndpoints
+{
+    public static void MapEventEndpoints(this IEndpointRouteBuilder app) =>
+        app.MapGet("/api/events", StreamEvents).WithName("streamEvents").WithTags("Events");
+
+    private static async Task StreamEvents(
+        HttpContext context,
+        EventHub hub,
+        IOptions<EventOptions> options,
+        IHostApplicationLifetime lifetime)
+    {
+        // Subscribe before the resync is written, so every change after it is either in the client's fetch of the
+        // first page or arrives as an event. The milestone 2 server keeps no log, so it ignores Last-Event-ID and
+        // always starts with resync.
+        using var subscription = hub.Subscribe(context.User.UserId());
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
+            lifetime.ApplicationStopping,
+            subscription.Overflowed);
+
+        var response = context.Response;
+        response.StatusCode = StatusCodes.Status200OK;
+        response.ContentType = "text/event-stream";
+        response.Headers.CacheControl = "no-store";
+        context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+        var writer = new EventWriter(response);
+
+        try
+        {
+            await writer.Write(ServerEvent.Resync, options.Value.RetryMilliseconds, ended.Token);
+
+            while (true)
+            {
+                using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ended.Token);
+                quiet.CancelAfter(options.Value.PingInterval);
+
+                bool more;
+
+                try
+                {
+                    more = await subscription.Reader.WaitToReadAsync(quiet.Token);
+                }
+                catch (OperationCanceledException) when (!ended.IsCancellationRequested)
+                {
+                    await writer.Write(ServerEvent.Ping, null, ended.Token);
+
+                    continue;
+                }
+
+                // Completed: the stream ended. The client reconnects.
+                if (!more)
+                    return;
+
+                while (subscription.Reader.TryRead(out var serverEvent))
+                    await writer.Write(serverEvent, null, ended.Token);
+            }
+        }
+        catch (OperationCanceledException) when (ended.IsCancellationRequested)
+        {
+            // The client left, the server is stopping, or the stream fell behind
+        }
+    }
+
+    /// <summary>Writes frames and flushes each one, so every event leaves as soon as it happens.</summary>
+    private sealed class EventWriter(HttpResponse response)
+    {
+        public async Task Write(ServerEvent serverEvent, int? retryMilliseconds, CancellationToken cancellationToken)
+        {
+            var frame = new StringBuilder();
+
+            if (retryMilliseconds is { } retry)
+                frame.Append("retry: ").Append(retry).Append('\n');
+
+            // Data is one line of JSON: the serialiser escapes line breaks inside strings
+            frame.Append("event: ").Append(serverEvent.Name).Append('\n')
+                .Append("data: ").Append(serverEvent.Data).Append("\n\n");
+
+            await response.WriteAsync(frame.ToString(), Encoding.UTF8, cancellationToken);
+            await response.Body.FlushAsync(cancellationToken);
+        }
+    }
+}

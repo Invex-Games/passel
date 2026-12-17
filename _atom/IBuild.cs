@@ -10,4 +10,4 @@ namespace Atom;
 /// </remarks>
 [BuildDefinition]
 [GenerateEntryPoint]
-internal interface IBuild : IBuildDefinition, ISetupDevEnvironment, INpmWorkspace;
+internal interface IBuild : IBuildDefinition, ISetupDevEnvironment, INpmWorkspace, IApi;

@@ -1,0 +1,100 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Testcontainers.PostgreSql;
+
+[assembly: AssemblyFixture(typeof(Passel.Api.Tests.Infrastructure.ApiFixture))]
+
+namespace Passel.Api.Tests.Infrastructure;
+
+/// <summary>
+///     One PostgreSQL 18 and one API for the whole test run. PostgreSQL runs in Docker through Testcontainers, unless
+///     <c>PASSEL_TEST_POSTGRES</c> holds a connection string to use instead. The API listens on a free port with
+///     Kestrel, so streaming, flushing and body limits behave as they do for real.
+/// </summary>
+/// <remarks>
+///     Tests share the database and keep apart by signing in as their own development user: each user sees only its
+///     own items and events.
+/// </remarks>
+public sealed class ApiFixture : IAsyncLifetime
+{
+    public const string ExternalPostgresVariable = "PASSEL_TEST_POSTGRES";
+
+    private PostgreSqlContainer? _postgres;
+
+    public string ConnectionString { get; private set; } = "";
+
+    public ApiFactory Api { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        if (Environment.GetEnvironmentVariable(ExternalPostgresVariable) is { Length: > 0 } external)
+        {
+            ConnectionString = external;
+        }
+        else
+        {
+            _postgres = new PostgreSqlBuilder("postgres:18")
+                .WithDatabase("passel")
+                .Build();
+
+            await _postgres.StartAsync();
+            ConnectionString = _postgres.GetConnectionString();
+        }
+
+        Api = new(ConnectionString, "Development");
+        Api.StartServer();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Api.DisposeAsync();
+
+        if (_postgres is not null)
+            await _postgres.DisposeAsync();
+    }
+}
+
+/// <summary>The API on Kestrel, on a free port, in the given environment, with test settings.</summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>
+{
+    /// <summary>The ping interval in tests, short so that a test can wait for one.</summary>
+    public static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(2);
+
+    private readonly string _connectionString;
+    private readonly string _environment;
+
+    public ApiFactory(string connectionString, string environment)
+    {
+        _connectionString = connectionString;
+        _environment = environment;
+        UseKestrel(0);
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment(_environment);
+
+        // Settings, not app configuration, because Program reads them before it builds the app
+        builder.UseSetting("ConnectionStrings:passel", _connectionString);
+        builder.UseSetting("Events:PingInterval", PingInterval.ToString());
+        builder.UseSetting("Logging:LogLevel:Default", "Warning");
+
+        // appsettings.json allows only production's host
+        builder.UseSetting("AllowedHosts", "*");
+
+        // Outside Development the alphabet is a secret; any valid one does here
+        builder.UseSetting("Ids:Alphabet", "byYM6I1L4wosteTuPHmzrg9J78QdBUx5Gv3fiklEShjDVncXANqa2ZW0OCpFRK");
+    }
+
+    /// <summary>A client signed in as development user <paramref name="user" />, or not signed in when null.</summary>
+    public HttpClient CreateClient(string? user)
+    {
+        var client = CreateClient();
+        client.Timeout = TimeSpan.FromSeconds(30);
+
+        if (user is not null)
+            client.DefaultRequestHeaders.Authorization = new("Dev", user);
+
+        return client;
+    }
+}
