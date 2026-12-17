@@ -25,7 +25,8 @@ internal static class Ci
         BuildOptions.GitHub.Concurrency.Set($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}", true);
 
     /// <summary>
-    ///     Runs pushes to <c>main</c> one at a time and lets each finish, since later jobs on <c>main</c> will deploy.
+    ///     Runs pushes to <c>main</c> one at a time and never cancels a running one, since later jobs on <c>main</c>
+    ///     will deploy. GitHub keeps one waiting run per group, so a newer push replaces a run that hasn't started.
     /// </summary>
     public static readonly IBuildOption QueueRuns =
         BuildOptions.GitHub.Concurrency.Set($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}", false);
