@@ -64,7 +64,11 @@ class _SendSheetState extends ConsumerState<SendSheet> {
 
     try {
       await ref.read(feedProvider.notifier).sendNote(_text.text);
-      if (mounted) Navigator.of(context).pop(true);
+      // A sheet the user dismissed while it sent is already on its way out; popping again would
+      // pop the feed instead
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+        Navigator.of(context).pop(true);
+      }
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {

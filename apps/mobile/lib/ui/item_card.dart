@@ -118,9 +118,21 @@ String formatWhen(DateTime when, DateTime now) {
 /// Brings a live arrival in with a spring: it grows into its place, scales up with a little
 /// overshoot and fades in. Shown at once when motion is reduced.
 class SpringArrival extends StatefulWidget {
-  const SpringArrival({super.key, required this.child});
+  const SpringArrival({
+    super.key,
+    required this.child,
+    this.play = true,
+    this.onPlay,
+  });
 
   final Widget child;
+
+  /// False shows the child settled: for a card rebuilt after its arrival already played, for
+  /// example when it scrolls back into view.
+  final bool play;
+
+  /// Called when the spring starts, so the caller can remember not to play it again.
+  final VoidCallback? onPlay;
 
   @override
   State<SpringArrival> createState() => _SpringArrivalState();
@@ -141,10 +153,11 @@ class _SpringArrivalState extends State<SpringArrival>
     if (_started) return;
     _started = true;
 
-    if (SystemMotion.reduced(context)) {
+    if (!widget.play || SystemMotion.reduced(context)) {
       _controller.value = 1;
     } else {
       _controller.animateWith(scaledSpring(PasselMotion.defaultSpatial));
+      widget.onPlay?.call();
     }
   }
 

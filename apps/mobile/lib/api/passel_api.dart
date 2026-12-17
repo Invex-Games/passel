@@ -28,6 +28,7 @@ final class HttpPasselApi implements PasselApi {
     required Uri baseUri,
     required String devUser,
     this.openTimeout = const Duration(seconds: 45),
+    this.requestTimeout = const Duration(seconds: 30),
   }) : _client = client,
        _baseUri = baseUri,
        _authorization = 'Dev $devUser';
@@ -35,6 +36,10 @@ final class HttpPasselApi implements PasselApi {
   /// How long the event stream may take to answer. The request is aborted after it, so a server
   /// that accepts the connection but never answers doesn't leave it open.
   final Duration openTimeout;
+
+  /// How long a list or send request may take, headers and body together. The request is aborted
+  /// after it. A send that timed out isn't retried: it may still have been stored.
+  final Duration requestTimeout;
 
   final http.Client _client;
   final Uri _baseUri;
@@ -53,10 +58,9 @@ final class HttpPasselApi implements PasselApi {
   @override
   Future<ItemPage> listItems({String? cursor}) async {
     final response = await _send(
-      () => _client.get(
-        _uri('/api/items', cursor == null ? null : {'cursor': cursor}),
-        headers: _headers,
-      ),
+      'GET',
+      _uri('/api/items', cursor == null ? null : {'cursor': cursor}),
+      _headers,
     );
 
     return _decode(response, ItemPage.fromJson);
@@ -64,13 +68,10 @@ final class HttpPasselApi implements PasselApi {
 
   @override
   Future<Item> sendNote(String text) async {
-    final response = await _send(
-      () => _client.post(
-        _uri('/api/items'),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'kind': 'note', 'text': text}),
-      ),
-    );
+    final response = await _send('POST', _uri('/api/items'), {
+      ..._headers,
+      'Content-Type': 'application/json',
+    }, body: jsonEncode({'kind': 'note', 'text': text}));
 
     return _decode(
       response,
@@ -157,13 +158,35 @@ final class HttpPasselApi implements PasselApi {
     return controller.stream;
   }
 
-  static Future<http.Response> _send(
-    Future<http.Response> Function() request,
-  ) async {
+  /// Sends a request and reads its whole body, aborting it after [requestTimeout].
+  Future<http.Response> _send(
+    String method,
+    Uri uri,
+    Map<String, String> headers, {
+    String? body,
+  }) async {
+    final abort = Completer<void>();
+    var timedOut = false;
+    final deadline = Timer(requestTimeout, () {
+      timedOut = true;
+      if (!abort.isCompleted) abort.complete();
+    });
+
+    final request = http.AbortableRequest(
+      method,
+      uri,
+      abortTrigger: abort.future,
+    )..headers.addAll(headers);
+    if (body != null) request.body = body;
+
     try {
-      return await request();
+      return await http.Response.fromStream(await _client.send(request));
     } on http.ClientException catch (e) {
-      throw ApiException.network(e.message);
+      throw ApiException.network(
+        timedOut ? 'Passel did not answer in time' : e.message,
+      );
+    } finally {
+      deadline.cancel();
     }
   }
 

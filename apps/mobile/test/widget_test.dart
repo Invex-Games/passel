@@ -170,6 +170,40 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('an arrival scrolled out and back does not spring in again', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [for (var i = 0; i < 40; i++) ('n$i', 'Note $i')]);
+
+    api.stream.created(note('b', 'Arrived'));
+    await settle(tester);
+
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.text('Arrived'), findsNothing, reason: 'its card is disposed');
+
+    scrollable.position.jumpTo(0);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    final opacity = tester.widget<Opacity>(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Arrived'),
+          matching: find.byType(SpringArrival),
+        ),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, 1);
+
+    await unmount(tester);
+  });
+
   testWidgets('with animations turned off, an arrival appears at once', (
     tester,
   ) async {
@@ -301,6 +335,34 @@ void main() {
 
     await unmount(tester);
   });
+
+  testWidgets(
+    'a send that succeeds after the sheet is dismissed leaves the feed',
+    (tester) async {
+      await pumpApp(tester);
+      await resyncWith(tester, [('a', 'First')]);
+
+      await tester.tap(find.text('Send'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'Pick up milk');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+
+      // Dismissed while sending, and the response arrives as the sheet leaves
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pump();
+      api.sendRequests.single.succeed(note('b', 'Pick up milk'));
+      await tester.pump();
+      await settle(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Send a note'), findsNothing);
+      expect(find.byType(FloatingActionButton), findsOneWidget);
+
+      await unmount(tester);
+    },
+  );
 
   testWidgets('a failed send keeps the text and says so, without retrying', (
     tester,

@@ -21,6 +21,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _seen = <String>{};
   final _arrived = <String>{};
 
+  // The arrivals whose spring has started, which a rebuilt card shows settled
+  final _played = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -123,7 +126,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                   return KeyedSubtree(
                     key: ValueKey(item.id),
                     child: _arrived.contains(item.id)
-                        ? SpringArrival(child: card)
+                        ? SpringArrival(
+                            play: !_played.contains(item.id),
+                            onPlay: () => _played.add(item.id),
+                            child: card,
+                          )
                         : card,
                   );
                 },

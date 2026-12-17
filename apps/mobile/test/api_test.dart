@@ -225,6 +225,40 @@ void main() {
       },
     );
 
+    test(
+      'aborts a list or a send that does not answer in time, body included',
+      () async {
+        var aborted = 0;
+        final api = HttpPasselApi(
+          client: MockClient.streaming((request, _) async {
+            // Headers arrive, then the body stalls until the request is aborted
+            final body = StreamController<List<int>>();
+            unawaited(
+              (request as http.Abortable).abortTrigger!.then((_) {
+                aborted++;
+                body.addError(http.RequestAbortedException(request.url));
+                return body.close();
+              }),
+            );
+            return http.StreamedResponse(body.stream, 200);
+          }),
+          baseUri: base,
+          devUser: 'dev',
+          requestTimeout: const Duration(milliseconds: 20),
+        );
+
+        await expectLater(
+          api.listItems(),
+          throwsA(isA<ApiException>().having((e) => e.status, 'status', null)),
+        );
+        await expectLater(
+          api.sendNote('Hi'),
+          throwsA(isA<ApiException>().having((e) => e.status, 'status', null)),
+        );
+        expect(aborted, 2);
+      },
+    );
+
     test('aborts the event stream when it does not answer in time', () async {
       var aborted = false;
       final api = HttpPasselApi(

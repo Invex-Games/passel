@@ -29,7 +29,9 @@ final class FeedController extends Notifier<FeedState> {
   /// The reconnection delay until the server sends a `retry:`.
   static const defaultRetry = Duration(seconds: 3);
 
-  /// The longest wait between reconnection attempts.
+  /// The longest wait between reconnection attempts before jitter. As docs/api/README.md says, the
+  /// doubled wait stops at 60 seconds and the up to 50% jitter comes on top, so that clients that
+  /// lost the server together don't all come back at once.
   static const maxReconnectDelay = Duration(seconds: 60);
 
   /// How many times an older-page fetch is tried before the feed shows it as failed.
