@@ -24,6 +24,9 @@ final class FakePasselApi implements PasselApi {
   /// Failures for the next attempts to open a stream, in order. Once empty, streams open.
   final List<ApiException> openFailures = [];
 
+  /// When set, answers every attempt to open a stream in place of the fake.
+  Future<Stream<List<int>>> Function()? openOverride;
+
   List<PendingRequest<ItemPage>> get pendingLists =>
       listRequests.where((r) => !r.isAnswered).toList();
 
@@ -48,6 +51,7 @@ final class FakePasselApi implements PasselApi {
     lastEventIds.add(lastEventId);
 
     if (openFailures.isNotEmpty) throw openFailures.removeAt(0);
+    if (openOverride case final open?) return open();
 
     final stream = FakeEventStream();
     streams.add(stream);
@@ -87,6 +91,9 @@ final class FakeEventStream {
   }
 
   late final StreamController<List<int>> _controller;
+
+  /// The response body, as the client reads it.
+  Stream<List<int>> get stream => _controller.stream;
 
   /// Whether the client gave the stream up (aborted the request).
   bool isCancelled = false;

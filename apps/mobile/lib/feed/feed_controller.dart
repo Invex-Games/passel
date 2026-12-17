@@ -35,6 +35,14 @@ final class FeedController extends Notifier<FeedState> {
   /// How many times an older-page fetch is tried before the feed shows it as failed.
   static const olderPageAttempts = 3;
 
+  /// How long a request may take before the feed treats it as failed. A stream gets as long to
+  /// answer as it may stay silent.
+  static const requestTimeout = Duration(seconds: 30);
+
+  /// The shortest reconnection delay, whatever `retry:` asks for, so a failing server isn't
+  /// hammered.
+  static const minRetry = Duration(milliseconds: 500);
+
   late PasselApi _api;
   late Random _random;
   bool _disposed = false;
@@ -87,7 +95,9 @@ final class FeedController extends Notifier<FeedState> {
     try {
       for (var attempt = 0; ; attempt++) {
         try {
-          final page = await _api.listItems(cursor: cursor);
+          final page = await _api
+              .listItems(cursor: cursor)
+              .timeout(requestTimeout);
 
           // A resync abandoned this fetch
           if (_disposed || generation != _generation) return;
@@ -148,7 +158,7 @@ final class FeedController extends Notifier<FeedState> {
     _deletedWhileInFlight.add(deleted);
 
     try {
-      final item = await _api.sendNote(text);
+      final item = await _api.sendNote(text).timeout(requestTimeout);
 
       // Across a resync, the item comes with the resync's page or as `item-created` instead
       if (!_disposed &&
@@ -187,11 +197,23 @@ final class FeedController extends Notifier<FeedState> {
 
     final Stream<List<int>> body;
 
+    final opening = _api.openEvents(
+      lastEventId: _lastEventId.isEmpty ? null : _lastEventId,
+    );
+
     try {
-      body = await _api.openEvents(
-        lastEventId: _lastEventId.isEmpty ? null : _lastEventId,
-      );
+      body = await opening.timeout(silenceLimit);
     } on Object catch (e) {
+      if (e is TimeoutException) {
+        // A stream that opens after all is given up at once
+        unawaited(
+          opening.then(
+            (late) => late.listen(null).cancel(),
+            onError: (Object _) {},
+          ),
+        );
+      }
+
       if (_disposed || connection != _connection) return;
 
       if (e is ApiException && e.isUnauthorized) {
@@ -253,7 +275,8 @@ final class FeedController extends Notifier<FeedState> {
       state = state.copyWith(stream: StreamStatus.reconnecting);
     }
 
-    var wait = _retry * pow(2, _failedAttempts).toInt();
+    // The exponent is capped so the shift can't overflow; the delay is capped at 60 s below
+    var wait = _retry * (1 << min(_failedAttempts, 16));
     if (wait > maxReconnectDelay) wait = maxReconnectDelay;
 
     _reconnectTimer?.cancel();
@@ -278,7 +301,7 @@ final class FeedController extends Notifier<FeedState> {
 
     switch (message) {
       case SseRetry(:final delay):
-        _retry = delay;
+        _retry = delay < minRetry ? minRetry : delay;
       case SseLastEventId(:final id):
         _lastEventId = id;
       case SseEvent(:final event, :final data, :final lastEventId):
@@ -337,7 +360,7 @@ final class FeedController extends Notifier<FeedState> {
     final ItemPage page;
 
     try {
-      page = await _api.listItems();
+      page = await _api.listItems().timeout(requestTimeout);
     } on Object catch (e) {
       if (_disposed || generation != _generation) return;
 

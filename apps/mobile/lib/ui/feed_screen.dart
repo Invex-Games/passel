@@ -64,8 +64,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
 
     if (feed.firstPageLoaded) {
-      // New ids above the first one already shown arrived live; older pages add theirs below
-      if (_seen.isNotEmpty) {
+      // New ids above the first one already shown arrived live; older pages add theirs below.
+      // A list with nothing already shown (a resync after the data changed) just appears.
+      if (feed.items.any((i) => _seen.contains(i.id))) {
         for (final item in feed.items) {
           if (_seen.contains(item.id)) break;
           _arrived.add(item.id);

@@ -100,13 +100,6 @@ class _SendSheetState extends ConsumerState<SendSheet> {
             enabled: !_sending,
             minLines: 3,
             maxLines: 8,
-            maxLength: 65536,
-            buildCounter: (
-              _, {
-              required currentLength,
-              required isFocused,
-              required maxLength,
-            }) => null,
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
             style: theme.textTheme.titleLarge,

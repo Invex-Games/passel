@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -599,6 +601,97 @@ void main() {
           hasLength(3),
           reason: 'back to the retry delay once a stream opened',
         );
+      });
+    });
+
+    test('keeps waiting 60 seconds however long the failures go on', () {
+      run(() {
+        api.openFailures.addAll(List.filled(500, serverError));
+        api.stream.close();
+        async.flushMicrotasks();
+
+        // Let the attempts run until the shift would have overflowed a 64-bit int
+        async.elapse(const Duration(hours: 2));
+        expect(api.lastEventIds.length, greaterThan(64));
+
+        // Step to just after the next attempt
+        final before = api.lastEventIds.length;
+        while (api.lastEventIds.length == before) {
+          async.elapse(const Duration(milliseconds: 100));
+        }
+        final attempts = api.lastEventIds.length;
+
+        async.elapse(const Duration(milliseconds: 59800));
+        expect(
+          api.lastEventIds,
+          hasLength(attempts),
+          reason: 'still 60 s apart',
+        );
+        async.elapse(const Duration(milliseconds: 200));
+        expect(api.lastEventIds, hasLength(attempts + 1));
+      });
+    });
+
+    test('a retry: below half a second is raised to it', () {
+      run(() {
+        api.stream.retry(0);
+        async.flushMicrotasks();
+        api.openFailures.add(serverError);
+        api.stream.close();
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(milliseconds: 499));
+        expect(api.lastEventIds, hasLength(1));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.lastEventIds, hasLength(2));
+
+        // Failed: doubled from the floor, not from zero
+        async.elapse(const Duration(milliseconds: 999));
+        expect(api.lastEventIds, hasLength(2));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.lastEventIds, hasLength(3));
+      });
+    });
+
+    test('a stream that never answers is given up and opened again', () {
+      run(() {
+        final hung = Completer<Stream<List<int>>>();
+        api.openOverride = () => hung.future;
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+        expect(api.lastEventIds, hasLength(2));
+
+        api.openOverride = null;
+        async.elapse(FeedController.silenceLimit);
+        expect(feed().stream, StreamStatus.reconnecting);
+        async.elapse(FeedController.defaultRetry * 2);
+        expect(api.streams, hasLength(2));
+        expect(feed().stream, StreamStatus.live);
+
+        // The hung request opening late is closed at once
+        final late = FakeEventStream();
+        hung.complete(late.stream);
+        async.flushMicrotasks();
+        expect(late.isCancelled, isTrue);
+      });
+    });
+
+    test('a resync fetch that never answers times out and is retried', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+        expect(api.listRequests, hasLength(1));
+
+        async.elapse(FeedController.requestTimeout);
+        async.elapse(const Duration(seconds: 1));
+        expect(api.listRequests, hasLength(2));
+
+        // The timed-out request answering late changes nothing
+        api.listRequests.first.succeed(page([note('stale')]));
+        api.listRequests.last.succeed(page([note('a')]));
+        async.flushMicrotasks();
+        expect(ids(), ['a']);
       });
     });
 

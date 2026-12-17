@@ -132,12 +132,15 @@ class _SpringArrivalState extends State<SpringArrival>
   late final AnimationController _controller = AnimationController.unbounded(
     vsync: this,
   );
+  bool _started = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    if (_controller.isAnimating || _controller.value == 1) return;
+    // A spring settles near 1, not exactly on it: start it once only
+    if (_started) return;
+    _started = true;
 
     if (SystemMotion.reduced(context)) {
       _controller.value = 1;

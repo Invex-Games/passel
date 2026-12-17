@@ -15,7 +15,7 @@ Both skip when `PASSEL_SETUP_MOBILE=0`.
 
 ## Run it
 
-The app talks to the API's `http` endpoint, which the debug build may reach on `10.0.2.2` (the emulator's address for the host) and `localhost` only. Two build values configure it:
+The app talks to the API's `http` endpoint, which the debug build may reach on `10.0.2.2` (the emulator's address for the host) and `localhost` only. These build values configure it:
 
 | `--dart-define` | Default | What it sets |
 |-|-|-|
