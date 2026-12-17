@@ -296,7 +296,7 @@ components:
               url:
                 - The URL must be an absolute http or https URL.
     ContentTooLarge:
-      description: The request body is larger than 256 KB.
+      description: The request body is larger than 1 MB.
       content:
         application/problem+json:
           schema:
@@ -460,7 +460,8 @@ components:
       type: string
       description: |
         The note, stored and returned exactly as sent: not trimmed or normalised, line breaks
-        kept. 1 to 65,536 UTF-16 code units, and not whitespace only.
+        kept. 1 to 65,536 UTF-16 code units, and not whitespace only as .NET's
+        `string.IsNullOrWhiteSpace` judges it.
       minLength: 1
       maxLength: 65536
       example: Pick up milk

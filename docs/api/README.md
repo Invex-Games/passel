@@ -23,7 +23,7 @@ The API serves every route under `/api` itself, so the paths are the same everyw
 - **Under Aspire:** the API listens on a port the AppHost assigns, and the AppHost hands its address to each client:
   - **The web app:** its Vite dev server proxies `/api` to the API, so the browser sees one origin as it does in production, and the web app always calls relative `/api/...` paths.
   - **The extension:** WXT's environment carries the API's origin. The unpacked development build has a host permission for it, so the service worker's requests need no CORS.
-  - **The Android app:** a `--dart-define` carries the API's origin, through `10.0.2.2` on the emulator.
+  - **The Android app:** a `--dart-define` carries the API's origin, through `10.0.2.2` on the emulator. The app reaches the API's `http` endpoint, since the emulator doesn't trust the development certificate, so the debug build allows cleartext traffic to `10.0.2.2` and `localhost` only.
 
 The API sends no CORS headers in milestone 2.
 
@@ -62,7 +62,7 @@ Google sign-in ([0005](../decisions/0005-sign-in-providers.md)) replaces the dev
 - **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names.
 - **Responses always include nullable properties,** as `null` when they have no value. In requests, an optional property may be left out or sent as `null`, to the same effect.
 - **Unknown properties are ignored,** by the API in requests and by the clients in responses. New properties can arrive without a new API version.
-- **Requests are at most 256 KB.** A larger body gets **413**, and a body that isn't `application/json` gets **415**.
+- **Requests are at most 1 MB.** That holds the longest note even when every character is written as a `\uXXXX` escape. A larger body gets **413**, and a body that isn't `application/json` gets **415**.
 
 ### Items
 
@@ -81,6 +81,7 @@ An item is a note or a link. The `kind` property says which, and the other prope
 - **`kind` may come anywhere among the properties** of a request, not only first. (In System.Text.Json this means `AllowOutOfOrderMetadataProperties`.)
 - **Clients skip an item whose `kind` they don't know,** in the list and in events. Files arrive later as another kind, and older app versions must keep working when they do.
 - **Text is stored exactly as sent.** Nothing is trimmed or normalised. Lengths are counted in UTF-16 code units, which is what .NET, Dart and JavaScript all count as a string's length.
+- **"Whitespace only" is the API's test,** .NET's `string.IsNullOrWhiteSpace`. Dart's and JavaScript's `trim` treat a few characters differently (U+FEFF, for example). Clients may check first, to disable the Send button, but the API's answer decides.
 
 | Field | Rule |
 |-|-|
@@ -122,7 +123,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 400 | A request that breaks a rule, or an invalid `cursor` or `limit` |
 | 401 | No credentials, or credentials the API doesn't accept. The body may be empty |
 | 404 | A malformed id, a missing item, or another user's item |
-| 413 | A request body over 256 KB |
+| 413 | A request body over 1 MB |
 | 415 | A request body that isn't `application/json` |
 | 5xx | A server fault. Clients may retry with backoff |
 
@@ -173,6 +174,8 @@ A client never fetches the list on its own and then opens the stream, which woul
 2. **Hold back the events that arrive while that fetch is in flight.**
 3. **When it returns,** replace the list with the page, then apply the held-back events in order. An item deleted during the fetch stays deleted whether or not the page still had it; one created during the fetch appears once whether or not the page already had it.
 4. **If the fetch fails,** retry it with backoff, still holding back events.
+5. **If another `resync` arrives during the fetch,** discard the events held back so far, abandon that fetch's result, and start again from step 1.
+6. **If the stream drops during the fetch,** let the fetch finish and apply it as above. The new stream's own `resync` fetches the page again.
 
 Older pages that the user scrolled to are dropped on a `resync` and fetched again as they scroll.
 
