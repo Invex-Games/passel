@@ -48,7 +48,7 @@ dotnet atom --help
 | `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root) |
 | `TestWeb` | Runs the npm workspace's tests (`npm test` in the root), including the check that the generated token files are up to date |
 
-`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first. The API, the apps and their targets, and the generated GitHub workflows arrive in milestones 2 and 3.
+`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The API, the apps and their targets, and the generated GitHub workflows arrive in milestones 2 and 3.
 
 ## Layout
 
@@ -72,5 +72,5 @@ dotnet atom --help
 - **No secrets to build or test.** Targets run with nothing configured.
 - **When to stop and ask the owner:** a decision that isn't recorded in `docs/decisions/`, an owner-only step, or anything irreversible or outward-facing. Do everything else, and verify it.
 - **Design tokens:** edit the data in `packages/ui/src/tokens/`, then run `npm run generate --workspace @passel/ui`, which rewrites the colour roles (`colors.g.ts`), the CSS (`src/theme/tokens.css` and the Tailwind theme `theme.css`) and the Dart constants. Commit them together: `TestWeb` fails when a generated file is stale. Components use the Tailwind utilities (`bg-primary-container`), never a raw colour.
-- **npm install scripts:** npm 12 runs a dependency's install script only when `allowScripts` in the root `package.json` allows it. The workspace needs none; `fsevents` (macOS only, shipped prebuilt) is denied. After adding a dependency, `npm approve-scripts --allow-scripts-pending` lists any new script to review.
+- **npm install scripts:** npm 12 runs a dependency's install script only when `allowScripts` in the root `package.json` allows it. The workspace needs none; `fsevents` (macOS only, shipped prebuilt) is denied. After adding a dependency, `npm approve-scripts --allow-scripts-pending` lists new scripts to review, but only of packages installed on this platform: check `package-lock.json` for new `hasInstallScript` entries too.
 - **GitVersion** can't read a worktree's `.git` file, so run version-dependent targets from a normal clone.
