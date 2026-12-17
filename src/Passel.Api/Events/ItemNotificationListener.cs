@@ -63,9 +63,8 @@ public sealed class ItemNotificationListener(
     {
         await _stopping.CancelAsync();
 
-        foreach (var task in new[] { _listening, _dispatching })
-            if (task is not null)
-                await task.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        foreach (var task in new[] { _listening, _dispatching }.OfType<Task>())
+            await task.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     public async ValueTask DisposeAsync()
@@ -74,9 +73,8 @@ public sealed class ItemNotificationListener(
         // cancellation source and connection go
         await _stopping.CancelAsync();
 
-        foreach (var task in new[] { _listening, _dispatching })
-            if (task is not null)
-                await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        foreach (var task in new[] { _listening, _dispatching }.OfType<Task>())
+            await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
         _stopping.Dispose();
 

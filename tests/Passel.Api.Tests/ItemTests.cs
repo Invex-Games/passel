@@ -113,7 +113,7 @@ public sealed class ItemTests(ApiFixture fixture)
             var name = c.GetProperty("name").GetString();
             var body = c.TryGetProperty("rawBody", out var raw) ? raw.GetString()! : c.GetProperty("body").GetRawText();
 
-            var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+            using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
 
             if (!c.TryGetProperty("contentType", out var contentType))
                 content.Headers.ContentType = new("application/json");
@@ -185,20 +185,20 @@ public sealed class ItemTests(ApiFixture fixture)
     public async Task A_charset_other_than_UTF_8_gets_415()
     {
         using var client = fixture.Api.CreateClient(Users.New());
-        var content = new StringContent("""{"kind":"note","text":"x"}""", Encoding.UTF8);
+        using var content = new StringContent("""{"kind":"note","text":"x"}""", Encoding.UTF8);
         content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json; charset=utf-16");
 
         using var response = await client.PostAsync("/api/items", content, Ct);
 
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
 
-        content = new StringContent("""{"kind":"note","text":"x"}""", Encoding.UTF8);
-        content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json; charset=UTF-8");
+        using var upperCase = new StringContent("""{"kind":"note","text":"x"}""", Encoding.UTF8);
+        upperCase.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json; charset=UTF-8");
 
-        using var accepted = await client.PostAsync("/api/items", content, Ct);
+        using var accepted = await client.PostAsync("/api/items", upperCase, Ct);
         Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
 
-        var quoted = new ByteArrayContent("""{"kind":"note","text":"x"}"""u8.ToArray());
+        using var quoted = new ByteArrayContent("""{"kind":"note","text":"x"}"""u8.ToArray());
         quoted.Headers.TryAddWithoutValidation("Content-Type", "application/json; charset=\"utf-8\"");
 
         using var acceptedQuoted = await client.PostAsync("/api/items", quoted, Ct);

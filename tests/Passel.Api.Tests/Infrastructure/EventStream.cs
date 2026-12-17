@@ -77,9 +77,9 @@ internal sealed class EventStream : IAsyncDisposable
 
         try
         {
-            await foreach (var _ in _frames.Reader.ReadAllAsync(cts.Token))
-            {
-            }
+            // Drain the frames and ignore them: only the end of the stream matters here
+            await foreach (var frame in _frames.Reader.ReadAllAsync(cts.Token))
+                _ = frame;
         }
         catch (OperationCanceledException)
         {

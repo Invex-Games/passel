@@ -44,8 +44,8 @@ public sealed class EventTests(ApiFixture fixture)
         Assert.Equal("resync", (await a.Next()).Name);
         Assert.Equal("resync", (await b.Next()).Name);
 
-        using var sent = await sender.PostAsync("/api/items",
-            new StringContent(Fixtures.Text("send/note.json"), Encoding.UTF8, "application/json"), Ct);
+        using var body = new StringContent(Fixtures.Text("send/note.json"), Encoding.UTF8, "application/json");
+        using var sent = await sender.PostAsync("/api/items", body, Ct);
 
         Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
         var item = await sent.ReadJson();
@@ -85,9 +85,10 @@ public sealed class EventTests(ApiFixture fixture)
 
         var text = string.Concat(Enumerable.Repeat("line\n", 13_000));
 
-        using var sent = await client.PostAsync("/api/items",
-            new StringContent(JsonSerializer.Serialize(new { kind = "note", text }), Encoding.UTF8, "application/json"),
-            Ct);
+        using var body = new StringContent(JsonSerializer.Serialize(new { kind = "note", text }), Encoding.UTF8,
+            "application/json");
+
+        using var sent = await client.PostAsync("/api/items", body, Ct);
 
         Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
 
@@ -107,8 +108,10 @@ public sealed class EventTests(ApiFixture fixture)
 
         for (var i = 0; i < 5; i++)
         {
-            using var sent = await client.PostAsync("/api/items",
-                new StringContent($$"""{"kind":"note","text":"note {{i}}"}""", Encoding.UTF8, "application/json"), Ct);
+            using var body = new StringContent($$"""{"kind":"note","text":"note {{i}}"}""", Encoding.UTF8,
+                "application/json");
+
+            using var sent = await client.PostAsync("/api/items", body, Ct);
 
             ids.Add((await sent.ReadJson()).GetProperty("id").GetString()!);
         }
@@ -135,8 +138,8 @@ public sealed class EventTests(ApiFixture fixture)
         await using var stream = await EventStream.Open(other, Ct);
         Assert.Equal("resync", (await stream.Next()).Name);
 
-        using var sent = await owner.PostAsync("/api/items",
-            new StringContent(Fixtures.Text("send/link.json"), Encoding.UTF8, "application/json"), Ct);
+        using var body = new StringContent(Fixtures.Text("send/link.json"), Encoding.UTF8, "application/json");
+        using var sent = await owner.PostAsync("/api/items", body, Ct);
 
         var id = (await sent.ReadJson()).GetProperty("id").GetString();
         await owner.DeleteAsync($"/api/items/{id}", Ct);
