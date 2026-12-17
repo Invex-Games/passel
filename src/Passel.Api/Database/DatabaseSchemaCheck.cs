@@ -43,7 +43,8 @@ public sealed partial class DatabaseSchemaCheck(IDocumentStore store, ILogger<Da
 
             if (delta.Difference == SchemaPatchDifference.Create)
             {
-                missing.Add(name);
+                // Weasel's name for the delta that creates the schema itself
+                missing.Add(name == "Database.Schemas" ? $"schema {PasselStore.SchemaName}" : name);
 
                 continue;
             }

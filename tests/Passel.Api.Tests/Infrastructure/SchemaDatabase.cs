@@ -106,7 +106,16 @@ internal sealed class SchemaDatabase : IAsyncDisposable
         var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
         var error = process.StandardError.ReadToEndAsync(timeout.Token);
 
-        await process.WaitForExitAsync(timeout.Token);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+
+            throw new TimeoutException("db-migrate didn't finish within 2 minutes");
+        }
 
         return (process.ExitCode, await output + await error);
     }

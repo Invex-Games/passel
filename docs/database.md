@@ -30,13 +30,13 @@ If the `passel` schema already exists and belongs to another role, for example b
 dotnet Passel.Api.dll db-migrate
 ```
 
-It reads the same configuration as the API (`ConnectionStrings:passel`, which here names `passel_owner`; the ids alphabet isn't needed), applies every change between this build's Marten configuration and the database, grants `passel_api` its privileges, and exits: 0 when it succeeded, anything else when it didn't. It never starts the web server or the API's background services. The deploy is to run it before it starts the API, and not start the API if it fails.
+Settings come from the environment (`Database__ApiRole`, for example). It reads the same configuration as the API (`ConnectionStrings:passel`, which here names `passel_owner`; the ids alphabet isn't needed), applies every change between this build's Marten configuration and the database, grants `passel_api` its privileges, and exits: 0 when it succeeded, anything else when it didn't. It never starts the web server or the API's background services. The deploy is to run it before it starts the API, and not start the API if it fails.
 
 It applies changes with Marten's own migration (Weasel's `CreateOrUpdate`), with every table marked add-only:
 
 - New tables, columns, indexes and functions are created.
 - A column, index or foreign key that this build no longer declares is **left in place**, and the step logs a warning naming it.
-- A change that Weasel could only make by dropping and recreating a table fails the step.
+- A change that Weasel can't make in place is refused, as `CreateOrUpdate` always refuses it, rather than made by dropping and recreating the table.
 
 So running it twice changes nothing the second time, and running an older build's `db-migrate` against a newer schema leaves the newer tables, columns and indexes alone.
 
@@ -44,7 +44,7 @@ The API has JasperFx's other commands too. `db-patch <file>` writes the SQL that
 
 ## The check at startup
 
-Outside Development, before anything else starts, the API compares the database with its configuration. If a table, column, index, foreign key or function that this build declares is missing, `db-migrate` hasn't run for this build, so the API stops with an error that lists what is missing and says to run it. It never serves a request on a schema too old for it.
+Outside Development, before anything else starts, the API compares the database with its configuration. If a table, column, index, foreign key or function that this build declares is missing, `db-migrate` hasn't run for this build, so the API stops with an error that lists what is missing and says to run it. It never serves a request on a schema too old for it. The check needs the database: if PostgreSQL can't be reached, the API stops too, so the deploy is to start it once PostgreSQL is healthy.
 
 Anything beyond that is accepted and logged at Information: extra columns, indexes or functions, and objects whose definition differs. A newer release's migration may have made them, and the previous release must still start on that schema after a rollback. Marten's own `db-assert` refuses any difference, so it would turn every rollback into an outage.
 

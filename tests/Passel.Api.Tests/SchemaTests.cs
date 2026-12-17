@@ -100,6 +100,7 @@ public sealed class SchemaTests(ApiFixture fixture)
         await using var api = new ApiFactory(database.Api, "Production");
         var error = AssertStartFails(api);
 
+        Assert.Contains("schema passel", error);
         Assert.Contains("passel.mt_doc_item", error);
         Assert.Contains("passel.mt_doc_user", error);
     }

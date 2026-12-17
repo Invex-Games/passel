@@ -77,7 +77,8 @@ builder.Services.AddAuthorizationBuilder()
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+// Not before a command: db-migrate applies the schema add-only, and db-patch must see the database as it is
+if (app.Environment.IsDevelopment() && command is null)
     await app.Services.GetRequiredService<IDocumentStore>().Storage.ApplyAllConfiguredChangesToDatabaseAsync();
 
 app.UseExceptionHandler();
