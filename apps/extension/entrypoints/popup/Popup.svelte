@@ -4,10 +4,15 @@
 -->
 <script lang="ts">
     import { ApiClient, defaultDevUser, FeedStore } from '@passel/core';
-    import { FeedScreen } from '@passel/ui/components';
+    import { FeedScreen, LegalLinks } from '@passel/ui/components';
+    import { websiteOrigin } from '../../src/config.ts';
 
     const user = import.meta.env.WXT_PASSEL_DEV_USER || defaultDevUser;
     const store = new FeedStore({ api: new ApiClient({ baseUrl: __PASSEL_API_ORIGIN__, user }) });
 </script>
 
-<FeedScreen {store} {user} size="compact" />
+<FeedScreen {store} {user} size="compact">
+    {#snippet footer()}
+        <LegalLinks origin={websiteOrigin} newTab />
+    {/snippet}
+</FeedScreen>

@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { apiOrigin, developmentApiOrigin, extensionId, manifestKey, productionApiOrigin } from '../src/config.ts';
+import {
+    apiOrigin,
+    developmentApiOrigin,
+    extensionId,
+    manifestKey,
+    productionApiOrigin,
+    websiteOrigin,
+} from '../src/config.ts';
 
 describe('the manifest key', () => {
     it('gives the extension its recorded id', () => {
@@ -24,5 +31,11 @@ describe('apiOrigin', () => {
 
     it('refuses an address that is not http or https', () => {
         expect(() => apiOrigin('development', 'ftp://example.com')).toThrow();
+    });
+});
+
+describe('websiteOrigin', () => {
+    it('is passel.link, where the store listing and the consent screen find the privacy policy', () => {
+        expect(new URL('/privacy', websiteOrigin).href).toBe('https://passel.link/privacy');
     });
 });

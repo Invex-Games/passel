@@ -11,8 +11,14 @@ export const manifestKey =
 /** The id the key gives the extension. */
 export const extensionId = 'eianfkdfjnjfaampejhlkkhmepenfban';
 
+/**
+ * Where the web app is served, with the privacy policy at /privacy and the terms at /terms. Every build links there,
+ * since the store listing and Google's consent screen name those addresses.
+ */
+export const websiteOrigin = 'https://passel.link';
+
 /** Where a production build calls the API ([0003]: the API shares the web app's origin). */
-export const productionApiOrigin = 'https://passel.link';
+export const productionApiOrigin = websiteOrigin;
 
 /**
  * Where a development build calls the API when nothing is configured: the API's local port under Aspire, which the
