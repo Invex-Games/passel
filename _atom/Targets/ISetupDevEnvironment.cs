@@ -5,11 +5,8 @@ namespace Atom.Targets;
 ///     and reports every tool's version. The bootstraps (<c>eng/bootstrap.sh</c> and <c>eng/bootstrap.ps1</c>) run it
 ///     after they have made sure the .NET SDK is there.
 /// </summary>
-internal interface ISetupDevEnvironment : INodeHelper
+internal interface ISetupDevEnvironment : INodeHelper, IFlutterHelper
 {
-    [ParamDefinition("flutter-version", "The Flutter version the repository pins")]
-    string FlutterVersion => GetParam(() => FlutterVersion, "3.50.1");
-
     Target SetupDevEnvironment =>
         t => t
             .DescribedAs("Installs the pinned Node, npm and Flutter where needed, restores packages and reports versions")
@@ -169,15 +166,6 @@ internal interface ISetupDevEnvironment : INodeHelper
 
     // ---- Flutter -----------------------------------------------------------------------------------------------
 
-    private string FlutterDirectory => Path.Combine(ToolsDirectory, "flutter");
-
-    private string FlutterCommandIn(string flutterDirectory) =>
-        Path.Combine(flutterDirectory,
-            "bin",
-            IsWindows
-                ? "flutter.bat"
-                : "flutter");
-
     /// <summary>
     ///     The Flutter on the PATH when it is exactly the pinned version; otherwise a clone of the pinned tag in the
     ///     tools directory. A global Flutter is never changed.
@@ -227,37 +215,6 @@ internal interface ISetupDevEnvironment : INodeHelper
                 $"Flutter in {FlutterDirectory} reports {installed?.Version ?? "nothing"}, not {FlutterVersion}");
 
         return installed with { Source = FlutterDirectory };
-    }
-
-    private async Task<FlutterTool?> ProbeFlutter(string command, CancellationToken cancellationToken)
-    {
-        var output = await TryGetOutput(command, ["--version", "--machine"], cancellationToken: cancellationToken);
-
-        // A first run can print a banner before the JSON
-        var start = output?.IndexOf('{') ?? -1;
-        var end = output?.LastIndexOf('}') ?? -1;
-
-        if (start < 0 || end < start)
-            return null;
-
-        try
-        {
-            using var json = JsonDocument.Parse(output![start..(end + 1)]);
-
-            var version = json.RootElement.GetProperty("frameworkVersion").GetString();
-
-            var dart = json.RootElement.TryGetProperty("dartSdkVersion", out var d)
-                ? d.GetString()
-                : null;
-
-            return version is null
-                ? null
-                : new FlutterTool(command, version, dart, "");
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 
     // ---- Packages and the PATH ---------------------------------------------------------------------------------
@@ -334,8 +291,6 @@ internal interface ISetupDevEnvironment : INodeHelper
         if (Environment.GetEnvironmentVariable("GITHUB_PATH") is { Length: > 0 } githubPath)
             File.AppendAllLines(githubPath, distinct);
     }
-
-    private sealed record FlutterTool(string Command, string Version, string? DartVersion, string Source);
 
     private sealed record ToolReport(string Tool, string? Version, string? Pinned, string Source)
     {

@@ -1,0 +1,167 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:passel/api/api_exception.dart';
+import 'package:passel/api/items.dart';
+import 'package:passel/api/passel_api.dart';
+
+/// A fake of the API that follows the contract, driven step by step by a test: every request waits
+/// until the test answers it, and every event stream is a controller the test writes frames to.
+final class FakePasselApi implements PasselApi {
+  /// The `GET /api/items` requests, in order, answered or not.
+  final List<PendingRequest<ItemPage>> listRequests = [];
+
+  /// The `POST /api/items` requests, in order.
+  final List<PendingRequest<Item>> sendRequests = [];
+
+  /// The event streams opened, in order.
+  final List<FakeEventStream> streams = [];
+
+  /// The `Last-Event-ID` of each attempt to open a stream, null when none was sent.
+  final List<String?> lastEventIds = [];
+
+  /// Failures for the next attempts to open a stream, in order. Once empty, streams open.
+  final List<ApiException> openFailures = [];
+
+  /// When set, answers every attempt to open a stream in place of the fake.
+  Future<Stream<List<int>>> Function()? openOverride;
+
+  List<PendingRequest<ItemPage>> get pendingLists =>
+      listRequests.where((r) => !r.isAnswered).toList();
+
+  FakeEventStream get stream => streams.last;
+
+  @override
+  Future<ItemPage> listItems({String? cursor}) {
+    final request = PendingRequest<ItemPage>(cursor);
+    listRequests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<Item> sendNote(String text) {
+    final request = PendingRequest<Item>(text);
+    sendRequests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<Stream<List<int>>> openEvents({String? lastEventId}) async {
+    lastEventIds.add(lastEventId);
+
+    if (openFailures.isNotEmpty) throw openFailures.removeAt(0);
+    if (openOverride case final open?) return open();
+
+    final stream = FakeEventStream();
+    streams.add(stream);
+    return stream._controller.stream;
+  }
+}
+
+/// One request the test answers with [succeed] or [fail].
+final class PendingRequest<T> {
+  PendingRequest(this.argument);
+
+  /// The cursor of a list request, or the text of a send.
+  final String? argument;
+
+  final Completer<T> _completer = Completer<T>();
+  bool isAnswered = false;
+
+  Future<T> get future => _completer.future;
+
+  void succeed(T value) {
+    isAnswered = true;
+    _completer.complete(value);
+  }
+
+  void fail(ApiException error) {
+    isAnswered = true;
+    _completer.completeError(error);
+  }
+}
+
+/// An open `text/event-stream` response.
+final class FakeEventStream {
+  FakeEventStream() {
+    _controller = StreamController<List<int>>(
+      onCancel: () => isCancelled = true,
+    );
+  }
+
+  late final StreamController<List<int>> _controller;
+
+  /// The response body, as the client reads it.
+  Stream<List<int>> get stream => _controller.stream;
+
+  /// Whether the client gave the stream up (aborted the request).
+  bool isCancelled = false;
+
+  /// Writes raw bytes of the body.
+  void write(String text) => _controller.add(utf8.encode(text));
+
+  void event(String name, Object? data, {String? id}) => write(
+    '${id == null ? '' : 'id: $id\n'}event: $name\ndata: ${jsonEncode(data)}\n\n',
+  );
+
+  void retry(int milliseconds) => write('retry: $milliseconds\n\n');
+
+  void resync() => event('resync', <String, Object?>{});
+
+  void created(Item item) => event('item-created', toJson(item));
+
+  void deleted(String id) => event('item-deleted', {'id': id});
+
+  void ping() => event('ping', <String, Object?>{});
+
+  /// The server closes the stream.
+  Future<void> close() => _controller.close();
+}
+
+Map<String, Object?> toJson(Item item) => switch (item) {
+  NoteItem(:final id, :final createdAt, :final text) => {
+    'kind': 'note',
+    'id': id,
+    'createdAt': createdAt.toIso8601String(),
+    'text': text,
+  },
+  LinkItem(:final id, :final createdAt, :final url, :final title) => {
+    'kind': 'link',
+    'id': id,
+    'createdAt': createdAt.toIso8601String(),
+    'url': url,
+    'title': title,
+  },
+};
+
+final _epoch = DateTime.utc(2026, 12, 17, 10);
+
+/// A note with a predictable id and time.
+NoteItem note(String id, [String? text]) => NoteItem(
+  id: id,
+  createdAt: _epoch.add(Duration(seconds: id.hashCode % 1000)),
+  text: text ?? 'Note $id',
+);
+
+ItemPage page(List<Item> items, [String? nextCursor]) =>
+    ItemPage(items, nextCursor);
+
+/// A [Random] whose doubles are always [value]: 0 for no jitter, just under 1 for the most.
+final class FixedRandom implements Random {
+  FixedRandom([this.value = 0]);
+
+  final double value;
+
+  @override
+  double nextDouble() => value;
+
+  @override
+  bool nextBool() => value >= 0.5;
+
+  @override
+  int nextInt(int max) => (value * max).floor();
+}
+
+const serverError = ApiException(status: 503, message: 'Unavailable');
+const unauthorized = ApiException(status: 401, message: 'Signed out');

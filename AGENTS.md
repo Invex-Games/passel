@@ -49,10 +49,14 @@ dotnet atom --help
 | `TestWeb` | Runs the npm workspace's tests (`npm test` in the root), including the check that the generated token files are up to date |
 | `BuildApi` | Builds `Passel.slnx`: the API, the AppHost and the API's tests |
 | `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES` |
+| `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
+| `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 
-`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The apps' targets and the generated GitHub workflows arrive later in milestones 2 and 3.
+`BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes. The web apps' targets and the generated GitHub workflows arrive later in milestones 2 and 3.
 
 `aspire run` in the root (or `dotnet run --project src/Passel.AppHost`) starts PostgreSQL 18 and the API in Development, where it accepts `Authorization: Dev <user>`. The API's address is in the Aspire dashboard.
+
+`TestMobile` and `BuildMobile` use the pinned Flutter and install nothing either, and skip when `PASSEL_SETUP_MOBILE=0`. [apps/mobile/README.md](apps/mobile/README.md) covers running the app.
 
 ## Layout
 
@@ -64,6 +68,7 @@ dotnet atom --help
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
 | `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and later the Svelte components |
+| `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/`) |
 | `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL |
