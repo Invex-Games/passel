@@ -149,6 +149,8 @@ export class EventStream {
             const parser = new SseParser({
                 lastEventId: this.#lastEventId,
                 onEvent: (frame) => {
+                    // A read that finished just before a stop still hands over its bytes: pass none of them on.
+                    if (attempt.signal.aborted) return;
                     const event = toFeedEvent(frame);
                     if (event) this.#options.onEvent(event);
                 },

@@ -44,6 +44,18 @@ describe('EventStream', () => {
         expect(fake.openStreams()).toBe(0);
     });
 
+    it('passes on nothing that was already read when it stopped', async () => {
+        const { fake, stream, events } = connect();
+        stream.start();
+        await tick();
+        expect(events).toEqual([{ type: 'resync' }]);
+        // The read finishes at once, but the code after it runs only once stop() has returned.
+        fake.emit('dev', 'resync', {});
+        stream.stop();
+        await tick();
+        expect(events).toEqual([{ type: 'resync' }]);
+    });
+
     it("reconnects after the server's retry, plus jitter", async () => {
         const { fake, stream, connections } = connect({ retryMs: 1000, random: 1 });
         stream.start();
