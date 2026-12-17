@@ -20,14 +20,15 @@ const server = createServer(async (req, res) => {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
 
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const headers = new Headers();
-    for (const [name, value] of Object.entries(req.headers)) {
-        if (typeof value === 'string') headers.set(name, value);
-    }
-
     try {
+        // Reading the body is inside the try: a client that goes away mid-upload must not stop the stub.
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(req.headers)) {
+            if (typeof value === 'string') headers.set(name, value);
+        }
+
         const response = await fake.fetch(`http://localhost:${port}${req.url}`, {
             method: req.method,
             headers,

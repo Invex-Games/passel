@@ -181,6 +181,20 @@ describe('ApiClient', () => {
         expect(header).toBe('42');
     });
 
+    it('sends an id with characters past U+00FF as its UTF-8 bytes, as EventSource does', async () => {
+        const { fake, api } = setup();
+        let header: string | null = null;
+        fake.intercept = (request) => {
+            header = request.headers.get('Last-Event-ID');
+            return undefined;
+        };
+        const controller = new AbortController();
+        await api.openEvents({ lastEventId: '\u4E8B\u4EF617', signal: controller.signal });
+        controller.abort();
+        const bytes = Uint8Array.from(header!, (c: string) => c.charCodeAt(0));
+        expect(new TextDecoder().decode(bytes)).toBe('\u4E8B\u4EF617');
+    });
+
     it('stops waiting to retry when aborted', async () => {
         const fakeFetch = async () => new Response(null, { status: 503 });
         const api = new ApiClient({ baseUrl: origin, fetch: fakeFetch, retryDelays: [60_000] });

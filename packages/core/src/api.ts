@@ -149,7 +149,7 @@ export class ApiClient {
      */
     async openEvents(options: { lastEventId?: string | null; signal?: AbortSignal } = {}): Promise<Response> {
         const headers: Record<string, string> = { Accept: 'text/event-stream' };
-        if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;
+        if (options.lastEventId) headers['Last-Event-ID'] = headerBytes(options.lastEventId);
         const response = await this.#once('/api/events', { headers, signal: options.signal });
         const type = response.headers.get('Content-Type') ?? '';
         if (!response.body || !type.toLowerCase().startsWith('text/event-stream')) {
@@ -218,4 +218,12 @@ async function readProblem(response: Response): Promise<Problem | null> {
     } catch {
         return null;
     }
+}
+
+/**
+ * A header value holds bytes, one per character, so an id with characters past U+00FF would make `fetch` throw.
+ * Like `EventSource`, send the id's UTF-8 bytes.
+ */
+export function headerBytes(value: string): string {
+    return String.fromCharCode(...new TextEncoder().encode(value));
 }

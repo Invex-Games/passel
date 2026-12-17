@@ -249,7 +249,12 @@ export class FeedStore {
         return flight.generation === this.#generation && this.#held === null;
     }
 
+    /**
+     * Abandons the resync fetch and any older-page fetch. Aborting may come too late for a response that has
+     * already arrived, so this also starts a new generation, which every late response checks.
+     */
     #abandonFetches(): void {
+        this.#generation++;
         this.#resyncController?.abort();
         this.#resyncController = null;
         this.#olderController?.abort();

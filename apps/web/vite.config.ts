@@ -17,7 +17,9 @@ export default defineConfig(({ mode }) => {
                 },
                 {
                     strategies: 'generateSW',
-                    registerType: 'autoUpdate',
+                    // Not autoUpdate, which reloads open tabs and would lose a note being written: a new version
+                    // waits until every tab of the app has closed.
+                    registerType: 'prompt',
                     manifest: {
                         name: 'Passel',
                         short_name: 'Passel',

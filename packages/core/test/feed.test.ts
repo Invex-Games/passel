@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FeedStore, type FeedState } from '../src/feed.ts';
 import type { Item } from '../src/types.ts';
-import { hold, isFirstPage, isOlderPage, isSend, settle, setup } from './helpers.ts';
+import { ApiClient } from '../src/api.ts';
+import { hold, isFirstPage, isOlderPage, isSend, origin, settle, setup } from './helpers.ts';
 
 function feed(options: { user?: string; pageSize?: number } = {}) {
     const { fake, api } = setup({ user: options.user });
@@ -309,6 +310,33 @@ describe('FeedStore', () => {
             expect(four).toBeDefined();
             store.stop();
         });
+    });
+
+    it('ignores a first page that arrives after a sign-out, even once its fetch can no longer be aborted', async () => {
+        const { fake } = setup();
+        // A fetch that ignores the abort signal stands in for a response that had already arrived.
+        const api = new ApiClient({
+            baseUrl: origin,
+            fetch: (input, init) => fake.fetch(input, { ...init, signal: undefined }),
+            retryDelays: [0, 0, 0],
+            random: () => 0,
+        });
+        const store = new FeedStore({ api, random: () => 0 });
+        fake.store('dev', note('one'));
+        const held = hold(fake, isFirstPage, 'after');
+        const previous = fake.intercept;
+        fake.intercept = (request, next) => (isSend(request) ? new Response(null, { status: 401 }) : previous!(request, next));
+
+        store.start();
+        await settle();
+        expect(held.held).toBe(1);
+        await store.send(note('rejected'));
+        expect(store.state.status).toBe('signed-out');
+
+        held.release();
+        await settle();
+        expect(store.state.status).toBe('signed-out');
+        expect(store.state.items).toEqual([]);
     });
 
     it('signs out on a 401 and stops', async () => {
