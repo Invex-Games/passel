@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="Invex.Atom.Build" />
+    <PackageReference Include="Invex.Atom.Module.GitHubWorkflows" />
   </ItemGroup>
 
 </Project>
