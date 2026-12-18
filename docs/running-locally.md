@@ -79,8 +79,8 @@ Every build and test step is an Atom target, run the same way locally and in CI:
 
 | Target | What it does |
 |-|-|
-| `dotnet atom BuildApi` | Builds the API, the AppHost and the API's tests |
-| `dotnet atom TestApi` | Runs the API's integration tests against PostgreSQL 18 in Docker |
+| `dotnet atom BuildApi` | Builds the API, the AppHost and the tests |
+| `dotnet atom TestApi` | Runs the build's unit tests, and the API's integration tests against PostgreSQL 18 in Docker |
 | `dotnet atom BuildWeb` | Type-checks and builds the web app and the extension |
 | `dotnet atom TestWeb` | Runs the npm workspace's tests |
 | `dotnet atom TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its tests |

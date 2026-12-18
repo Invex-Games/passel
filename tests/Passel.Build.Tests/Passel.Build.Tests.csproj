@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Unit tests of the build's pure helpers. They compile the helpers' source files rather than reference _atom,
+       which BuildApi would otherwise rebuild while dotnet atom runs from it -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Passel.Build.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\_atom\Helpers\ApksignerOutput.cs" Link="Helpers\ApksignerOutput.cs" />
+  </ItemGroup>
+
+  <!-- What apksigner verify printed, verbose and with certificates, from build tools 36.1 and 37.0, for APKs signed
+       with throwaway keys -->
+  <ItemGroup>
+    <None Update="apksigner\*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

@@ -254,13 +254,23 @@ internal interface IAndroidRelease : IMobileApp, IImages
         foreach (var line in output.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("Verified using", StringComparison.Ordinal)))
             Logger.LogInformation("apksigner: {Line}", line);
 
-        var signers = Regex.Matches(output, @"^Signer #(\d+) certificate SHA-1 digest: ([0-9a-f]{40})\s*$", RegexOptions.Multiline);
-        var sha256 = Regex.Match(output, @"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})\s*$", RegexOptions.Multiline);
+        // The output holds only public certificate data, and is what's needed to fix the parsing when apksigner changes
+        IReadOnlyList<ApksignerCertificate> signers;
 
-        if (signers.Count != 1 || !sha256.Success)
-            throw new StepFailedException($"apksigner found {signers.Count} signers in {apk}; a release APK has one");
+        try
+        {
+            signers = ApksignerOutput.Signers(output);
+        }
+        catch (FormatException ex)
+        {
+            throw new StepFailedException($"{ex.Message} in {apk}. apksigner printed:\n{output}");
+        }
 
-        var certificate = new Certificate(Colons(signers[0].Groups[2].Value), Colons(sha256.Groups[1].Value));
+        if (signers.Count != 1)
+            throw new StepFailedException(
+                $"apksigner found {signers.Count} signers in {apk}; a release APK has one. apksigner printed:\n{output}");
+
+        var certificate = new Certificate(Colons(signers[0].Sha1), Colons(signers[0].Sha256));
 
         // The line to check against the Android OAuth client and Play's app signing page
         Logger.LogInformation("Release signing certificate SHA-1: {Sha1}", certificate.Sha1);
