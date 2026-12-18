@@ -139,6 +139,13 @@ grep -q "No release has been deployed" "$work/out" && ok || not_ok "status befor
 expect_exit 1 "rollback before any deploy" run_gate rollback
 expect_no_docker "rollback before any deploy"
 
+# A first deploy whose API or web app fails to start leaves no containers restarting, and no release
+export FAKE_DOCKER_FAIL_ON="release.next.env up --detach --wait --wait-timeout 300 --no-deps api web"
+expect_exit 1 "first deploy failing to start" run_gate "deploy 0.9.0 $digest_a $digest_b"
+unset FAKE_DOCKER_FAIL_ON
+[[ ! -f $root/release.env ]] && ok || not_ok "a failed first deploy records no release"
+grep -qF -- "rm --stop --force api web" "$FAKE_DOCKER_LOG" && ok || not_ok "a failed first deploy removes its containers"
+
 # The first deploy
 expect_exit 0 "first deploy" run_gate "deploy 1.0.0 $digest_a $digest_b"
 [[ $(release release.env PASSEL_API_IMAGE) == "$registry/passel-api@$digest_a" ]] && ok || not_ok "first deploy: API image"
@@ -172,8 +179,18 @@ unset FAKE_DOCKER_FAIL_ON
 [[ $(release release.previous.env PASSEL_VERSION) == 1.0.0 ]] && ok || not_ok "failed deploy keeps the previous release"
 [[ ! -f $root/release.next.env ]] && ok || not_ok "failed deploy leaves no release.next.env"
 grep -q "failed at db-migrate" "$work/err" && ok || not_ok "failed deploy says where"
+# Before the API and the web app were touched, the running release is left as it is: recreating it could only
+# do harm, after a password change in .env that db-roles never applied, say
+! grep -qF -- "--env-file $root/release.env up" "$FAKE_DOCKER_LOG" &&
+    ok || not_ok "a deploy failing at db-migrate leaves the running release alone"
+
+# A deploy whose API or web app fails to start puts the running release back
+export FAKE_DOCKER_FAIL_ON="release.next.env up --detach --wait --wait-timeout 300 --no-deps api web"
+expect_exit 1 "deploy failing to start" run_gate "deploy 2.0.0 $digest_a $digest_a"
+unset FAKE_DOCKER_FAIL_ON
+[[ $(release release.env PASSEL_VERSION) == 1.1.0-rc.2 ]] && ok || not_ok "a deploy failing to start keeps the current release"
 grep -qF -- "--env-file $root/release.env up --detach --wait" "$FAKE_DOCKER_LOG" &&
-    ok || not_ok "failed deploy puts the running release back"
+    ok || not_ok "a deploy failing to start puts the running release back"
 
 # A rollback swaps the releases, and runs no db-migrate
 expect_exit 0 "rollback" run_gate rollback

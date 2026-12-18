@@ -88,6 +88,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     Logger.LogError("{Failure}; rolling back", smoke.Message);
 
                     string outcome;
+                    string? restored = null;
 
                     try
                     {
@@ -95,14 +96,34 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                         // during the smoke test stays as it is
                         var reply = await Gate(["rollback", version], cancellationToken);
 
-                        outcome = reply.ExitCode == NotRolledBack
-                            ? $"Not rolled back: {version} is no longer the current release"
-                            : $"Rolled back to {reply.ThrowIfFailed().Running ?? "the previous release"}";
+                        if (reply.ExitCode == NotRolledBack)
+                        {
+                            outcome = $"Not rolled back: {version} is no longer the current release";
+                        }
+                        else
+                        {
+                            restored = reply.ThrowIfFailed().Running;
+                            outcome = $"Rolled back to {restored ?? "the previous release"}";
+                        }
                     }
                     catch (Exception rollback) when (rollback is not OperationCanceledException)
                     {
                         // The first deploy has no previous release; the smoke test's failure is still the news
                         outcome = $"Rolling back failed too, so {version} is still running: {rollback.Message}";
+                    }
+
+                    // Healthy containers don't prove the site works: the restored release gets the smoke test too
+                    if (restored is not null)
+                    {
+                        try
+                        {
+                            await RunSmokeTest(SmokeUrl, restored, SmokeConnectTo, SmokeCaCert, cancellationToken);
+                            outcome += ", which passed the smoke test";
+                        }
+                        catch (StepFailedException restoredSmoke)
+                        {
+                            outcome += $", which failed the smoke test too: {restoredSmoke.Message}";
+                        }
                     }
 
                     throw new StepFailedException($"{smoke.Message}. {outcome}");

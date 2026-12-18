@@ -40,7 +40,7 @@ The API, `db-migrate` and the web app drop every capability, can't gain new ones
    4. records the release in `/opt/passel/release.env`, moving the one before to `release.previous.env`, and removes Passel's older images.
 
    If any step fails, nothing is recorded: the gate prints the logs, puts the running release's containers back, and the job fails. A failed `db-migrate` never touches the running API.
-4. **The smoke test** checks `https://passel.link`: the certificate validates and has at least 7 days left, every page sends HSTS and `Cache-Control: no-cache`, `/api/health` is healthy and reports the deployed version, `/privacy` and `/terms` are their prerendered pages (by their titles) rather than the app shell, and `/api/me` with the development sign-in answers 401. If it fails, the job sends `rollback <version>`, which rolls back only while that release is still the current one, so a rollback or deploy that ran in the meantime stays; then the job fails.
+4. **The smoke test** checks `https://passel.link`: the certificate validates and has at least 7 days left, every page sends HSTS and `Cache-Control: no-cache`, `/api/health` is healthy and reports the deployed version, `/privacy` and `/terms` are their prerendered pages (by their titles) rather than the app shell, and `/api/me` with the development sign-in answers 401. If it fails, the job sends `rollback <version>`, which rolls back only while that release is still the current one, so a rollback or deploy that ran in the meantime stays, smoke tests the release it went back to, and fails.
 
 ## The owner's one-time steps
 

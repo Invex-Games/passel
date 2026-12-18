@@ -106,7 +106,7 @@ expect fail "Rolling back failed too" "first deploy whose smoke test fails" Depl
 # shellcheck disable=SC2046
 expect pass "Smoke test passed" "deploy" Deploy $(release "$v1")
 # shellcheck disable=SC2046
-expect fail "Rolled back to $v1" "deploy whose smoke test fails" Deploy $(release "$v2")
+expect fail "Rolled back to $v1, which passed the smoke test" "deploy whose smoke test fails" Deploy $(release "$v2")
 expect fail "reports version $v1, not $v2" "rollback, smoke tested" Rollback
 
 # Straight through ssh: requests the gate refuses
