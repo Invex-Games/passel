@@ -1,0 +1,4 @@
+# The SSH test server's build context is the repository's root; it needs only the gate and the fake docker
+*
+!deploy/server/passel-deploy-gate
+!deploy/test/fake-docker

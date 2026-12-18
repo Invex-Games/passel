@@ -4,7 +4,7 @@ The owner-only steps from [decision 0014](../decisions/0014-owner-only-steps.md)
 
 Tick each box as you go. Anything marked **Send to Claude** is a value milestone 2 or 3 needs; paste it into the session, or into the GitHub variable named next to it.
 
-Names marked *provisional* are the ones milestone 3 will use in the generated workflows. If milestone 3 needs a different name, it says so and asks you to rename, rather than guessing.
+Names marked *provisional* are the ones milestone 3 will use in the generated workflows. If milestone 3 needs a different name, it says so and asks you to rename, rather than guessing. The deploy ([Deploying Passel](../deploying.md)) uses `DEPLOY_SSH_KEY`, `DEPLOY_USER`, `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` exactly as named here, so those are settled.
 
 ## Step 2: the GitHub repository
 

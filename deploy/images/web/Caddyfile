@@ -1,0 +1,35 @@
+# The web app's static build on plain HTTP, inside the passel-edge network. The server's Caddy ends TLS, sets the
+# security headers and sends /api to the API (deploy/caddy/passel.link.caddy); everything else comes here.
+{
+	# No admin API, no certificates and no saved configuration: this container only serves files
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+
+	header -Server
+
+	# SvelteKit's hashed assets never change under the same name. Everything else is revalidated on every load (ETag
+	# and Last-Modified make that a 304), so a deploy shows at once and the service worker sees its new version
+	@immutable path /_app/immutable/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@mutable not path /_app/immutable/*
+	header @mutable Cache-Control "no-cache"
+
+	# A file that isn't there is a 404, never the app shell: a missing script answered with HTML breaks the page
+	@asset path /_app/* /icons/* *.js *.css *.map *.json *.webmanifest *.png *.svg *.ico *.txt *.woff2
+	handle @asset {
+		file_server
+	}
+
+	# A page: its prerendered file, so /privacy and /terms serve privacy.html and terms.html with their full text,
+	# then the app shell, which routes in the browser
+	handle {
+		try_files {path} {path}.html /index.html
+		file_server
+	}
+}

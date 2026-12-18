@@ -406,7 +406,7 @@ The parcel store interface and configuration from the environment are not enough
 **Milestone 2:**
 
 - **Flutter 3.50** needs Gradle 9.3.1 or later, AGP 9.1.1 or later and Kotlin 2.4.10 or later. AGP 9 turns `resValue` off unless you turn it back on. Since Flutter 3.47, Material comes from the `material_ui` package.
-- **Marten 9** generates no code at runtime. It logs lost optimistic-concurrency races at Error even when the code handles them.
+- **Marten 10** (10.4.0, pinned in `Directory.Packages.props`) generates no code at runtime. It logs lost optimistic-concurrency races at Error even when the code handles them.
 - **Tests that start their own server** copy the API's `appsettings.json`. Its `AllowedHosts` then answers every request with 400 unless the test overrides it.
 - **The emulator can't follow Aspire's ports.** An endpoint port the AppHost assigns reaches the web clients through the environment, but the Android app's address is a build value. So the API's `http` endpoint has a fixed port, 5080, not proxied, and every client defaults to it.
 - **Aspire's JavaScript resources run the `npm` they find first on the `PATH`,** whatever its version, and their `WithNpm` installs packages before starting unless told not to. The AppHost names the pinned `npm` by its full path in the resource's package-manager annotation. `AddViteApp` and `WithNpm` each add one, so remove both before adding your own: `WithAnnotation` with `Replace` throws when there are two.

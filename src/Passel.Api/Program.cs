@@ -7,10 +7,15 @@ using OpenTelemetry.Trace;
 using Passel.Api.Auth;
 using Passel.Api.Database;
 using Passel.Api.Events;
+using Passel.Api.Health;
 using Passel.Api.Ids;
 using Passel.Api.Items;
 using Passel.Api.Json;
 using Passel.Api.Users;
+
+// The container's health check, before anything else: it builds no host and needs no configuration
+if (args is [HealthCheckCommand.Name])
+    return await HealthCheckCommand.RunAsync(Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS"), Console.Error);
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -87,6 +92,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapDefaultEndpoints();
+app.MapHealthEndpoints();
 app.MapMeEndpoints();
 app.MapItemEndpoints();
 app.MapEventEndpoints();

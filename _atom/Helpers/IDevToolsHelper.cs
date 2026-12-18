@@ -105,7 +105,7 @@ internal interface IDevToolsHelper : IBuildAccessor
     {
         try
         {
-            var result = await ProcessRunner.RunAsync(new(file, args)
+            var result = await ProcessRunner.RunAsync(new(file, CommandLine(args))
                 {
                     WorkingDirectory = RepositoryRoot,
                     AllowFailedResult = true,
@@ -135,7 +135,7 @@ internal interface IDevToolsHelper : IBuildAccessor
         string? workingDirectory = null,
         Dictionary<string, string?>? environment = null,
         CancellationToken cancellationToken = default) =>
-        await ProcessRunner.RunAsync(new(file, args)
+        await ProcessRunner.RunAsync(new(file, CommandLine(args))
             {
                 WorkingDirectory = workingDirectory ?? RepositoryRoot,
                 OutputLogLevel = LogLevel.Information,
@@ -143,6 +143,68 @@ internal interface IDevToolsHelper : IBuildAccessor
                 EnvironmentVariables = environment ?? [],
             },
             cancellationToken);
+
+    /// <summary>
+    ///     bash: on Windows Git's, beside git.exe, since the bash.exe in System32 is WSL's and sees another file system.
+    /// </summary>
+    static string Bash
+    {
+        get
+        {
+            if (!IsWindows)
+                return "bash";
+
+            // git.exe is in Git\cmd, or Git\mingw64\bin when run from Git Bash; bash.exe is in Git\bin
+            if (FindOnPath("git") is { } git)
+                foreach (var up in new[] { "..", Path.Combine("..", "..") })
+                {
+                    var gitBash = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(git)!, up, "bin", "bash.exe"));
+
+                    if (File.Exists(gitBash))
+                        return gitBash;
+                }
+
+            throw new StepFailedException("Git's bash was not found beside git.exe; install Git for Windows");
+        }
+    }
+
+    /// <summary>
+    ///     Joins arguments into one command line, quoting each as .NET splits it again on every platform (the
+    ///     Windows C runtime's rules). Invex.Process's string[] overload joins them with bare spaces, so an argument
+    ///     with a space or a quote would otherwise be split. Empty and blank arguments are dropped, as that overload
+    ///     drops them, so an optional argument can still be passed as an empty string.
+    /// </summary>
+    static string CommandLine(IEnumerable<string> args) =>
+        string.Join(' ', args.Where(arg => !string.IsNullOrWhiteSpace(arg)).Select(QuoteArgument));
+
+    private static string QuoteArgument(string arg)
+    {
+        if (!arg.Any(c => c is ' ' or '\t' or '\n' or '\v' or '"'))
+            return arg;
+
+        var quoted = new System.Text.StringBuilder("\"");
+        var backslashes = 0;
+
+        foreach (var c in arg)
+        {
+            if (c == '\\')
+            {
+                backslashes++;
+
+                continue;
+            }
+
+            // Backslashes are literal unless a quote follows them: then each is doubled, and the quote escaped
+            quoted.Append('\\', c == '"' ? backslashes * 2 + 1 : backslashes);
+            backslashes = 0;
+            quoted.Append(c);
+        }
+
+        // Before the closing quote, every backslash is doubled
+        quoted.Append('\\', backslashes * 2);
+
+        return quoted.Append('"').ToString();
+    }
 
     /// <summary>Downloads <paramref name="url" /> to <paramref name="destination" />.</summary>
     async Task Download(string url, string destination, CancellationToken cancellationToken)

@@ -81,5 +81,6 @@ public static class Extensions
     }
 
     private static bool IsHealthCheck(PathString path) =>
-        path.StartsWithSegments(HealthEndpointPath) || path.StartsWithSegments(AlivenessEndpointPath);
+        path.StartsWithSegments(HealthEndpointPath) || path.StartsWithSegments(AlivenessEndpointPath) ||
+        path.StartsWithSegments("/api/health");
 }

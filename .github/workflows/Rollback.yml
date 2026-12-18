@@ -1,0 +1,53 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+
+permissions: { }
+
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: false
+
+jobs:
+
+  Rollback:
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+        env:
+          PASSEL_SETUP_MOBILE: 0
+
+      - name: Join the tailnet (v4.4.0)
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+          args: --accept-dns=false
+
+      - name: Rollback
+        id: Rollback
+        run: dotnet run --project _atom/_atom.csproj -- Rollback --skip --headless
+        env:
+          deploy-ssh-key: ${{ secrets.DEPLOY_SSH_KEY }}
+          deploy-host: ${{ vars.DEPLOY_HOST }}
+          deploy-user: ${{ vars.DEPLOY_USER }}
+          deploy-known-hosts: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+

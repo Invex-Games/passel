@@ -1,0 +1,22 @@
+# The build context of both images is the repository's root (deploy/images/*/Dockerfile). Only what they copy is
+# sent: everything else is left out, build output and installed packages above all.
+*
+
+!global.json
+!Directory.Build.props
+!Directory.Packages.props
+!src/Passel.Api/
+!src/Passel.ServiceDefaults/
+
+!package.json
+!package-lock.json
+!packages/
+!apps/web/
+!apps/extension/package.json
+!deploy/images/web/
+
+**/bin/
+**/obj/
+**/node_modules/
+**/.svelte-kit/
+apps/web/build/

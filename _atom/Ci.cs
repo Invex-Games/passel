@@ -17,6 +17,8 @@ internal static class Ci
     private const string SetupDotnetTag = "v6.1.0";
     private const string SetupJavaAction = "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880";
     private const string SetupJavaTag = "v6.3.0";
+    private const string Tailscale = "tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c";
+    private const string TailscaleTag = "v4.4.0";
 
     /// <summary>
     ///     Cancels a pull request's run when a newer commit supersedes it.
@@ -39,7 +41,9 @@ internal static class Ci
     ///     The bootstrap runs <c>SetupDevEnvironment</c> with <c>--headless</c>. Without it Atom would regenerate the
     ///     workflows on the runner, and the target step could no longer tell that the committed ones are stale.
     /// </remarks>
-    public static IReadOnlyList<IBuildOption> Steps(bool mobile) =>
+    /// <param name="mobile">Whether the job needs Flutter.</param>
+    /// <param name="fullHistory">Whether the job checks out every commit and tag, as GitVersion needs.</param>
+    public static IReadOnlyList<IBuildOption> Steps(bool mobile, bool fullHistory = false) =>
     [
         // A named image rather than ubuntu-latest, so the JDK and Android SDK it ships don't move under the build
         BuildOptions.GitHub.RunsOn.FromLabel("ubuntu-24.04"),
@@ -51,10 +55,16 @@ internal static class Ci
             {
                 Name = $"Checkout ({CheckoutTag})",
                 Uses = Checkout,
-                With = new Dictionary<string, Template>
-                {
-                    ["persist-credentials"] = "false",
-                },
+                With = fullHistory
+                    ? new Dictionary<string, Template>
+                    {
+                        ["persist-credentials"] = "false",
+                        ["fetch-depth"] = "0",
+                    }
+                    : new Dictionary<string, Template>
+                    {
+                        ["persist-credentials"] = "false",
+                    },
             },
         },
         new GitHubCustomAdditionalStep
@@ -102,6 +112,31 @@ internal static class Ci
             {
                 ["distribution"] = "temurin",
                 ["java-version"] = "21",
+            },
+        },
+    };
+
+    /// <summary>
+    ///     Joins the tailnet as a short-lived <c>tag:ci</c> node, which the tailnet's policy lets reach only the
+    ///     server's SSH port. It authenticates with GitHub's OpenID Connect token, so no Tailscale secret exists: the
+    ///     job needs <c>id-token: write</c>, and runs in the <c>production</c> environment, the only subject the
+    ///     tailnet's credential trusts. The two values are environment variables there, not secrets.
+    /// </summary>
+    public static readonly IBuildOption JoinTailnet = new GitHubCustomAdditionalStep
+    {
+        Order = -50,
+        Step = new Step.UsesStep
+        {
+            Name = $"Join the tailnet ({TailscaleTag})",
+            Uses = Tailscale,
+            With = new Dictionary<string, Template>
+            {
+                ["oauth-client-id"] = Tex.Variable("TS_OAUTH_CLIENT_ID"),
+                ["audience"] = Tex.Variable("TS_AUDIENCE"),
+                ["tags"] = "tag:ci",
+                // DEPLOY_HOST is an address, so the tailnet's DNS isn't needed, and the smoke test resolves passel.link
+                // publicly whatever the tailnet's DNS says
+                ["args"] = "--accept-dns=false",
             },
         },
     };
