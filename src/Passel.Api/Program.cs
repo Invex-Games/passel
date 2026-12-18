@@ -1,11 +1,11 @@
 using JasperFx;
 using Marten;
-using Marten.Schema;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Npgsql;
 using OpenTelemetry.Trace;
 using Passel.Api.Auth;
+using Passel.Api.Database;
 using Passel.Api.Events;
 using Passel.Api.Ids;
 using Passel.Api.Items;
@@ -14,6 +14,10 @@ using Passel.Api.Users;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// A command when the first argument names one, such as db-migrate (docs/database.md). Settings, which start with "-"
+// (as the test host passes them) or are key=value, run the API
+var command = args is [var first, ..] && !first.StartsWith('-') && !first.Contains('=') ? first : null;
+
 builder.AddServiceDefaults();
 builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 
@@ -21,11 +25,16 @@ builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 var connectionString = builder.Configuration.GetConnectionString("passel") ??
                        throw new InvalidOperationException("ConnectionStrings:passel is not set");
 
-var alphabet = builder.Configuration.GetSection(IdOptions.SectionName).Get<IdOptions>()?.Alphabet ??
-               throw new InvalidOperationException(
-                   $"{IdOptions.SectionName}:{nameof(IdOptions.Alphabet)} is not set: it is a secret outside Development");
+// The commands don't serve requests, so they run without the alphabet
+var alphabet = builder.Configuration.GetSection(IdOptions.SectionName).Get<IdOptions>()?.Alphabet;
 
-builder.Services.AddSingleton(new PublicIds(alphabet));
+if (alphabet is null && command is null)
+    throw new InvalidOperationException(
+        $"{IdOptions.SectionName}:{nameof(IdOptions.Alphabet)} is not set: it is a secret outside Development");
+
+builder.Services.AddSingleton(_ => new PublicIds(alphabet ??
+                                                 throw new InvalidOperationException(
+                                                     $"{IdOptions.SectionName}:{nameof(IdOptions.Alphabet)} is not set")));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IdGenerator>();
 builder.Services.Configure<EventOptions>(builder.Configuration.GetSection(EventOptions.SectionName));
@@ -43,28 +52,16 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
 
 builder.Services
-    .AddMarten(options =>
-    {
-        options.DatabaseSchemaName = "passel";
-
-        options.Schema.For<UserDocument>()
-            .DocumentAlias("user")
-            .UniqueIndex(UniqueIndexType.DuplicatedField, u => u.DevName!);
-
-        // The feed reads a user's items newest first: the index on the columns (user_id, id) serves it. Setting the
-        // duplicated field's index columns is ignored, so the composite index is declared on its own.
-        options.Schema.For<ItemDocument>()
-            .DocumentAlias("item")
-            .Duplicate(i => i.UserId)
-            .Index([i => i.UserId, i => i.Id]);
-
-        // Development creates and updates the schema as it runs. Elsewhere the deploy migrates it first.
-        options.AutoCreateSchemaObjects = builder.Environment.IsDevelopment()
-            ? AutoCreate.CreateOrUpdate
-            : AutoCreate.None;
-    })
+    .AddMarten(options => PasselStore.Configure(options, builder.Environment.IsDevelopment()))
     .UseNpgsqlDataSource()
     .UseLightweightSessions();
+
+// The schema: Development applies it at startup, below. Elsewhere db-migrate applies it, and the API checks it first
+builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
+builder.Services.AddSingleton<DatabaseMigrator>();
+
+if (!builder.Environment.IsDevelopment())
+    builder.Services.AddHostedService<DatabaseSchemaCheck>();
 
 builder.Services.AddSingleton<UserAccounts>();
 builder.Services.AddSingleton<EventHub>();
@@ -80,7 +77,8 @@ builder.Services.AddAuthorizationBuilder()
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+// Not before a command: db-migrate applies the schema add-only, and db-patch must see the database as it is
+if (app.Environment.IsDevelopment() && command is null)
     await app.Services.GetRequiredService<IDocumentStore>().Storage.ApplyAllConfiguredChangesToDatabaseAsync();
 
 app.UseExceptionHandler();
@@ -93,7 +91,13 @@ app.MapMeEndpoints();
 app.MapItemEndpoints();
 app.MapEventEndpoints();
 
-app.Run();
+// db-migrate, which the deploy runs before the API starts, and JasperFx's own commands
+if (command is not null)
+    return await app.RunJasperFxCommands(args);
+
+await app.RunAsync();
+
+return 0;
 
 /// <summary>The API's entry point, public so the tests can host it.</summary>
 public partial class Program;

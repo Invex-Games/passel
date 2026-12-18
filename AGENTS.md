@@ -48,7 +48,7 @@ dotnet atom --help
 | `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root): `svelte-check` on every Svelte package, and the web app's and the extension's production builds |
 | `TestWeb` | Runs the npm workspace's vitest tests (`npm test` in the root), including the check that the generated token files are up to date |
 | `BuildApi` | Builds `Passel.slnx`: the API, the AppHost and the API's tests |
-| `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES` |
+| `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES`, which must be a superuser's: the schema tests create databases and roles |
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 
@@ -105,7 +105,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/`) |
-| `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL |
+| `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL. `Database/` holds its schema setup: the `db-migrate` command, the startup check and `roles.sql` ([docs/database.md](docs/database.md)) |
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |

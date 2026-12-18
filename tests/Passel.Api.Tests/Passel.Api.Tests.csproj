@@ -23,6 +23,20 @@
     <None Include="..\..\docs\api\fixtures\**\*" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The script that creates the database roles, which the schema tests run as the deploy does, and the schema's
+       baseline, which keeps migrations add-only -->
+  <ItemGroup>
+    <None Update="schema-baseline.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Passel.Api\Database\roles.sql" Link="roles.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Where the API's own build is, which the tests run db-migrate from as the image will: JasperFx loads every
+       assembly in the application's directory, and the tests' directory holds the test framework too -->
+  <ItemGroup>
+    <AssemblyMetadata Include="PasselApiDirectory"
+                      Value="$([MSBuild]::NormalizeDirectory($(MSBuildThisFileDirectory)..\..\src\Passel.Api\bin\$(Configuration)\$(TargetFramework)))" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

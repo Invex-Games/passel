@@ -24,6 +24,7 @@ CI builds and tests every part on each pull request and each push to `main`. Sig
 
 - [Running Passel locally](running-locally.md): setting up a machine, starting everything, and running each client
 - [The end-to-end check](end-to-end-check.md): milestone 2's check, with screenshots
+- [The database schema](database.md): the migrate step, the database roles, the check at startup, and why a rollback is safe
 - [The API contract](api/README.md), with [`openapi.yaml`](api/openapi.yaml) and its [fixtures](api/fixtures/README.md)
 - [Decisions](decisions/README.md): every decision recorded so far
 - [The owner's checklist](setup/owner-checklist.md): the steps only the owner can take
