@@ -8,8 +8,9 @@ namespace Atom.Helpers;
 
 /// <summary>
 ///     The post-deploy smoke test (docs/deploying.md): the site answers over HTTPS with a certificate that validates and
-///     isn't about to expire, sends HSTS, the API is healthy and is the expected version, the privacy and terms pages
-///     are their prerendered pages rather than the app shell, and the development sign-in is refused.
+///     isn't about to expire, sends HSTS, marks its pages no-cache, the API is healthy and is the expected version, the
+///     privacy and terms pages are their prerendered pages rather than the app shell, and the development sign-in is
+///     refused.
 /// </summary>
 internal interface ISmokeTestHelper : IBuildAccessor
 {
@@ -219,8 +220,8 @@ internal interface ISmokeTestHelper : IBuildAccessor
     }
 
     /// <summary>
-    ///     A page answers 200 with HTML and HSTS, and holds <paramref name="marker" />: a prerendered page's own title,
-    ///     which the app shell that unknown paths fall back to doesn't have.
+    ///     A page answers 200 with HTML, HSTS and no-cache, and holds <paramref name="marker" />: a prerendered page's
+    ///     own title, which the app shell that unknown paths fall back to doesn't have.
     /// </summary>
     private async Task<IEnumerable<string>> CheckPage(
         HttpClient http,
@@ -246,6 +247,10 @@ internal interface ISmokeTestHelper : IBuildAccessor
             if (!response.Headers.TryGetValues("Strict-Transport-Security", out var hsts) ||
                 !hsts.Any(value => value.Contains("max-age=", StringComparison.OrdinalIgnoreCase)))
                 problems.Add($"{name} has no Strict-Transport-Security header");
+
+            // A page is revalidated on every load, so a deploy or a rollback shows at once (deploy/images/web/Caddyfile)
+            if (response.Headers.CacheControl is not { NoCache: true })
+                problems.Add($"{name} is not sent with Cache-Control: no-cache");
 
             if (marker is not null &&
                 !(await response.Content.ReadAsStringAsync(cancellationToken)).Contains(marker, StringComparison.Ordinal))

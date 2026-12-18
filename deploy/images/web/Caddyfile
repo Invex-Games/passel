@@ -17,7 +17,8 @@
 	# and Last-Modified make that a 304), so a deploy shows at once and the service worker sees its new version
 	@immutable path /_app/immutable/*
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
-	header !@immutable Cache-Control "no-cache"
+	@mutable not path /_app/immutable/*
+	header @mutable Cache-Control "no-cache"
 
 	# A file that isn't there is a 404, never the app shell: a missing script answered with HTML breaks the page
 	@asset path /_app/* /icons/* *.js *.css *.map *.json *.webmanifest *.png *.svg *.ico *.txt *.woff2
