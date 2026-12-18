@@ -40,6 +40,11 @@ export default defineConfig(({ mode }) => {
                 },
             ),
         ],
+        ssr: {
+            // The prerendered pages (/privacy and /terms) render @passel/ui's components at build time. The web app
+            // gets Bits UI through @passel/ui, so the Svelte plugin doesn't know to compile its .svelte files for SSR.
+            noExternal: ['bits-ui'],
+        },
         server: {
             // The browser calls relative /api paths, so the app and the API share an origin as in production
             // ([0003]). The AppHost sets PASSEL_API_URL to the API's address.

@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
     import type { FeedStore } from '@passel/core';
-    import { onMount } from 'svelte';
+    import { onMount, type Snippet } from 'svelte';
     import { fromStore } from 'svelte/store';
     import AppBar from './AppBar.svelte';
     import Button from './Button.svelte';
@@ -19,9 +19,11 @@
         user: string;
         /** `compact` for the extension's popup, `large` for a page. */
         size?: 'compact' | 'large';
+        /** Shown under the feed, such as the links to the privacy policy and the terms. */
+        footer?: Snippet;
     }
 
-    let { store, user, size = 'large' }: Props = $props();
+    let { store, user, size = 'large', footer }: Props = $props();
 
     // svelte-ignore state_referenced_locally
     const feed = fromStore(store);
@@ -103,6 +105,10 @@
             {/if}
         {/if}
     </main>
+
+    {#if footer}
+        <footer class="{size === 'large' ? 'px-6 pb-6' : 'px-4 pb-4'}">{@render footer()}</footer>
+    {/if}
 
     <Snackbar {message} onclose={() => (message = null)} />
 </div>

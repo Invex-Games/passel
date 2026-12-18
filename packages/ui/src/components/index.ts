@@ -6,6 +6,7 @@ export { default as Button } from './Button.svelte';
 export { default as ComposeField } from './ComposeField.svelte';
 export { default as FeedItemCard } from './FeedItemCard.svelte';
 export { default as FeedScreen } from './FeedScreen.svelte';
+export { default as LegalLinks } from './LegalLinks.svelte';
 export { default as Snackbar } from './Snackbar.svelte';
 export { default as StatusChip } from './StatusChip.svelte';
 export { focusRing, stateLayer } from './focus.ts';
