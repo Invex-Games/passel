@@ -74,9 +74,7 @@ public sealed class SchemaTests(ApiFixture fixture)
 
         Assert.NotEqual(0, exitCode);
 
-        // JasperFx wraps its output at the console's width
-        Assert.Contains("The role passel_nobody (Database:ApiRole) does not exist",
-            string.Join(' ', output.Split((char[])['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Contains("The role passel_nobody (Database:ApiRole) does not exist", Words(output));
         Assert.Empty(await database.Query(database.Admin, "select tablename from pg_tables where schemaname = 'passel'"));
     }
 
@@ -166,6 +164,11 @@ public sealed class SchemaTests(ApiFixture fixture)
         var (exitCode, output) = await SchemaDatabase.RunMigrate(database.Owner);
         Assert.True(exitCode == 0, output);
 
+        // It withheld the drops it would otherwise have made, and said so
+        var said = Words(output);
+        Assert.Contains("Left the column kind of passel.mt_doc_item in place", said);
+        Assert.Contains("Left the index mt_doc_item_idx_kind of passel.mt_doc_item in place", said);
+
         var columns = await database.Query(database.Admin,
             "select column_name from information_schema.columns where table_schema = 'passel' and table_name = 'mt_doc_item'");
 
@@ -176,6 +179,10 @@ public sealed class SchemaTests(ApiFixture fixture)
 
         Assert.Contains("mt_doc_item_idx_kind", indexes);
     }
+
+    /// <summary>The output with every run of whitespace made one space, since JasperFx wraps at the console's width.</summary>
+    private static string Words(string output) =>
+        string.Join(' ', output.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>A store with this build's configuration outside Development, on <paramref name="connectionString" />.</summary>
     private static DocumentStore Store(string connectionString, Action<StoreOptions>? newer = null) =>

@@ -40,7 +40,9 @@ It applies changes with Marten's own migration (Weasel's `CreateOrUpdate`), with
 
 So running it twice changes nothing the second time, and running an older build's `db-migrate` against a newer schema leaves the newer tables, columns and indexes alone.
 
-The API has JasperFx's other commands too. `db-patch <file>` writes the SQL that would bring the database up to this build, without running it, and `db-dump <file>` writes the whole schema's DDL. Don't use `db-apply` outside Development: it isn't add-only, so it drops what this build doesn't declare.
+It logs every statement it runs, and names each object it left in place.
+
+The API has JasperFx's other commands too, such as `db-dump <file>`, which writes the whole schema's DDL. Neither `db-patch` nor `db-apply` is add-only: `db-patch` writes a script that drops what this build doesn't declare, and `db-apply` runs one. Don't use them outside Development.
 
 ## The check at startup
 
@@ -76,7 +78,7 @@ One consequence to keep in mind when reviewing: rows written while the previous 
 When reviewing a change to the schema:
 
 - The baseline's diff should only add lines.
-- Run `db-patch` against a copy of production's schema (or a database migrated by the previous release) to see the SQL `db-migrate` will run.
+- Run `db-migrate` against a copy of production's database, or one migrated by the previous release, and read its log: it shows every statement it runs and what it left in place.
 - Check that the previous release still works with what is added: a new column must allow nulls or have a default, and a new unique index must not reject what the previous release writes.
 
 ### Removing something
