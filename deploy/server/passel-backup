@@ -12,8 +12,13 @@
 #                                              restore a snapshot (the latest by default) into a throwaway PostgreSQL
 #                                              and a scratch directory, and compare it with what the backup recorded.
 #                                              Production is not touched. --keep leaves both for a look
-#   passel-backup restore-production [--yes] <snapshot>
-#                                              replace production's database and files with a snapshot's
+#   passel-backup restore-production [--yes] [--accept-differences] <snapshot>
+#                                              replace production's database and files with a snapshot's. If the
+#                                              restored data differs from what the backup recorded, it stops with the
+#                                              API and the web app stopped, unless --accept-differences is given
+#
+# Only one of these runs at a time (snapshots aside): each holds $STATE/.operation.lock while it runs, and a second
+# waits for it.
 #
 # One snapshot holds, under /passel:
 #
@@ -46,8 +51,11 @@ readonly POSTGRES_IMAGE=postgres:18
 readonly SNAPSHOT_HOST=passel
 readonly WAIT_TIMEOUT=300
 
-# 0009: 7 daily, 4 weekly and 3 monthly snapshots, so a deleted account's data leaves the backups within 90 days
+# 0009: 7 daily, 4 weekly and 3 monthly snapshots. Those policies count periods that have a snapshot, so after a gap
+# in the backups they would keep older ones: every snapshot older than MAX_AGE_DAYS is also forgotten, so a deleted
+# account's data leaves the backups within 90 days (0010)
 readonly RETENTION=(--keep-daily 7 --keep-weekly 4 --keep-monthly 3)
+readonly MAX_AGE_DAYS=90
 
 # Every table's row count, as "schema.table<TAB>count", one per line, in order
 readonly COUNTS_SQL="select format('%I.%I', schemaname, relname) || chr(9) ||
@@ -226,6 +234,17 @@ release_gate_lock() {
     exec 8>&-
 }
 
+# Holds this script's own lock for the whole command: backups and restores share the staging and restore
+# directories, and a restore must not replace the files while a backup is reading them
+take_operation_lock() {
+    exec 7>>"$STATE/.operation.lock"
+    command -v flock >/dev/null || return 0
+    if ! flock --nonblock 7; then
+        say "waiting for another passel-backup to finish"
+        flock --wait 10800 7 || fail "another passel-backup held its lock for 3 hours"
+    fi
+}
+
 compose() {
     docker compose \
         --project-name "$PROJECT" \
@@ -255,17 +274,18 @@ ping_check() {
 
 backup() {
     local postgres volume release=none
-    postgres=$(postgres_container)
     volume=$(files_volume)
     docker volume inspect "$volume" >/dev/null 2>&1 || fail "the volume $volume does not exist"
-    [[ -f $ROOT/release.env ]] && release=$(sed -n 's/^PASSEL_VERSION=//p' "$ROOT/release.env")
 
     remove_dir "$STAGE"
     mkdir -p "$STAGE"
 
     # The dump, then the counts, under the gate's lock so a deploy doesn't recreate PostgreSQL halfway. pg_dump reads
-    # one consistent snapshot; the counts come just after, so rows written in between can make them differ a little
+    # one consistent snapshot; the counts come just after, so rows written in between can make them differ a little.
+    # The container and the release are looked up once the lock is held: a deploy may have replaced them meanwhile
     take_gate_lock shared
+    postgres=$(postgres_container)
+    [[ -f $ROOT/release.env ]] && release=$(sed -n 's/^PASSEL_VERSION=//p' "$ROOT/release.env")
     say "dumping the database"
     docker exec "$postgres" pg_dump --username postgres --dbname passel --format custom >"$STAGE/passel.dump.partial"
     mv "$STAGE/passel.dump.partial" "$STAGE/passel.dump"
@@ -289,14 +309,30 @@ backup() {
         --volume "$volume:/passel/files:ro" --volume "$(host_path "$STAGE"):/passel/db:ro" -- \
         backup --host "$SNAPSHOT_HOST" --tag nightly --no-scan /passel
 
-    say "applying the retention: ${RETENTION[*]}"
-    restic_run -- forget --host "$SNAPSHOT_HOST" "${RETENTION[@]}" --prune
+    say "applying the retention: ${RETENTION[*]}, and nothing older than $MAX_AGE_DAYS days"
+    restic_run -- forget --host "$SNAPSHOT_HOST" "${RETENTION[@]}"
+    forget_old_snapshots
+    restic_run -- prune
 
     say "checking the repository"
     restic_run -- check
 
     remove_dir "$STAGE"
     say "the backup succeeded"
+}
+
+# Forgets every snapshot taken more than MAX_AGE_DAYS days ago, whatever the retention policies would keep
+forget_old_snapshots() {
+    local cutoff old
+    # A snapshot dated on the cutoff day is at most MAX_AGE_DAYS days old
+    cutoff=$(date -u -d "$((MAX_AGE_DAYS - 1)) days ago" +%Y-%m-%d)
+    old=$(restic_run --env TZ=UTC -- snapshots --host "$SNAPSHOT_HOST" |
+        awk -v cutoff="$cutoff" '$1 ~ /^[0-9a-f]{8}$/ && $2 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $2 < cutoff { print $1 }')
+    if [[ -n $old ]]; then
+        say "forgetting $(wc -w <<<"$old") snapshots from before $cutoff"
+        # shellcheck disable=SC2086 # one snapshot id a word
+        restic_run -- forget $old
+    fi
 }
 
 run() {
@@ -396,11 +432,11 @@ restore_scratch() {
     restore_snapshot "$snapshot"
 
     container=passel-restore-scratch
-    docker rm --force "$container" >/dev/null 2>&1 || true
+    docker rm --force --volumes "$container" >/dev/null 2>&1 || true
     say "starting a scratch PostgreSQL, $container"
     docker run --detach --name "$container" --env POSTGRES_PASSWORD="$(random_hex)" \
         --label passel.scratch=true "$POSTGRES_IMAGE" >/dev/null
-    [[ $keep == true ]] || trap 'docker rm --force passel-restore-scratch >/dev/null 2>&1 || true' EXIT
+    [[ $keep == true ]] || trap 'docker rm --force --volumes passel-restore-scratch >/dev/null 2>&1 || true' EXIT
 
     # Over TCP: the image's first-start server listens only on its socket, so this waits for the real one
     local waited=0
@@ -423,7 +459,7 @@ restore_scratch() {
 
     if [[ $keep == true ]]; then
         say "kept: the database in the container $container (docker exec -it $container psql -U postgres passel)"
-        say "kept: the files in $RESTORE/passel/files. Remove both with: docker rm -f $container && rm -rf $RESTORE"
+        say "kept: the files in $RESTORE/passel/files. Remove both with: docker rm -f -v $container && rm -rf $RESTORE"
     else
         remove_dir "$RESTORE"
     fi
@@ -435,10 +471,11 @@ restore_scratch() {
 }
 
 restore_production() {
-    local yes=false snapshot='' postgres volume answer stamp
+    local yes=false accept=false snapshot='' postgres volume answer stamp problems=0
     while [[ $# -gt 0 ]]; do
         case $1 in
             --yes) yes=true ;;
+            --accept-differences) accept=true ;;
             *) snapshot=$1 ;;
         esac
         shift
@@ -482,6 +519,9 @@ restore_production() {
     compose run --rm --no-deps -T db-roles
     docker exec --interactive "$postgres" pg_restore --username postgres --dbname passel --exit-on-error \
         <"$RESTORE/passel/db/passel.dump"
+    # Checked before db-migrate, which may add tables a newer release has and the snapshot hasn't
+    compare_counts "$postgres" || problems=$((problems + 1))
+    check_owners "$postgres" || problems=$((problems + 1))
     # The running release's schema, in case the snapshot is from an older one, and passel_api's privileges
     compose run --rm --no-deps -T db-migrate
 
@@ -489,29 +529,36 @@ restore_production() {
     restic_run --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE --entrypoint sh \
         --volume "$volume:/files" --volume "$(host_path "$RESTORE/passel/files"):/from:ro" -- \
         -c 'find /files -mindepth 1 -delete && cp -a /from/. /files/ && chown -R 1654:1654 /files && chmod 700 /files'
-
-    local problems=0
-    compare_counts "$postgres" || problems=$((problems + 1))
-    check_owners "$postgres" || problems=$((problems + 1))
     compare_files "$volume" || problems=$((problems + 1))
+
+    # A check that failed, or found a difference, stops the restore here, with the API and the web app stopped and the
+    # restored snapshot kept, unless the differences were accepted up front
+    if [[ $problems -gt 0 && $accept != true ]]; then
+        say "the restored data differs from what the backup recorded, or a check failed, in $problems of 3 checks (above)."
+        say "The API and the web app are stopped, and the restored snapshot is in $RESTORE. Rows or files written"
+        say "during the backup explain small differences: to accept them, run this restore again with"
+        say "--accept-differences. The database as it was before is in $STATE/before-restore-$stamp.dump, if saved."
+        fail "not started"
+    fi
+    [[ $problems -eq 0 ]] || say "warning: accepted differences in $problems of 3 checks"
 
     say "starting the API and the web app"
     compose up --detach --wait --wait-timeout "$WAIT_TIMEOUT" --no-deps api web
     remove_dir "$RESTORE"
 
-    [[ $problems -eq 0 ]] || say "warning: the restore differs from what the backup recorded in $problems of 3 checks"
     say "production now holds snapshot $snapshot"
 }
 
 # --- Main ----------------------------------------------------------------------------------------------------------
 
-readonly USAGE='usage: passel-backup run | init | snapshots | restore-scratch [--keep] [<snapshot>] | restore-production [--yes] <snapshot>'
+readonly USAGE='usage: passel-backup run | init | snapshots | restore-scratch [--keep] [<snapshot>] | restore-production [--yes] [--accept-differences] <snapshot>'
 
 main() {
     if [[ $TEST_MODE != true && $EUID -ne 0 ]]; then
         fail "run it as root: sudo passel-backup ${1:-run}"
     fi
     mkdir -p "$STATE"
+    [[ ${1:-} == snapshots ]] || take_operation_lock
 
     case "${1:-}" in
         run)

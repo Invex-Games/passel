@@ -6,7 +6,7 @@ Every night the server backs up Passel's database and files with **restic** to *
 |-|-|
 | Recovery point | 24 hours: one backup a night |
 | Recovery time | Under 2 hours, following [Restoring production](#restoring-production) |
-| Retention | 7 daily, 4 weekly and 3 monthly snapshots, pruned every night. Nothing older than about three months stays, so a deleted account's data leaves the backups within 90 days ([0010](decisions/0010-privacy-and-deletion.md)) |
+| Retention | 7 daily, 4 weekly and 3 monthly snapshots, and nothing older than 90 days, pruned every night. So a deleted account's data leaves the backups within 90 days ([0010](decisions/0010-privacy-and-deletion.md)), even after a gap in the backups |
 | Where | The `restic` container of the `passelbackups` storage account (Standard, Hot, LRS, Australia East), encrypted by restic with a password only the owner holds |
 | Alerts | The Healthchecks.io check, when a night's ping is late or a run fails |
 
@@ -20,7 +20,7 @@ Every night the server backs up Passel's database and files with **restic** to *
 | `/var/lib/passel-backup` | restic's cache, the last run's log, and the database saved before a production restore | Made by the script, root only |
 | `restic/restic:0.20.0` | restic, run in its official image, pinned by tag and digest, so the server needs only Docker, curl and flock | Pulled by Docker on the first run |
 
-It stays outside the compose project and the deploy gate: a deploy never starts, stops or waits for it, and nothing in `compose.yaml` or `.env` changes.
+It stays outside the compose project and the deploy gate: a deploy never starts or stops it, and nothing in `compose.yaml` or `.env` changes. Only one `passel-backup` command runs at a time (`snapshots` aside): each holds `/var/lib/passel-backup/.operation.lock` from start to end, and a second one says it is waiting and waits, for up to 3 hours.
 
 ### A night's run
 
@@ -30,7 +30,7 @@ It stays outside the compose project and the deploy gate: a deploy never starts,
 2. Takes the deploy gate's lock, shared, so a deploy can't recreate PostgreSQL in the middle, and dumps the `passel` database from the running `postgres` container: `pg_dump --format custom`, as the superuser, which reads one consistent snapshot and keeps every object's owner and privileges. Then counts every table's rows, and releases the lock. A deploy holds the same lock, exclusively, from its first step to its last, so a dump never runs beside `db-migrate`: whichever comes second waits (a deploy for up to 15 minutes, far longer than a dump of Passel's size takes). The dump would be consistent anyway, since pg_dump reads one snapshot, but a deploy also recreates PostgreSQL, which would fail the dump.
 3. Lists every file in the `files` volume with its SHA-256.
 4. Backs up the dump, the counts, the file list and the `files` volume together, as one snapshot of `/passel` for the host `passel`, tagged `nightly`. restic reads the volume read-only, with no capability but `DAC_READ_SEARCH`, which it needs because the volume belongs to the API's user with mode 700.
-5. Applies the retention, `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 3 --prune`, and runs `restic check`.
+5. Applies the retention, `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 3`, then forgets every snapshot older than 90 days, which those policies would keep after a gap in the backups (they count periods that have a snapshot, not days). Then `prune` and `restic check`.
 6. Removes the dump from the server and pings the check with the end of its log, or, if any step failed, pings `/fail` with the last 10 kB of the log.
 
 A snapshot holds:
@@ -113,7 +113,7 @@ sudo passel-backup restore-scratch --keep latest
 
 It restores the snapshot into `/var/lib/passel-backup/restore`, starts a throwaway PostgreSQL 18 container, `passel-restore-scratch`, with the two roles and no logins, restores the dump into it, and prints each table's rows at backup time beside the restored ones. Then it compares the restored files with the backup's checksums. Production isn't touched: nothing stops, and nothing connects to production's database. It ends with "the scratch restore matches the backup", or says which checks differ, and exits non-zero.
 
-Afterwards it removes the container and the restored files, unless `--keep` is given: then look around with `sudo docker exec -it passel-restore-scratch psql -U postgres passel` and in `/var/lib/passel-backup/restore/passel/files`, and remove both with the command it prints. The restored files hold users' data: remove them when done.
+Afterwards it removes the container and the restored files, unless `--keep` is given: then look around with `sudo docker exec -it passel-restore-scratch psql -U postgres passel` and in `/var/lib/passel-backup/restore/passel/files`, and remove both with the command it prints (`docker rm -f -v`, so the container's data volume goes too). The restored files hold users' data: remove them when done.
 
 ### Restoring production
 
@@ -133,13 +133,14 @@ Only when production's data is lost or damaged. It replaces the database and the
    3. saves the database as it is, if it can still be dumped, as `/var/lib/passel-backup/before-restore-<time>.dump`;
    4. drops the `passel` database and creates it empty;
    5. runs `db-roles`, which makes `passel_owner` the owner again and sets both roles' passwords from `.env`;
-   6. restores the dump as the superuser, every object keeping its owner, `passel_owner`, and its privileges;
+   6. restores the dump as the superuser, every object keeping its owner, `passel_owner`, and its privileges, and compares the row counts and the owners with what the backup recorded;
    7. runs the current release's `db-migrate`, which adds anything newer than the snapshot's schema and grants `passel_api` its privileges ([The database schema](database.md));
-   8. replaces everything in the `files` volume with the snapshot's files, owned by the API's user, mode 700;
-   9. compares the database and the files with what the backup recorded;
-   10. starts the API and the web app, and waits for both to be healthy.
+   8. replaces everything in the `files` volume with the snapshot's files, owned by the API's user, mode 700, and compares them with the backup's checksums;
+   9. if every check matched, starts the API and the web app, and waits for both to be healthy.
 
    If a step fails it stops there, with the API and the web app stopped: fix the cause and run it again, which starts over from step 1.
+
+   If a check fails or finds a difference, it stops before step 9, with the API and the web app stopped and the restored snapshot kept in `/var/lib/passel-backup/restore`, and says which. A row or a file written while the backup ran explains a small difference: one more or fewer row in a table, a file more or less. Anything larger means the snapshot isn't what the backup recorded: look at it with a scratch restore before going on. To accept the differences, run the restore again with `--accept-differences`, which goes through to step 9 and reports what it accepted.
 4. **Check** `https://passel.link/api/health`, and sign in.
 5. **Remove the saved dump** once all is well: `sudo rm /var/lib/passel-backup/before-restore-*.dump`. It holds users' data, and isn't covered by the 90-day retention.
 
@@ -205,7 +206,7 @@ A quicker check needs no stack: `restore-scratch` in test mode, with `backup.env
 
 ## Changing it
 
-- **The retention** is `RETENTION` in `passel-backup`. A longer one breaks the 90 days the privacy policy states.
+- **The retention** is `RETENTION` and `MAX_AGE_DAYS` in `passel-backup`. A longer one breaks the 90 days the privacy policy states.
 - **restic** is pinned by tag and digest, as `RESTIC_IMAGE` in `passel-backup` and `restic_image` in the tests: change both, with the new tag's index digest (`docker buildx imagetools inspect restic/restic:<tag>`). The scratch restore's `postgres:18` follows `compose.yaml`, by tag only. A new version changes nothing in the repository's format without saying so in its changelog: check it, then run the tests.
 - **The SAS token** expires with its stored access policy each December ([0014](decisions/0014-owner-only-steps.md)). Moving the policy's expiry on keeps the same token. A new token goes into `backup.env`, and the next run uses it.
 - **The restic password** can't change in place: `restic key add` and `restic key remove` change it, through `docker run` with the same settings. Keep the old one until the new one has opened the repository.
@@ -219,10 +220,11 @@ Like the rest of `deploy/server/`, the script and units reach the server only th
 - `backup.env`'s parsing, with a SAS token's `&`, `%`, `=` and leading `?`, and a password with `$` and quotes; what it refuses;
 - `init` and `run`: the snapshot's contents, the `/start` and success pings, and the dump removed afterwards;
 - `restore-scratch` after the live data changed: counts, owners and files match the backup;
-- a run with PostgreSQL down: it fails and pings `/fail` with the reason; a run with no ping URL succeeds and warns;
+- a run with PostgreSQL down: it fails and pings `/fail` with the reason; a run with no ping URL succeeds and warns; on Linux, a second command waits for the first's lock;
 - a SAS signature in the log is redacted;
-- the retention, on 120 nights of earlier snapshots: 7 to 14 remain, none older than 90 days.
+- the retention, on 120 nights of earlier snapshots: 7 to 14 remain, none older than 90 days; and after a gap, with 8 old snapshots a month apart: only the new one remains;
+- the scratch restore leaves no Docker volume behind.
 
-With the local stack running (`bash deploy/test/local-stack.sh`), it also runs `restore-production` on it: it backs up, changes the rows and the files, restores, and checks that they are back, that `passel_api` can use the restored tables, and that the API is healthy.
+With the local stack running (`bash deploy/test/local-stack.sh`), it also runs `restore-production` on it: it backs up, changes the rows and the files, restores, and checks that they are back, that `passel_api` can use the restored tables, and that the API is healthy. A snapshot whose recorded counts don't match its dump stops the restore with the API stopped, until `--accept-differences`.
 
 Neither covers Azure, the SAS token, Healthchecks.io itself, systemd or sudo: the owner's first backup and first drill prove those. CI doesn't run these tests yet, or lint the new scripts: `TestDeploy` lists its scripts in `_atom/`.

@@ -49,7 +49,7 @@ not_ok() {
 }
 
 cleanup() {
-    docker rm --force "$postgres" passel-restore-scratch >/dev/null 2>&1 || true
+    docker rm --force --volumes "$postgres" passel-restore-scratch >/dev/null 2>&1 || true
     docker volume rm "$volume" >/dev/null 2>&1 || true
     if [[ -n ${stack_root:-} ]]; then
         rm -f "$stack_root/backup.env"
@@ -218,7 +218,9 @@ done
 psql_in "$postgres" --dbname passel --command "delete from passel.mt_doc_item where id > 2000"
 docker run --rm --volume "$volume:/files" --entrypoint sh "$restic_image" -c 'rm /files/u1/a/file2'
 
+volumes_before=$(docker volume ls --quiet | sort)
 expect_exit 0 "restore-scratch" backup restore-scratch
+[[ $(docker volume ls --quiet | sort) == "$volumes_before" ]] && ok || not_ok "restore-scratch leaves no volume behind"
 grep -q "the scratch restore matches the backup" "$work/out" && ok || not_ok "restore-scratch says it matches"
 grep -q "all 4 files match" "$work/out" && ok || not_ok "restore-scratch compares the 4 files"
 grep -qE "passel\.mt_doc_item +2500 +2500" "$work/out" && ok || not_ok "restore-scratch restores 2500 items"
@@ -273,6 +275,37 @@ grep -q "HEALTHCHECKS_PING_URL is empty" "$work/out" && ok || not_ok "a run with
 [[ ! -s $FAKE_CURL_LOG ]] && ok || not_ok "a run without a ping URL pings nothing"
 cp "$work/backup.env.saved" "$root/backup.env"
 
+# A history with a long gap: 8 snapshots a month apart, the newest 100 days old, which the policies alone would keep
+# 3 of. The next run forgets everything older than 90 days
+mkdir -p "$work/repo-sparse"
+sparse() {
+    env PATH="$work/bin:$PATH" PASSEL_BACKUP_TEST_ROOT="$root" PASSEL_BACKUP_TEST_PROJECT="$project" \
+        PASSEL_BACKUP_TEST_REPO_DIR="$work/repo-sparse" bash "$script" "$@" >"$work/out" 2>&1
+}
+expect_exit 0 "sparse: init" sparse init
+docker run --rm --hostname passel --volume "$(host_path "$work/repo-sparse"):/repo" --env RESTIC_REPOSITORY=/repo \
+    --env RESTIC_PASSWORD="$(sed -n 's/^RESTIC_PASSWORD=//p' "$root/backup.env")" --entrypoint sh "$restic_image" -c '
+    mkdir -p /passel && echo old >/passel/old && now=$(date +%s) &&
+    for day in 100 130 160 190 220 250 280 310; do
+        restic backup --quiet --host passel --tag nightly /passel \
+            --time "$(date -u -d "@$((now - day * 86400))" "+%Y-%m-%d 03:30:00")" || exit 1
+    done'
+expect_exit 0 "sparse: a run after the gap" sparse run
+sparse snapshots
+kept=$(grep -cE '^[0-9a-f]{8} ' "$work/out" || true)
+[[ $kept -eq 1 ]] && ok || not_ok "sparse: only the new snapshot remains, not $kept"
+
+# Only one command runs at a time: a second waits for the first's lock. flock is Linux's: Git Bash has none
+if command -v flock >/dev/null; then
+    flock "$root/backup-state/.operation.lock" sleep 4 &
+    sleep 1
+    started=$(date +%s)
+    expect_exit 0 "a run while another holds the lock" backup run
+    grep -q "waiting for another passel-backup to finish" "$work/out" && ok || not_ok "a second command says it waits"
+    [[ $(($(date +%s) - started)) -ge 3 ]] && ok || not_ok "a second command waits for the lock"
+    wait
+fi
+
 # --- 6. restore-production, on the local stack ------------------------------------------------------------------------
 
 stack_root=$repo/.tools/local-stack/root
@@ -319,8 +352,32 @@ SQL
         -c 'rm /files/backup-test/one && printf new >/files/backup-test/new'
 
     expect_exit 1 "stack: restore-production without --yes or a terminal" stack_backup restore-production latest </dev/null
-    expect_exit 0 "stack: restore-production" stack_backup restore-production --yes latest
-    grep -q "production now holds snapshot latest" "$work/out" && ok || not_ok "stack: restore-production says it is done"
+    good=$(docker run --rm --volume "$(host_path "$work/stack-repo"):/repo" --env RESTIC_REPOSITORY=/repo \
+        --env RESTIC_PASSWORD="$(sed -n 's/^RESTIC_PASSWORD=//p' "$stack_root/backup.env")" "$restic_image" snapshots --tag nightly --json |
+        grep -oE '"short_id":"[0-9a-f]{8}"' | tail -n 1 | cut -d'"' -f4)
+
+    # A snapshot whose recorded counts don't match its dump: the restore stops before starting anything
+    stack_password=$(sed -n 's/^RESTIC_PASSWORD=//p' "$stack_root/backup.env")
+    docker run --rm --hostname passel --volume "$(host_path "$work/stack-repo"):/repo" --env RESTIC_REPOSITORY=/repo \
+        --env RESTIC_PASSWORD="$stack_password" --entrypoint sh "$restic_image" -c '
+        restic restore latest --target /t --quiet &&
+        printf "passel.not_restored\t5\n" >>/t/passel/db/tables.tsv &&
+        mv /t/passel /passel && restic backup --quiet --host passel --tag tampered /passel' >/dev/null
+    tampered=$(docker run --rm --volume "$(host_path "$work/stack-repo"):/repo" --env RESTIC_REPOSITORY=/repo \
+        --env RESTIC_PASSWORD="$stack_password" "$restic_image" snapshots --tag tampered --json |
+        grep -oE '"short_id":"[0-9a-f]{8}"' | head -n 1 | cut -d'"' -f4)
+    [[ -n $tampered ]] && ok || not_ok "stack: a tampered snapshot was made"
+    expect_exit 1 "stack: restore-production of a snapshot that differs" \
+        stack_backup restore-production --yes "$tampered"
+    grep -q "not started" "$work/out" && ok || not_ok "stack: a restore that differs says it didn't start"
+    [[ -z $(docker ps --quiet --filter "label=com.docker.compose.project=$stack_project" \
+        --filter label=com.docker.compose.service=api) ]] && ok || not_ok "stack: a restore that differs leaves the API stopped"
+    expect_exit 0 "stack: restore-production accepting the differences" \
+        stack_backup restore-production --yes --accept-differences "$tampered"
+    grep -q "accepted differences in 1 of 3 checks" "$work/out" && ok || not_ok "stack: accepted differences are reported"
+
+    expect_exit 0 "stack: restore-production" stack_backup restore-production --yes "$good"
+    grep -q "production now holds snapshot $good" "$work/out" && ok || not_ok "stack: restore-production says it is done"
     ! grep -q "warning: the restore differs" "$work/out" && ok || not_ok "stack: the restore matches the backup"
     grep -q "saved the database as it was" "$work/out" && ok || not_ok "stack: the database is saved before the restore"
 
