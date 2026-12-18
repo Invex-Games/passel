@@ -27,7 +27,7 @@ The web app's container, not the owner's Caddy, serves the static files. Its Cad
 | `api` | The API image | The API in Production, as `passel_api`, with the `files` volume. Health check: `dotnet Passel.Api.dll healthcheck`, which asks `/api/health` |
 | `web` | The web image | The static site. Health check: `wget` on `/` |
 
-Every container drops all capabilities and can't gain new ones, and the API, `db-migrate` and the web app have read-only root file systems. Every container carries labels that keep Watchtower, What's Up Docker and Diun away, so nothing changes outside a deploy. Logs rotate at 10 MB, five files each.
+The API, `db-migrate` and the web app drop every capability, can't gain new ones and have read-only root file systems. PostgreSQL and `db-roles` keep the capabilities PostgreSQL's image needs to step down from root to its own user, but can't gain new ones. Every container carries labels that keep Watchtower, What's Up Docker and Diun away, so nothing changes outside a deploy. Logs rotate at 10 MB, five files each.
 
 ### A deploy, step by step
 
@@ -44,7 +44,7 @@ Every container drops all capabilities and can't gain new ones, and the API, `db
 
 ## The owner's one-time steps
 
-In this order. Steps 1 to 4 can be done before this change is merged; step 5 needs its first run.
+In this order, once this change is merged: its Build run publishes the images and then waits for the owner's approval, and steps 1 to 4 come before approving it.
 
 1. **Get the files onto the server.** A clone of the repository at `main`, anywhere, for example:
 
@@ -85,7 +85,7 @@ In this order. Steps 1 to 4 can be done before this change is merged; step 5 nee
 
    Recreate the container (`docker compose up -d caddy`), paste [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy) into its Caddyfile, and reload (`docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`). Caddy gets the certificates for `passel.link` and `www.passel.link` from Let's Encrypt at once: the DNS records point at the server and the CAA record allows Let's Encrypt. Until the first deploy, `passel.link` answers 502.
 
-5. **The first deploy.** Once this change is merged, the Build workflow runs and `PublishImages` creates the two packages, which start **private**. Before approving the deploy:
+5. **The first deploy.** The merge's Build run has published the two packages, which start **private**. Before approving its `Deploy` job:
    1. On GitHub, under the organisation's Packages, open `passel-api`, then Package settings, then Change visibility, and make it **Public**. The same for `passel-web`. The server pulls them without a token ([0016](decisions/0016-milestone-3-deploy.md)).
    2. In the workflow run, approve the `Deploy` job's `production` deployment.
 
@@ -93,7 +93,7 @@ In this order. Steps 1 to 4 can be done before this change is merged; step 5 nee
 
 ## Deploying
 
-Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment. Pushes are queued one at a time, never cancelled. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.
+Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment. Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.
 
 ## Rolling back
 
@@ -132,7 +132,7 @@ sudo docker compose --project-name passel --project-directory /opt/passel --file
 cd ~/passel && git pull && sudo bash deploy/server/install.sh
 ```
 
-The compose file and the gate are root's configuration, so they stay in the owner's hands rather than arriving with an image: the deploy key can choose which of Passel's published images run, and nothing more.
+The compose file and the gate are root's configuration, so they stay in the owner's hands rather than arriving with an image: the deploy key can choose which of Passel's published images run, and nothing more. The cost is that nothing checks the installed files match the release: a deploy after a merged change to them, without `install.sh`, runs on the old files.
 
 **PostgreSQL's minor releases** come only by hand, since the labels keep updaters away: `sudo docker pull postgres:18`, then the next deploy recreates the container on it (or `up -d postgres` with the compose command above). PostgreSQL restarts, so the API is briefly unavailable.
 
@@ -148,4 +148,6 @@ The compose file and the gate are root's configuration, so they stay in the owne
 
 `bash deploy/test/local-stack.sh` runs this deploy on a developer's machine with Docker: it publishes two releases to a local registry, installs the server's files into `.tools/local-stack/root`, runs a Caddy with its own CA on the `passel-edge` network serving the same site block, and drives the gate in its test mode through deploy, deploy, rollback, with the smoke test after each. `bash deploy/test/local-stack.sh down` removes it all.
 
-It doesn't cover SSH and the forced command, sudo, the tailnet, Let's Encrypt, the owner's own Caddy, or pulling public images from GHCR: the first real deploy proves those.
+With the local stack still running, `bash deploy/test/ssh-deploy.sh` runs the `Deploy` and `Rollback` targets as CI does, over SSH to a throwaway SSH server whose key's forced command is the gate (in its test mode, with a fake docker): a first deploy whose smoke test fails and can't roll back, a deploy that passes, a deploy whose smoke test fails and is rolled back, a rollback, and requests the gate refuses.
+
+Neither covers sudo and the sudoers rule, the tailnet, Let's Encrypt, the owner's own Caddy, or pulling public images from GHCR: the first real deploy proves those.

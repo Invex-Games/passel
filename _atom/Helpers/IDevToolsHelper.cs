@@ -171,13 +171,15 @@ internal interface IDevToolsHelper : IBuildAccessor
     /// <summary>
     ///     Joins arguments into one command line, quoting each as .NET splits it again on every platform (the
     ///     Windows C runtime's rules). Invex.Process's string[] overload joins them with bare spaces, so an argument
-    ///     with a space, a quote or nothing in it would otherwise be split or lost.
+    ///     with a space or a quote would otherwise be split. Empty and blank arguments are dropped, as that overload
+    ///     drops them, so an optional argument can still be passed as an empty string.
     /// </summary>
-    static string CommandLine(IEnumerable<string> args) => string.Join(' ', args.Select(QuoteArgument));
+    static string CommandLine(IEnumerable<string> args) =>
+        string.Join(' ', args.Where(arg => !string.IsNullOrWhiteSpace(arg)).Select(QuoteArgument));
 
     private static string QuoteArgument(string arg)
     {
-        if (arg.Length > 0 && !arg.Any(c => c is ' ' or '\t' or '\n' or '\v' or '"'))
+        if (!arg.Any(c => c is ' ' or '\t' or '\n' or '\v' or '"'))
             return arg;
 
         var quoted = new System.Text.StringBuilder("\"");

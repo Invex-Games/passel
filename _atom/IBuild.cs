@@ -31,7 +31,15 @@ internal interface IBuild : IWorkflowBuildDefinition,
         new("Validate")
         {
             Triggers = [WorkflowTriggers.PullIntoMain, WorkflowTriggers.Manual],
-            Targets = [..CiTargets, new(nameof(BuildImages)) { Options = Ci.Steps(mobile: false) }],
+            Targets =
+            [
+                ..CiTargets,
+                // A fixed version: GitVersion can't read a pull request's shallow checkout, and nothing is pushed
+                new(nameof(BuildImages))
+                {
+                    Options = [..Ci.Steps(mobile: false), BuildOptions.Inject.Param(nameof(ImageVersion), "0.0.0-validate")],
+                },
+            ],
             Types = [WorkflowTypes.GitHub.Action],
             Options = [Ci.CancelSupersededRuns],
         },

@@ -26,6 +26,11 @@ x-logging: &logging
     max-size: 10m
     max-file: "5"
 
+# PostgreSQL's image starts as root and steps down to its own user, so it keeps its capabilities, but gains no more
+x-no-new-privileges: &no-new-privileges
+  security_opt:
+    - no-new-privileges:true
+
 # Containers that need no privileges get none: no capabilities and no way to gain any
 x-hardening: &hardening
   security_opt:
@@ -55,6 +60,7 @@ services:
     shm_size: 256mb
     networks:
       - backend
+    <<: *no-new-privileges
     labels: *labels
     logging: *logging
 
@@ -79,6 +85,7 @@ services:
         condition: service_healthy
     networks:
       - backend
+    <<: *no-new-privileges
     labels: *labels
     logging: *logging
 

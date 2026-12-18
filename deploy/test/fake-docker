@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# A stand-in for docker in the gate's tests (gate-tests.sh, ssh-deploy.sh): it records every call in $FAKE_DOCKER_LOG
+# and succeeds, lists the images in $FAKE_DOCKER_IMAGES for "image ls", and fails any call whose words contain
+# $FAKE_DOCKER_FAIL_ON.
+printf '%s\n' "$*" >>"${FAKE_DOCKER_LOG:-/dev/null}"
+if [[ -n ${FAKE_DOCKER_FAIL_ON:-} && "$*" == *"$FAKE_DOCKER_FAIL_ON"* ]]; then
+    exit 1
+fi
+if [[ $1 == image && $2 == ls ]]; then
+    cat "${FAKE_DOCKER_IMAGES:-/dev/null}" 2>/dev/null || true
+fi
+exit 0

@@ -19,6 +19,6 @@ Decided by the owner on 18 December 2026:
 
 ## Consequences
 
-- The deploy goes live before anyone can sign in, so the privacy policy is at `passel.link/privacy` for the OAuth consent screen and the store listings as soon as it is merged.
+- The deploy goes live before anyone can sign in, so the privacy policy is at `passel.link/privacy` for the OAuth consent screen and the store listings from the first approved deploy.
 - Making the two packages public is an owner step on the first publish ([Deploying Passel](../deploying.md#the-owners-one-time-steps)): GHCR creates a package private, whatever the repository's visibility.
 - Backups ([0009](0009-backups.md)) are not part of the deploy's pull request either; until they land, the server's database has no off-site copy.

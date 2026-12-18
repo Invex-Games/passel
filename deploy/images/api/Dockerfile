@@ -32,7 +32,7 @@ RUN dotnet publish src/Passel.Api/Passel.Api.csproj \
 
 # The files directory, created here because the runtime image has no shell. A new named volume mounted on it takes
 # its owner and mode from the image, so the API's user owns it without an init container
-RUN mkdir -p /files && chmod 700 /files
+RUN mkdir -p /files
 
 # Chiselled Ubuntu: no shell, no package manager, and a non-root user (app, 1654) by default. The extra variant has
 # ICU and time zone data
@@ -43,7 +43,7 @@ ARG REVISION=unknown
 
 WORKDIR /app
 COPY --from=build /app ./
-COPY --from=build --chown=1654:1654 /files /var/lib/passel/files
+COPY --from=build --chown=1654:1654 --chmod=700 /files /var/lib/passel/files
 
 USER 1654:1654
 EXPOSE 8080

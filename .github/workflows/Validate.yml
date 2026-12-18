@@ -198,4 +198,6 @@ jobs:
       - name: BuildImages
         id: BuildImages
         run: dotnet run --project _atom/_atom.csproj -- BuildImages --skip --headless
+        env:
+          image-version: 0.0.0-validate
 

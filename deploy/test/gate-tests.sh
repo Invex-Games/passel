@@ -95,18 +95,8 @@ bin=$work/bin
 mkdir -p "$root" "$bin"
 touch "$root/compose.yaml" "$root/.env"
 
-# Records every call; "image ls" lists the images in images.txt, and a call whose words contain FAIL_ON fails
-cat >"$bin/docker" <<'FAKE'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$FAKE_DOCKER_LOG"
-if [[ -n ${FAKE_DOCKER_FAIL_ON:-} && "$*" == *"$FAKE_DOCKER_FAIL_ON"* ]]; then
-    exit 1
-fi
-if [[ $1 == image && $2 == ls ]]; then
-    cat "$FAKE_DOCKER_IMAGES" 2>/dev/null || true
-fi
-exit 0
-FAKE
+# The fake docker records every call (fake-docker)
+cp "$here/fake-docker" "$bin/docker"
 chmod +x "$bin/docker"
 
 export FAKE_DOCKER_LOG=$work/docker.log

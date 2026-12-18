@@ -134,6 +134,9 @@ internal static class Ci
                 ["oauth-client-id"] = Tex.Variable("TS_OAUTH_CLIENT_ID"),
                 ["audience"] = Tex.Variable("TS_AUDIENCE"),
                 ["tags"] = "tag:ci",
+                // DEPLOY_HOST is an address, so the tailnet's DNS isn't needed, and the smoke test resolves passel.link
+                // publicly whatever the tailnet's DNS says
+                ["args"] = "--accept-dns=false",
             },
         },
     };

@@ -13,6 +13,9 @@ internal interface IDeploy : IImages, ISmokeTestHelper
     [ParamDefinition("deploy-host", "The server's Tailscale address")]
     string? DeployHost => GetParam(() => DeployHost);
 
+    [ParamDefinition("deploy-port", "The server's SSH port")]
+    int DeployPort => GetParam(() => DeployPort, 22, value => int.TryParse(value, out var port) ? port : 22);
+
     [ParamDefinition("deploy-user", "The user the deploy key signs in as")]
     string? DeployUser => GetParam(() => DeployUser);
 
@@ -36,7 +39,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
     string? SmokeCaCert => GetParam(() => SmokeCaCert);
 
     /// <summary>The gate's last line on success.</summary>
-    private static readonly Regex RunningPattern = new(@"^passel-deploy-gate: running (\S+)$",
+    private static readonly Regex RunningPattern = new(@"^passel-deploy-gate: running (\S+?)\r?$",
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
     Target Deploy =>
@@ -49,7 +52,10 @@ internal interface IDeploy : IImages, ISmokeTestHelper
             .RequiresParam(nameof(DeployUser))
             .RequiresParam(nameof(DeployKnownHosts))
             .RequiresParam(nameof(DeploySshKey))
+            .UsesParam(nameof(DeployPort))
             .UsesParam(nameof(SmokeUrl))
+            .UsesParam(nameof(SmokeConnectTo))
+            .UsesParam(nameof(SmokeCaCert))
             .Executes(async cancellationToken =>
             {
                 var version = ReleaseVersion ?? "";
@@ -71,16 +77,25 @@ internal interface IDeploy : IImages, ISmokeTestHelper
 
                 try
                 {
-                    await RunSmokeTest(SmokeUrl, version, null, null, cancellationToken);
+                    await RunSmokeTest(SmokeUrl, version, SmokeConnectTo, SmokeCaCert, cancellationToken);
                 }
                 catch (StepFailedException smoke)
                 {
                     Logger.LogError("{Failure}; rolling back", smoke.Message);
 
-                    var restored = await Gate(["rollback"], cancellationToken);
+                    string outcome;
 
-                    throw new StepFailedException(
-                        $"{smoke.Message}. Rolled back to {restored ?? "the previous release"}");
+                    try
+                    {
+                        outcome = $"Rolled back to {await Gate(["rollback"], cancellationToken) ?? "the previous release"}";
+                    }
+                    catch (Exception rollback) when (rollback is not OperationCanceledException)
+                    {
+                        // The first deploy has no previous release; the smoke test's failure is still the news
+                        outcome = $"Rolling back failed too, so {version} is still running: {rollback.Message}";
+                    }
+
+                    throw new StepFailedException($"{smoke.Message}. {outcome}");
                 }
             });
 
@@ -91,12 +106,18 @@ internal interface IDeploy : IImages, ISmokeTestHelper
             .RequiresParam(nameof(DeployUser))
             .RequiresParam(nameof(DeployKnownHosts))
             .RequiresParam(nameof(DeploySshKey))
+            .UsesParam(nameof(DeployPort))
             .UsesParam(nameof(SmokeUrl))
+            .UsesParam(nameof(SmokeConnectTo))
+            .UsesParam(nameof(SmokeCaCert))
             .Executes(async cancellationToken =>
             {
-                var version = await Gate(["rollback"], cancellationToken);
+                // Without the version the smoke test can't tell the rollback happened
+                var version = await Gate(["rollback"], cancellationToken) ??
+                              throw new StepFailedException("The gate didn't say which release it rolled back to");
+
                 await Gate(["status"], cancellationToken);
-                await RunSmokeTest(SmokeUrl, version, null, null, cancellationToken);
+                await RunSmokeTest(SmokeUrl, version, SmokeConnectTo, SmokeCaCert, cancellationToken);
             });
 
     Target SmokeTest =>
@@ -124,6 +145,8 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     "deploy/server/db-roles.sh",
                     "deploy/test/gate-tests.sh",
                     "deploy/test/local-stack.sh",
+                    "deploy/test/ssh-deploy.sh",
+                    "deploy/test/fake-docker",
                 ];
 
                 if (FindOnPath("shellcheck") is not null)
@@ -188,6 +211,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     "-o", $"UserKnownHostsFile={knownHostsFile}",
                     "-o", "ConnectTimeout=30",
                     "-o", "ServerAliveInterval=30",
+                    "-p", DeployPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     "-i", keyFile,
                     "-T",
                     $"{DeployUser}@{DeployHost}",

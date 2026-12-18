@@ -29,8 +29,9 @@
 #
 # Testing: with PASSEL_GATE_TEST_ROOT set, and only when not running as root, it uses that directory instead of
 # /opt/passel, PASSEL_GATE_TEST_REGISTRY instead of ghcr.io/invex-games and the project passel-gatetest, and runs the
-# root part directly instead of through sudo (deploy/test/). sshd passes no environment to a forced command with
-# "restrict", sudo resets it, and the deploy user can't reach Docker anyway, so none of this is reachable over SSH.
+# root part directly instead of through sudo (deploy/test/). Over SSH that can't do harm: sshd passes a client's
+# variables only when AcceptEnv names them, the test mode skips sudo, and the deploy user can't reach Docker without it.
+# As root, from sudo, the environment has been reset and the test mode is off.
 # Sourcing the script defines its functions without running anything, for the argument tests.
 
 set -euo pipefail

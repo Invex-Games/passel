@@ -92,6 +92,11 @@ for version in "${versions[@]}"; do
     echo "$version: api ${api_digest[$version]}, web ${web_digest[$version]}"
 done
 
+# For ssh-deploy.sh: the gate prunes the local tags, the digests stay
+for version in "${versions[@]}"; do
+    printf '%s %s %s\n' "$version" "${api_digest[$version]}" "${web_digest[$version]}"
+done >"$work/releases.txt"
+
 # --- What install.sh installs, and a .env ------------------------------------------------------------------------
 
 cp "$repo/deploy/server/compose.yaml" "$repo/deploy/server/db-roles.sh" "$root/"
