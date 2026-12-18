@@ -2,6 +2,8 @@
 
 Passel for Android ships on the Play Store and, signed with the same release key, as an APK on each [GitHub Release](https://github.com/Invex-Games/passel/releases) ([0008](decisions/0008-android-distribution.md)). This page covers the GitHub half: installing from it, and how a release is cut.
 
+Until Google sign-in arrives, after milestone 4 ([0005](decisions/0005-sign-in-providers.md)), the app installs and opens but can't sign in to `passel.link`: the server refuses the development sign-in that the app still uses ([0016](decisions/0016-milestone-3-deploy.md)).
+
 ## Installing
 
 ### With Obtainium
@@ -34,13 +36,13 @@ Android installs an update only when it is signed with the same key as the insta
 There is nothing to tag or upload by hand. Every push to `main` (a merged pull request) runs the Build workflow, whose `PublishApk` job:
 
 1. waits, like `Deploy`, for the owner's approval in the `production` environment, which holds the keystore's secrets. Both jobs start after `PublishImages`, so both deployments can be approved in one review;
-2. builds the release APK with the version `PublishImages` gave the images, so the APK and the server it talks to share a version;
+2. builds the release APK with the version `PublishImages` gave the images, so the APK and the server it talks to share a version. It calls `https://passel.link` (`--android-api-url` changes it), where a debug build calls the emulator's host;
 3. checks it with `apksigner verify`, and fails unless it is signed by the release key above. The job's log prints the certificate's SHA-1 and SHA-256, to check against the Android OAuth client;
 4. creates the release `v<version>` on the commit, as a pre-release when the version has a pre-release label, with `passel-<version>.apk` attached.
 
 A run waiting for this approval holds the Build queue as a waiting `Deploy` does ([Deploying Passel](deploying.md#deploying)): approve or reject each. Rejecting `PublishApk` while approving `Deploy` deploys the server without a release.
 
-Re-running the job rebuilds the APK and replaces the one on that release. A tag is never moved: if `v<version>` exists on another commit, the job fails.
+Re-running the job rebuilds the APK and replaces the one on that release, with its checksum in the notes; a draft that an interrupted run left behind is published. A tag is never moved: if `v<version>` exists on another commit, the job fails.
 
 ### Version names and codes
 

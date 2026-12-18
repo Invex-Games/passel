@@ -42,6 +42,9 @@ internal interface IAndroidRelease : IMobileApp, IImages
         "The SHA-1 the release APK's signing certificate must have; the release key's (0014) when unset")]
     string AndroidReleaseKeySha1 => GetParam(() => AndroidReleaseKeySha1, RecordedReleaseKeySha1);
 
+    [ParamDefinition("android-api-url", "The API's origin that the release APK calls")]
+    string AndroidApiUrl => GetParam(() => AndroidApiUrl, "https://passel.link");
+
     [ParamDefinition("publish-apk", "Whether PublishApk creates the GitHub Release; in CI only on a push to main")]
     bool PublishApkRelease => GetParam(() => PublishApkRelease, false, value => bool.TryParse(value, out var publish) && publish);
 
@@ -52,6 +55,7 @@ internal interface IAndroidRelease : IMobileApp, IImages
             .RequiresParam(nameof(AndroidKeystorePassword))
             .RequiresParam(nameof(AndroidKeyAlias))
             .UsesParam(nameof(AndroidReleaseKeySha1))
+            .UsesParam(nameof(AndroidApiUrl))
             .UsesParam(nameof(ImageTag))
             .Executes(async cancellationToken =>
             {
@@ -70,6 +74,7 @@ internal interface IAndroidRelease : IMobileApp, IImages
             .RequiresParam(nameof(AndroidKeystorePassword))
             .RequiresParam(nameof(AndroidKeyAlias))
             .UsesParam(nameof(AndroidReleaseKeySha1))
+            .UsesParam(nameof(AndroidApiUrl))
             .UsesParam(nameof(PublishApkRelease))
             .UsesParam(nameof(GithubToken))
             .Executes(async cancellationToken =>
@@ -153,7 +158,13 @@ internal interface IAndroidRelease : IMobileApp, IImages
         try
         {
             await Run(flutter.Command,
-                ["build", "apk", "--release", "--no-pub", $"--build-name={version}", $"--build-number={versionCode}"],
+                [
+                    "build", "apk", "--release", "--no-pub",
+                    $"--build-name={version}",
+                    $"--build-number={versionCode}",
+                    // The debug build's default is the emulator's host
+                    $"--dart-define=PASSEL_API_URL={AndroidApiUrl}",
+                ],
                 MobileAppDirectory,
                 new()
                 {
@@ -175,9 +186,9 @@ internal interface IAndroidRelease : IMobileApp, IImages
             File.Delete(keystore);
         }
 
-        var outputs = Path.Combine(MobileAppDirectory, "build", "app", "outputs", "flutter-apk");
-        var apk = Path.Combine(outputs, $"passel-{version}.apk");
-        File.Copy(Path.Combine(outputs, "app-release.apk"), apk, true);
+        var outputs = Path.Join(MobileAppDirectory, "build", "app", "outputs", "flutter-apk");
+        var apk = Path.Join(outputs, $"passel-{version}.apk");
+        File.Copy(Path.Join(outputs, "app-release.apk"), apk, true);
 
         var certificate = await VerifySignature(apk, cancellationToken);
 
@@ -203,8 +214,10 @@ internal interface IAndroidRelease : IMobileApp, IImages
             throw new StepFailedException("android-keystore-base64 is not base64");
         }
 
-        // A build that was killed rather than cancelled skipped its finally: remove what it left
-        foreach (var stale in Directory.EnumerateFiles(Path.GetTempPath(), "passel-release-*.keystore"))
+        // A build that was killed rather than cancelled skipped its finally: remove what it left. Only keystores a day
+        // old, since a build in another checkout may be using a newer one, and a build takes minutes
+        foreach (var stale in Directory.EnumerateFiles(Path.GetTempPath(), "passel-release-*.keystore")
+                     .Where(file => File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-1)))
             try
             {
                 File.Delete(stale);
@@ -214,7 +227,7 @@ internal interface IAndroidRelease : IMobileApp, IImages
                 // Another build still has it open; that build deletes it
             }
 
-        var path = Path.Combine(Path.GetTempPath(), $"passel-release-{Guid.NewGuid():N}.keystore");
+        var path = Path.Join(Path.GetTempPath(), $"passel-release-{Guid.NewGuid():N}.keystore");
 
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
 
@@ -275,14 +288,14 @@ internal interface IAndroidRelease : IMobileApp, IImages
             ? home
             : Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT");
 
-        var buildTools = sdk is null ? null : Path.Combine(sdk, "build-tools");
+        var buildTools = sdk is null ? null : Path.Join(sdk, "build-tools");
 
         var newest = buildTools is not null && Directory.Exists(buildTools)
             ? Directory.GetDirectories(buildTools)
                 .Select(directory => (directory, version: Version.TryParse(Path.GetFileName(directory), out var v) ? v : null))
                 .Where(tools => tools.version is not null)
                 .OrderByDescending(tools => tools.version)
-                .Select(tools => Path.Combine(tools.directory, IsWindows ? "apksigner.bat" : "apksigner"))
+                .Select(tools => Path.Join(tools.directory, IsWindows ? "apksigner.bat" : "apksigner"))
                 .FirstOrDefault(File.Exists)
             : null;
 
@@ -293,7 +306,8 @@ internal interface IAndroidRelease : IMobileApp, IImages
     /// <summary>
     ///     Attaches the APK to the GitHub Release <c>v&lt;version&gt;</c>, creating the release, and its tag on this
     ///     commit, if they don't exist. A pre-release version makes a pre-release. A tag is never moved: if it exists,
-    ///     it must be on this commit (a re-run), and the APK replaces the one already attached.
+    ///     it must be on this commit (a re-run). An existing release, or a draft an interrupted run left, gets the new
+    ///     APK, notes with its checksum, and is published.
     /// </summary>
     /// <remarks>
     ///     GitVersion reads <c>v</c> tags, but a tag with the version GitVersion gave its own commit changes no later
@@ -324,17 +338,10 @@ internal interface IAndroidRelease : IMobileApp, IImages
         if (tagged is not null && tagged != revision)
             throw new StepFailedException($"{tag} is already on commit {tagged}, not {revision}; a tag is never moved");
 
+        // gh release view finds a draft too, such as one an interrupted gh release create left behind
         var release = await TryGetOutput("gh", ["release", "view", tag, "--json", "tagName", "--jq", ".tagName"], gh, cancellationToken);
 
-        if (release == tag)
-        {
-            Logger.LogInformation("The release {Tag} exists; replacing its APK", tag);
-            await Run("gh", ["release", "upload", tag, apk.Path, "--clobber"], environment: gh, cancellationToken: cancellationToken);
-
-            return;
-        }
-
-        var notes = Path.Combine(Path.GetTempPath(), $"passel-release-notes-{Guid.NewGuid():N}.md");
+        var notes = Path.Join(Path.GetTempPath(), $"passel-release-notes-{Guid.NewGuid():N}.md");
 
         await File.WriteAllTextAsync(notes,
             $"""
@@ -352,17 +359,39 @@ internal interface IAndroidRelease : IMobileApp, IImages
 
         try
         {
-            await Run("gh",
-                [
-                    "release", "create", tag, apk.Path,
-                    tagged is null ? "--target" : "--verify-tag",
-                    tagged is null ? revision : "",
-                    "--title", $"Passel {version}",
-                    "--notes-file", notes,
-                    version.Contains('-') ? "--prerelease" : "",
-                ],
-                environment: gh,
-                cancellationToken: cancellationToken);
+            if (release == tag)
+            {
+                // A re-run, or a draft that gh release create left when it stopped after creating it: replace the APK,
+                // then publish the release on this commit with notes that describe the APK it now has
+                Logger.LogInformation("The release {Tag} exists; replacing its APK", tag);
+                await Run("gh", ["release", "upload", tag, apk.Path, "--clobber"], environment: gh, cancellationToken: cancellationToken);
+
+                await Run("gh",
+                    [
+                        "release", "edit", tag,
+                        "--target", revision,
+                        "--title", $"Passel {version}",
+                        "--notes-file", notes,
+                        $"--prerelease={(version.Contains('-') ? "true" : "false")}",
+                        "--draft=false",
+                    ],
+                    environment: gh,
+                    cancellationToken: cancellationToken);
+            }
+            else
+            {
+                await Run("gh",
+                    [
+                        "release", "create", tag, apk.Path,
+                        tagged is null ? "--target" : "--verify-tag",
+                        tagged is null ? revision : "",
+                        "--title", $"Passel {version}",
+                        "--notes-file", notes,
+                        version.Contains('-') ? "--prerelease" : "",
+                    ],
+                    environment: gh,
+                    cancellationToken: cancellationToken);
+            }
         }
         finally
         {
