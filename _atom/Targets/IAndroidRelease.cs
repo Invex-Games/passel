@@ -203,6 +203,17 @@ internal interface IAndroidRelease : IMobileApp, IImages
             throw new StepFailedException("android-keystore-base64 is not base64");
         }
 
+        // A build that was killed rather than cancelled skipped its finally: remove what it left
+        foreach (var stale in Directory.EnumerateFiles(Path.GetTempPath(), "passel-release-*.keystore"))
+            try
+            {
+                File.Delete(stale);
+            }
+            catch (IOException)
+            {
+                // Another build still has it open; that build deletes it
+            }
+
         var path = Path.Combine(Path.GetTempPath(), $"passel-release-{Guid.NewGuid():N}.keystore");
 
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
