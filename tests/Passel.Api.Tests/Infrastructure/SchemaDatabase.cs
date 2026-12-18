@@ -151,7 +151,10 @@ internal sealed class SchemaDatabase : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         foreach (var connectionString in new[] { Admin, Owner, Api })
-            NpgsqlConnection.ClearPool(new(connectionString));
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            NpgsqlConnection.ClearPool(connection);
+        }
 
         await using var server = new NpgsqlConnection(_adminConnectionString);
         await server.OpenAsync();
