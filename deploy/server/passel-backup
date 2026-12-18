@@ -17,7 +17,8 @@
 #
 # One snapshot holds, under /passel:
 #
-#   db/passel.dump     pg_dump of the passel database, custom format, roles and ownership included
+#   db/passel.dump     pg_dump of the passel database, custom format, with every object's owner and privileges
+#                      (not the roles themselves: roles.sql and db-roles make those)
 #   db/tables.tsv      every table's row count, taken just after the dump
 #   db/files.sha256    every file's checksum, taken just before the files are read
 #   db/backup.txt      when, which release was running, and the PostgreSQL version
@@ -30,7 +31,8 @@
 # Testing: with PASSEL_BACKUP_TEST_ROOT set, and only when not running as root, it uses that directory instead of
 # /opt/passel, the compose project PASSEL_BACKUP_TEST_PROJECT (passel-gatetest by default, as the gate's test mode),
 # mounts PASSEL_BACKUP_TEST_REPO_DIR, if set, at /repo in restic's container for a local repository, and skips the
-# root and file-mode checks (deploy/test/backup-tests.sh).
+# root and file-mode checks (deploy/test/backup-tests.sh). Its directories then belong to the user running it rather
+# than root, so restic's container also gets DAC_OVERRIDE to write in them, and they are removed from a container.
 
 set -euo pipefail
 umask 077
@@ -57,7 +59,7 @@ readonly OWNERS_SQL="select count(*) from (
 
 if [[ -n "${PASSEL_BACKUP_TEST_ROOT:-}" && $EUID -ne 0 ]]; then
     TEST_MODE=true
-    ROOT=$PASSEL_BACKUP_TEST_ROOT
+    ROOT=$(cd -- "$PASSEL_BACKUP_TEST_ROOT" && pwd -P)
     PROJECT=${PASSEL_BACKUP_TEST_PROJECT:-passel-gatetest}
     TEST_REPO_DIR=${PASSEL_BACKUP_TEST_REPO_DIR:-}
     STATE=$ROOT/backup-state
@@ -91,6 +93,23 @@ fail() {
 # A path as docker on this machine wants it: Git Bash's /c/... becomes C:/...
 host_path() {
     if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+# Removes a directory the script made. In test mode it may hold files that restic's container wrote as root, or the
+# API's files, owned by its user with mode 700, which the user running the tests can't remove
+remove_dir() {
+    [[ -e $1 ]] || return 0
+    if [[ $TEST_MODE == true ]]; then
+        docker run --rm --volume "$(host_path "$(dirname -- "$1")"):/parent" --entrypoint rm "$RESTIC_IMAGE" \
+            -rf "/parent/$(basename -- "$1")"
+    else
+        rm -rf "$1"
+    fi
+}
+
+# Hides a SAS token's signature in what the backup logs and sends to Healthchecks.io
+redact() {
+    sed -u -E 's/(sig=)[^&[:space:]"]+/\1REDACTED/g'
 }
 
 random_hex() {
@@ -164,6 +183,7 @@ restic_run() {
     mkdir -p "$CACHE"
     mounts=(--volume "$(host_path "$CACHE"):/cache")
     [[ -n $TEST_REPO_DIR ]] && mounts+=(--volume "$(host_path "$TEST_REPO_DIR"):/repo")
+    [[ $TEST_MODE == true ]] && docker_args+=(--cap-add DAC_OVERRIDE)
 
     docker run --rm --hostname "$SNAPSHOT_HOST" \
         --cap-drop ALL --security-opt no-new-privileges:true \
@@ -218,7 +238,10 @@ compose() {
 # is reported, never fatal: Healthchecks.io alerts when a ping is late anyway
 ping_check() {
     local url=$HEALTHCHECKS_PING_URL
-    [[ -n $url ]] || return 0
+    if [[ -z $url ]]; then
+        cat >/dev/null
+        return 0
+    fi
     [[ -n $1 ]] && url=$url/$1
     curl --silent --show-error --fail --max-time 15 --retry 5 --retry-connrefused \
         --output /dev/null --data-binary @- "$url" || say "warning: the ${1:-success} ping to Healthchecks.io failed"
@@ -233,7 +256,7 @@ backup() {
     docker volume inspect "$volume" >/dev/null 2>&1 || fail "the volume $volume does not exist"
     [[ -f $ROOT/release.env ]] && release=$(sed -n 's/^PASSEL_VERSION=//p' "$ROOT/release.env")
 
-    rm -rf "$STAGE"
+    remove_dir "$STAGE"
     mkdir -p "$STAGE"
 
     # The dump, then the counts, under the gate's lock so a deploy doesn't recreate PostgreSQL halfway. pg_dump reads
@@ -268,7 +291,7 @@ backup() {
     say "checking the repository"
     restic_run -- check
 
-    rm -rf "$STAGE"
+    remove_dir "$STAGE"
     say "the backup succeeded"
 }
 
@@ -278,6 +301,7 @@ run() {
     mkdir -p "$STATE"
     log=$STATE/last-run.log
 
+    [[ -n $HEALTHCHECKS_PING_URL ]] || say "warning: HEALTHCHECKS_PING_URL is empty, so nothing alerts when the backup fails or stops"
     ping_check start </dev/null
 
     # The backup's own output goes to the journal and to a log whose end the failure ping carries
@@ -285,14 +309,14 @@ run() {
     (
         set -e
         backup
-    ) 2>&1 | tee "$log"
+    ) 2>&1 | redact | tee "$log"
     status=${PIPESTATUS[0]}
     set -e
 
     if [[ $status -eq 0 ]]; then
         tail -n 20 "$log" | ping_check ""
     else
-        rm -rf "$STAGE"
+        remove_dir "$STAGE"
         tail -c 10000 "$log" | ping_check fail
         fail "the backup failed (exit $status)"
     fi
@@ -307,7 +331,7 @@ check_snapshot() {
 # Restores a snapshot into $RESTORE/passel: db/ and files/. restic checks every file it writes against the snapshot
 restore_snapshot() {
     local snapshot=$1
-    rm -rf "$RESTORE"
+    remove_dir "$RESTORE"
     mkdir -p "$RESTORE"
     say "restoring snapshot $snapshot"
     restic_run --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
@@ -397,7 +421,7 @@ restore_scratch() {
         say "kept: the database in the container $container (docker exec -it $container psql -U postgres passel)"
         say "kept: the files in $RESTORE/passel/files. Remove both with: docker rm -f $container && rm -rf $RESTORE"
     else
-        rm -rf "$RESTORE"
+        remove_dir "$RESTORE"
     fi
 
     if [[ $problems -gt 0 ]]; then
@@ -469,7 +493,7 @@ restore_production() {
 
     say "starting the API and the web app"
     compose up --detach --wait --wait-timeout "$WAIT_TIMEOUT" --no-deps api web
-    rm -rf "$RESTORE"
+    remove_dir "$RESTORE"
 
     [[ $problems -eq 0 ]] || say "warning: the restore differs from what the backup recorded in $problems of 3 checks"
     say "production now holds snapshot $snapshot"

@@ -145,12 +145,13 @@ Only when production's data is lost or damaged. It replaces the database and the
 
 ## The restore drill
 
-Decision 0009's drill: restore the latest backup on another machine, compare, and write it down. The first one goes with this change; then every six months, with a calendar reminder.
+Decision 0009's drill: restore the latest backup into a fresh Compose stack on another machine, compare counts and sample files, and write it down. The first one follows the first backup; then every six months, with a calendar reminder.
 
-On a machine with Docker and bash (Linux, macOS or Windows with Git Bash), not the server:
+The fresh stack is the local stack, which runs the production deploy on a developer's machine ([What the local run covers](deploying.md#what-the-local-run-covers)), and the restore is `restore-production`, in the script's test mode, against that stack instead of `/opt/passel`. So the drill rehearses [Restoring production](#restoring-production) step for step, with the API starting on the restored data, and production is never touched.
 
-1. **Get the script and the settings:** a clone of the repository, and a `backup.env` in a new empty directory, with the same values as the server's but `HEALTHCHECKS_PING_URL` left empty, so the drill doesn't ping the check. Make the directory and the file readable only by you.
-2. **On the server, note what there is now,** to compare with:
+On a developer's machine with Docker, bash and the .NET SDK (Linux, macOS, or Windows with Git Bash), not the server:
+
+1. **On the server, note what there is now,** to compare with:
 
    ```bash
    sudo docker exec passel-postgres-1 psql -U postgres -d passel -c \
@@ -158,19 +159,43 @@ On a machine with Docker and bash (Linux, macOS or Windows with Git Bash), not t
    sudo passel-backup snapshots
    ```
 
-3. **Restore the latest snapshot** into a scratch database there, in the script's test mode, which reads `backup.env` from the directory you name and runs as an ordinary user:
+2. **Start a fresh stack,** from a clone of the repository at `main`:
 
    ```bash
-   PASSEL_BACKUP_TEST_ROOT=~/passel-drill bash deploy/server/passel-backup restore-scratch --keep latest
+   bash deploy/test/local-stack.sh
    ```
 
-   It downloads the snapshot from Azure, restores it, and checks its counts, owners and files. Compare its table of counts with the server's (they differ by what was written since the night). Open three or four restored files under `~/passel-drill/backup-state/restore/passel/files`, and check they are what they should be.
+   It builds two local releases, deploys both and rolls back, and leaves the first running, on a database with Passel's schema and no data.
 
-4. **Time it.** Note how long from step 3's start to its end: the recovery time is that, plus a first deploy on a rebuilt server, and must stay under 2 hours.
-5. **Clean up:** `docker rm -f passel-restore-scratch`, then delete `~/passel-drill`, which holds users' data and the secrets.
-6. **Write it down** in [Restore drills](#restore-drills) below: the date, the snapshot, how long, what was compared, and anything that went wrong. Commit it in a pull request.
+3. **Give it the backup's settings:** create `.tools/local-stack/root/backup.env`, readable only by you, with the server's values but `HEALTHCHECKS_PING_URL` left out, so the drill doesn't ping the check.
 
-A full rehearsal of [Restoring production](#restoring-production) also runs on a developer's machine, against the local stack: see [What the tests cover](#what-the-tests-cover).
+4. **Restore the latest snapshot into it,** and time it:
+
+   ```bash
+   time PASSEL_BACKUP_TEST_ROOT=.tools/local-stack/root bash deploy/server/passel-backup restore-production --yes latest
+   ```
+
+   It downloads the snapshot from Azure and runs every step of a production restore on the local stack: `db-roles`, the dump, `db-migrate`, the files, the checks of counts, owners and files, and the API and the web app started and healthy.
+
+5. **Compare.** Its table of counts against the server's from step 1: they differ only by what was written since the night. Then the API on the restored data:
+
+   ```bash
+   curl --connect-to passel.link:443:127.0.0.1:8443 --cacert .tools/local-stack/caddy-root.crt https://passel.link/api/health
+   ```
+
+   (Git Bash's curl on Windows also needs `--ssl-no-revoke`.) It answers `healthy`.
+
+   And three or four files, from the restored volume:
+
+   ```bash
+   docker run --rm -v passel-gatetest_files:/files:ro alpine sh -c 'find /files -type f | head; cat "$(find /files -type f | head -n 1)" | head -c 200'
+   ```
+
+6. **Time:** step 4's time, plus a first deploy on a rebuilt server, is the recovery time, and must stay under 2 hours.
+7. **Clean up:** `bash deploy/test/local-stack.sh down`, which removes the stack, its volumes and `.tools/local-stack`, `backup.env` included. They hold users' data and the secrets.
+8. **Write it down** in [Restore drills](#restore-drills) below: the date, the snapshot, how long, what was compared, and anything that went wrong. Commit it in a pull request.
+
+A quicker check needs no stack: `restore-scratch` in test mode, with `backup.env` in a directory of your own (`PASSEL_BACKUP_TEST_ROOT=~/passel-drill bash deploy/server/passel-backup restore-scratch latest`), restores into a throwaway PostgreSQL and compares, but starts no API. On Linux, what it keeps with `--keep` belongs to root or to the API's user: remove it with `sudo`.
 
 ### Restore drills
 
@@ -189,12 +214,13 @@ Like the rest of `deploy/server/`, the script and units reach the server only th
 
 ## What the tests cover
 
-`bash deploy/test/backup-tests.sh` needs Docker, and runs on Linux, macOS and Windows with Git Bash. It runs `passel-backup` in its test mode against a throwaway PostgreSQL 18 and a restic repository in a local directory instead of Azure, with a fake curl that records the pings:
+`bash deploy/test/backup-tests.sh` needs Docker, and runs as an ordinary user on Linux and on Windows with Git Bash (macOS is untested). It runs `passel-backup` in its test mode against a throwaway PostgreSQL 18 and a restic repository in a local directory instead of Azure, with a fake curl that records the pings:
 
 - `backup.env`'s parsing, with a SAS token's `&`, `%`, `=` and leading `?`, and a password with `$` and quotes; what it refuses;
 - `init` and `run`: the snapshot's contents, the `/start` and success pings, and the dump removed afterwards;
 - `restore-scratch` after the live data changed: counts, owners and files match the backup;
-- a run with PostgreSQL down: it fails and pings `/fail` with the reason;
+- a run with PostgreSQL down: it fails and pings `/fail` with the reason; a run with no ping URL succeeds and warns;
+- a SAS signature in the log is redacted;
 - the retention, on 120 nights of earlier snapshots: 7 to 14 remain, none older than 90 days.
 
 With the local stack running (`bash deploy/test/local-stack.sh`), it also runs `restore-production` on it: it backs up, changes the rows and the files, restores, and checks that they are back, that `passel_api` can use the restored tables, and that the API is healthy.

@@ -134,6 +134,10 @@ sas='?sv=2022-11-02&si=restic&sr=c&sig=AbC%2Bd%2FeF%3D'
     refuse "a missing backup.env" ''
     rm -f "$CONFIG"
 
+    redacted=$(printf 'GET https://a.blob.core.windows.net/restic/x?si=restic&sig=AbC%%2Bd%%3D&sr=c: 403 "sig=xyz"\n' | redact)
+    [[ $redacted == *"sig=REDACTED&sr=c"* && $redacted == *'"sig=REDACTED"'* && $redacted != *AbC* ]] &&
+        echo ok || echo "not ok: a SAS signature in the log reads as: $redacted"
+
     for snapshot in latest 1a2b3c4d "$(printf 'a%.0s' {1..64})"; do
         (check_snapshot "$snapshot") 2>/dev/null && echo ok || echo "not ok: snapshot $snapshot is refused"
     done
@@ -259,6 +263,15 @@ age=$(((($(date -u +%s) - $(date -u -d "$oldest" +%s)) / 86400)))
 # than 90 days (decision 0010)
 [[ $kept -ge 7 && $kept -le 14 ]] && ok || not_ok "the retention keeps 7 to 14 snapshots, not $kept"
 [[ $age -le 90 ]] && ok || not_ok "the retention keeps nothing older than 90 days, but the oldest is $age days old"
+
+# Without a ping URL, as in the restore drill, a run still succeeds, and says nothing will alert
+cp "$root/backup.env" "$work/backup.env.saved"
+sed -i '/^HEALTHCHECKS_PING_URL=/d' "$root/backup.env"
+: >"$FAKE_CURL_LOG"
+expect_exit 0 "a run without a ping URL" backup run
+grep -q "HEALTHCHECKS_PING_URL is empty" "$work/out" && ok || not_ok "a run without a ping URL warns"
+[[ ! -s $FAKE_CURL_LOG ]] && ok || not_ok "a run without a ping URL pings nothing"
+cp "$work/backup.env.saved" "$root/backup.env"
 
 # --- 6. restore-production, on the local stack ------------------------------------------------------------------------
 
