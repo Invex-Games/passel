@@ -8,6 +8,7 @@
 
 | Endpoint | What it does |
 |-|-|
+| `GET /api/health` | Whether the API can reach its database, and its version. Needs no credentials |
 | `GET /api/me` | The signed-in user |
 | `GET /api/items` | The feed: one page of items, newest first |
 | `POST /api/items` | Sends a note or a link |
@@ -31,7 +32,7 @@ The API sends no CORS headers in milestone 2.
 
 ### Milestone 2: the development scheme
 
-Every endpoint needs an `Authorization` header:
+Every endpoint but `GET /api/health` needs an `Authorization` header:
 
 ```
 Authorization: Dev dev

@@ -1,0 +1,179 @@
+# Passel on the owner's server (docs/deploying.md). install.sh puts this file in /opt/passel, and the deploy gate
+# (passel-deploy-gate) runs it, always as:
+#
+#   docker compose --project-name passel --project-directory /opt/passel --file /opt/passel/compose.yaml \
+#     --env-file /opt/passel/.env --env-file /opt/passel/release.env ...
+#
+# .env holds the server's secrets and settings (env.example lists them), root-only. release.env, which the gate
+# writes, names the release: its version and the two images by digest. Nothing here comes from CI but those digests.
+#
+# The order of a deploy: postgres is healthy, db-roles creates the roles and sets their passwords, db-migrate applies
+# the schema as passel_owner, and only then does the API start, as passel_api. The gate runs those steps one by one;
+# the depends_on conditions below hold the same order for a plain "up".
+
+name: passel
+
+# Passel's containers change only through the gate. A container updater on the same server (Watchtower, What's Up
+# Docker, Diun) would otherwise move postgres:18 to a new minor release, or restart the API, outside a deploy
+x-labels: &labels
+  com.centurylinklabs.watchtower.enable: "false"
+  wud.watch: "false"
+  diun.enable: "false"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+# Containers that need no privileges get none: no capabilities and no way to gain any
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-api-image: &api-image ${PASSEL_API_IMAGE:?release.env names the API image; deploy through passel-deploy-gate}
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in /opt/passel/.env}
+      POSTGRES_DB: passel
+    volumes:
+      # PostgreSQL 18's images keep their data in a versioned directory under /var/lib/postgresql
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "postgres", "--dbname", "passel"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    shm_size: 256mb
+    networks:
+      - backend
+    labels: *labels
+    logging: *logging
+
+  # Runs roles.sql as the superuser and sets both roles' passwords from .env, on every deploy, so changing a password
+  # in .env and deploying changes it in the database. Changes nothing that is already right
+  db-roles:
+    image: postgres:18
+    restart: "no"
+    entrypoint: ["bash", "/passel/db-roles.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in /opt/passel/.env}
+      PGDATABASE: passel
+      PASSEL_OWNER_DB_PASSWORD: ${PASSEL_OWNER_DB_PASSWORD:?set PASSEL_OWNER_DB_PASSWORD in /opt/passel/.env}
+      PASSEL_API_DB_PASSWORD: ${PASSEL_API_DB_PASSWORD:?set PASSEL_API_DB_PASSWORD in /opt/passel/.env}
+    volumes:
+      - ./db-roles.sh:/passel/db-roles.sh:ro
+      - ./roles.sql:/passel/roles.sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+    labels: *labels
+    logging: *logging
+
+  # Applies the schema add-only and grants passel_api its privileges (docs/database.md)
+  db-migrate:
+    image: *api-image
+    restart: "no"
+    command: ["db-migrate"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__passel: Host=postgres;Database=passel;Username=passel_owner;Password=${PASSEL_OWNER_DB_PASSWORD:?set PASSEL_OWNER_DB_PASSWORD in /opt/passel/.env}
+      Database__ApiRole: passel_api
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+    networks:
+      - backend
+    <<: *hardening
+    labels: *labels
+    logging: *logging
+
+  api:
+    image: *api-image
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__passel: Host=postgres;Database=passel;Username=passel_api;Password=${PASSEL_API_DB_PASSWORD:?set PASSEL_API_DB_PASSWORD in /opt/passel/.env}
+      # Every public id depends on it, so it never changes once set
+      Ids__Alphabet: ${PASSEL_IDS_ALPHABET:?set PASSEL_IDS_ALPHABET in /opt/passel/.env}
+      # localhost is the Host the health check sends
+      AllowedHosts: ${PASSEL_HOST:-passel.link};localhost
+    volumes:
+      - files:/var/lib/passel/files
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "dotnet", "Passel.Api.dll", "healthcheck"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 60s
+      start_interval: 2s
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+    networks:
+      backend: {}
+      edge:
+        aliases:
+          - passel-api
+    <<: *hardening
+    labels: *labels
+    logging: *logging
+
+  web:
+    image: ${PASSEL_WEB_IMAGE:?release.env names the web image; deploy through passel-deploy-gate}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      # Caddy's data and configuration directories, which it may touch at startup even with nothing to keep
+      - /config:uid=1000,gid=1000
+      - /data:uid=1000,gid=1000
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+      start_interval: 2s
+    networks:
+      edge:
+        aliases:
+          - passel-web
+    <<: *hardening
+    labels: *labels
+    logging: *logging
+
+networks:
+  # PostgreSQL and the services that reach it. Not internal: the API will fetch link previews and Google's keys
+  backend: {}
+  # The network the server's Caddy shares with the API and the web app, which it reaches as passel-api and
+  # passel-web. install.sh creates it; the owner's Caddy joins it as an external network
+  edge:
+    external: true
+    name: passel-edge
+
+volumes:
+  pgdata: {}
+  files: {}

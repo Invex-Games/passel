@@ -6,7 +6,8 @@ info:
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
     built against. This version covers **milestone 2's thin slice** only: the development sign-in,
-    the current user, sending a note or a link, the feed, deleting an item and the live event stream.
+    the current user, sending a note or a link, the feed, deleting an item and the live event stream,
+    and the anonymous health check that deploys use.
 
     Read [README.md](README.md) alongside this document. It covers what OpenAPI expresses badly:
     the event stream's frames and reconnection, authentication, the error format, ids, ordering
@@ -29,6 +30,8 @@ servers:
 security:
   - dev: []
 tags:
+  - name: Health
+    description: Whether the API is up and can reach its database.
   - name: Me
     description: The signed-in user.
   - name: Items
@@ -36,6 +39,45 @@ tags:
   - name: Events
     description: The live stream of changes to the user's items.
 paths:
+  /api/health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Check the API and its database
+      description: |
+        Answers whether the API can reach PostgreSQL, and which version of the API is running.
+        It needs no credentials, in every environment: the container's health check and the
+        deploy's smoke test call it. The response is never cached.
+      security: []
+      responses:
+        '200':
+          description: The API is up and its database answered.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: healthy
+                version: 1.2.3
+        '503':
+          description: The API is up, but its database didn't answer within a few seconds.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: unhealthy
+                version: 1.2.3
   /api/me:
     get:
       tags: [Me]
@@ -308,6 +350,20 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    Health:
+      type: object
+      description: The API's health.
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+          description: Always `healthy` with a 200, and `unhealthy` with a 503.
+        version:
+          type: string
+          description: |
+            The running API's version, as it was built, without build metadata after a `+`.
+          example: 1.2.3
     Id:
       type: string
       description: |
