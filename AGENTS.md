@@ -26,12 +26,13 @@ The bootstrap prints the line that puts installed tools on your `PATH`. The list
 | Tool | Pinned in |
 |-|-|
 | .NET SDK | `global.json` |
-| Atom, the Aspire CLI | `dotnet-tools.json` |
+| Atom, the Aspire CLI, GitVersion | `dotnet-tools.json` |
 | Atom's packages, and the API's, AppHost's and tests' NuGet packages (Aspire's match the Aspire CLI) | `Directory.Packages.props` |
 | Node | `.node-version` |
 | npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`); npm also in `packageManager` in `package.json` |
 | npm packages | `package.json` in the root and in each workspace package, locked in `package-lock.json` |
 | Claude Code in the dev container | `.devcontainer/devcontainer.json` |
+| The images' bases (.NET SDK and chiselled ASP.NET, Node, Caddy) | `deploy/images/*/Dockerfile`; PostgreSQL in `deploy/server/compose.yaml` |
 
 ## Run targets
 
@@ -51,6 +52,11 @@ dotnet atom --help
 | `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES`, which must be a superuser's: the schema tests create databases and roles |
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
+| `TestDeploy` | Tests the deploy gate (`deploy/test/gate-tests.sh`), lints the deploy scripts with shellcheck when it is installed (always in CI), and validates the compose file and both Caddyfiles. Needs bash and Docker |
+| `BuildImages` | Builds the API and web images from `deploy/images/`, without pushing. Needs Docker; the version is GitVersion's, so run it from a normal clone or give `--image-version` |
+| `PublishImages` | Builds the images and, with `--push-images true`, pushes them to `ghcr.io/invex-games` and hands their digests to `Deploy`. CI runs it on `main` only. Depends on every build and test target: `--skip` leaves them out |
+| `Deploy`, `Rollback` | Deploy the published release to the owner's server, or roll it back, through the deploy gate over SSH, then smoke test. Only CI runs them, in the `production` environment ([docs/deploying.md](docs/deploying.md)) |
+| `SmokeTest` | Checks a live site: TLS, HSTS, `/api/health` and its version, the privacy and terms pages, and that the development sign-in is refused. `--smoke-url`, `--smoke-version`, `--smoke-connect-to` and `--smoke-ca-cert` aim it elsewhere |
 
 `BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes.
 
@@ -62,10 +68,11 @@ The GitHub workflows in `.github/workflows/` are generated from the Atom build d
 
 | Workflow | Runs on | Jobs |
 |-|-|-|
-| `Validate` | Every pull request into `main`; a newer commit cancels the run it supersedes | `BuildApi`, `TestApi`, `BuildWeb`, `TestWeb`, `TestMobile` and `BuildMobile`, in parallel, each on its own `ubuntu-24.04` runner |
-| `Build` | Every push to `main` | The same jobs |
+| `Validate` | Every pull request into `main`; a newer commit cancels the run it supersedes | `BuildApi`, `TestApi`, `BuildWeb`, `TestWeb`, `TestMobile`, `BuildMobile`, `TestDeploy` and `BuildImages`, in parallel, each on its own `ubuntu-24.04` runner |
+| `Build` | Every push to `main`, queued, never cancelled | The same jobs but `BuildImages`; then `PublishImages` once they all pass, then `Deploy`, which waits for the owner's approval in `production` |
+| `Rollback` | By hand (`workflow_dispatch`) | `Rollback`, in `production` |
 
-Each job checks out, sets up .NET from `global.json`, runs `bash eng/bootstrap.sh --headless` and then its target. The jobs without Flutter set `PASSEL_SETUP_MOBILE=0`. `BuildMobile` adds a JDK; the runner image has the Android SDK. The workflow token has no permissions, and the workflows never use `pull_request_target`. Every action is pinned to a full commit SHA in `_atom/Ci.cs`.
+Each job checks out, sets up .NET from `global.json`, runs `bash eng/bootstrap.sh --headless` and then its target. The jobs without Flutter set `PASSEL_SETUP_MOBILE=0`. `BuildMobile` adds a JDK; the runner image has the Android SDK. The workflow token has no permissions, except `packages: write` for `PublishImages` and `id-token: write` for the deploy jobs (Tailscale's OpenID Connect sign-in), and the workflows never use `pull_request_target`. Every action is pinned to a full commit SHA in `_atom/Ci.cs`.
 
 - **Regenerating:** any `dotnet atom` run without `--headless` regenerates the workflows; `dotnet atom Gen` does only that. Commit them with the change to `_atom/`.
 - **The stale check:** a run with `--headless`, as every CI step is, fails with "One or more workflows are out of date" when the committed workflows differ from what the definition generates. The bootstrap gets `--headless` in CI for that reason: without it, `SetupDevEnvironment` would regenerate them on the runner first.
@@ -109,6 +116,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
+| `deploy/` | The deploy: the two images' Dockerfiles (`images/`), the server's files and the deploy gate (`server/`), the site block for the server's Caddy (`caddy/`), and the gate's tests and the local end-to-end run (`test/`) ([docs/deploying.md](docs/deploying.md)) |
 | `docs/` | The docs site: `index.html` (Docsify, with no build step), `_sidebar.md` and the pages |
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |

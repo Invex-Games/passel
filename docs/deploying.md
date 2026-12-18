@@ -1,0 +1,151 @@
+# Deploying Passel
+
+Passel runs on the owner's server as a Docker Compose project behind the server's own Caddy, at `https://passel.link`. Every push to `main` builds and tests everything, publishes two images and, once the owner approves, deploys them by digest and smoke tests the live site. A rollback is one click, or one command on the server. There is no pre-production environment ([0007](decisions/0007-no-pre-prod.md)).
+
+The first deploy is the skeleton ([0016](decisions/0016-milestone-3-deploy.md)): the health endpoint, the privacy and terms pages, and a web app nobody can sign in to yet.
+
+## How it fits together
+
+| Piece | What it is | Where it comes from |
+|-|-|-|
+| `ghcr.io/invex-games/passel-api` | The API, which also runs `db-migrate` | [`deploy/images/api/Dockerfile`](https://github.com/Invex-Games/passel/blob/main/deploy/images/api/Dockerfile): chiselled Ubuntu, no shell, user 1654 |
+| `ghcr.io/invex-games/passel-web` | The web app's static build, served by Caddy on port 8080 | [`deploy/images/web/Dockerfile`](https://github.com/Invex-Games/passel/blob/main/deploy/images/web/Dockerfile) and its Caddyfile, user 1000 |
+| `/opt/passel` | The compose project: `compose.yaml`, `db-roles.sh`, `roles.sql`, `.env`, and the gate's release files and logs | [`deploy/server/`](https://github.com/Invex-Games/passel/tree/main/deploy/server), put there by `install.sh` |
+| `/usr/local/bin/passel-deploy-gate` | The only command CI's deploy key can run | `deploy/server/passel-deploy-gate`, put there by `install.sh` |
+| The `passel-edge` Docker network | How the server's Caddy reaches the API (`passel-api:8080`) and the web app (`passel-web:8080`) | `install.sh` creates it; the owner's Caddy joins it |
+| The `passel.link` site block | TLS, HSTS and the security headers, `/api/*` to the API and everything else to the web app | [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy), pasted into the owner's Caddyfile |
+
+The web app's container, not the owner's Caddy, serves the static files. Its Caddyfile sends `/privacy` and `/terms` to their prerendered pages (`try_files {path} {path}.html`), answers a missing asset with 404, and falls back to the app shell for every other path. So a release is two images, and a rollback restores both together, pages included.
+
+### The compose project
+
+| Service | Image | What it does |
+|-|-|-|
+| `postgres` | `postgres:18` | The database, in the `pgdata` volume, on the `backend` network only |
+| `db-roles` | `postgres:18` | One-shot: runs `roles.sql` as the superuser and sets the two roles' passwords from `.env` ([The database schema](database.md)) |
+| `db-migrate` | The API image | One-shot: applies the schema add-only as `passel_owner` |
+| `api` | The API image | The API in Production, as `passel_api`, with the `files` volume. Health check: `dotnet Passel.Api.dll healthcheck`, which asks `/api/health` |
+| `web` | The web image | The static site. Health check: `wget` on `/` |
+
+Every container drops all capabilities and can't gain new ones, and the API, `db-migrate` and the web app have read-only root file systems. Every container carries labels that keep Watchtower, What's Up Docker and Diun away, so nothing changes outside a deploy. Logs rotate at 10 MB, five files each.
+
+### A deploy, step by step
+
+1. **Build** (on every push to `main`): the six build and test jobs, and `TestDeploy`.
+2. **PublishImages**, once they all pass: GitVersion gives the commit its version (for example `0.3.0-rc.7`), the two images are built with it and pushed to `ghcr.io/invex-games` under that tag. A tag is never moved: if it already exists, it must be from the same commit (a re-run), and its digest is reused. The job hands the version and both digests on.
+3. **Deploy**, in the `production` environment, which waits for the owner's approval. The job joins the tailnet as `tag:ci` with GitHub's OpenID Connect token, and sends `deploy <version> <api-digest> <web-digest>` over SSH. The gate:
+   1. checks the request, logs it, and runs itself as root through its sudoers rule;
+   2. pulls both images by digest, starts PostgreSQL, runs `db-roles` and then `db-migrate`;
+   3. starts the API and the web app, and waits up to five minutes for both to be healthy;
+   4. records the release in `/opt/passel/release.env`, moving the one before to `release.previous.env`, and removes Passel's older images.
+
+   If any step fails, nothing is recorded: the gate prints the logs, puts the running release's containers back, and the job fails. A failed `db-migrate` never touches the running API.
+4. **The smoke test** checks `https://passel.link`: the certificate validates and has at least 7 days left, every page sends HSTS, `/api/health` is healthy and reports the deployed version, `/privacy` and `/terms` are their prerendered pages (by their titles) rather than the app shell, and `/api/me` with the development sign-in answers 401. If it fails, the job rolls back and fails.
+
+## The owner's one-time steps
+
+In this order. Steps 1 to 4 can be done before this change is merged; step 5 needs its first run.
+
+1. **Get the files onto the server.** A clone of the repository at `main`, anywhere, for example:
+
+   ```bash
+   git clone https://github.com/Invex-Games/passel.git ~/passel
+   ```
+
+2. **Install the gate, its sudoers rule and the compose project,** from that clone:
+
+   ```bash
+   cd ~/passel && sudo bash deploy/server/install.sh
+   ```
+
+   It checks that the `passel-deploy` user, Docker, Compose, sudo and flock are there, installs `/usr/local/bin/passel-deploy-gate` (root's, mode 755) and `/etc/sudoers.d/passel-deploy` (after `visudo` checks it), creates `/opt/passel` (root only) with `compose.yaml`, `db-roles.sh`, `roles.sql` and `env.example`, creates the `passel-edge` network, and creates `/opt/passel/.env` from `env.example`, mode 600, if there is none. It warns if `passel-deploy` is in the `docker` group: take it out, since that group is root on the server. The deploy key's `authorized_keys` line from [0014](decisions/0014-owner-only-steps.md) already names the gate, so the key works from now on, and can do nothing else.
+
+3. **Fill in `/opt/passel/.env`** (`sudo nano /opt/passel/.env`). Every value is described in the file:
+
+   | Value | How |
+   |-|-|
+   | `POSTGRES_PASSWORD`, `PASSEL_OWNER_DB_PASSWORD`, `PASSEL_API_DB_PASSWORD` | `openssl rand -hex 32`, each different. Hex only: they go into connection strings |
+   | `PASSEL_IDS_ALPHABET` | `printf '%s\n' {0..9} {A..Z} {a..z} \| shuf --random-source=/dev/urandom \| tr -d '\n'; echo`. Set it once and never change it: every public id depends on it |
+
+   Put all four in the password manager. `POSTGRES_PASSWORD` is fixed when PostgreSQL first creates its data; the two role passwords can change later (edit `.env`, then deploy or roll back and forward: `db-roles` sets them on every deploy). Check the file stays root's with mode 600; the gate refuses to run otherwise.
+
+4. **Connect the owner's Caddy.** In the compose file of the stack that runs Caddy, add the network to the Caddy service and declare it external:
+
+   ```yaml
+   services:
+     caddy:
+       networks:
+         - default        # or whatever it is on now
+         - passel-edge
+
+   networks:
+     passel-edge:
+       external: true
+   ```
+
+   Recreate the container (`docker compose up -d caddy`), paste [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy) into its Caddyfile, and reload (`docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`). Caddy gets the certificates for `passel.link` and `www.passel.link` from Let's Encrypt at once: the DNS records point at the server and the CAA record allows Let's Encrypt. Until the first deploy, `passel.link` answers 502.
+
+5. **The first deploy.** Once this change is merged, the Build workflow runs and `PublishImages` creates the two packages, which start **private**. Before approving the deploy:
+   1. On GitHub, under the organisation's Packages, open `passel-api`, then Package settings, then Change visibility, and make it **Public**. The same for `passel-web`. The server pulls them without a token ([0016](decisions/0016-milestone-3-deploy.md)).
+   2. In the workflow run, approve the `Deploy` job's `production` deployment.
+
+   It creates the database, its roles and schema, starts everything and smoke tests the site. Check `https://passel.link/privacy` in a browser afterwards, from outside the home network, since a local DNS override sends `passel.link` to a LAN address there.
+
+## Deploying
+
+Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment. Pushes are queued one at a time, never cancelled. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.
+
+## Rolling back
+
+**From GitHub:** Actions, then **Rollback**, then Run workflow, and approve it. It sends `rollback`, prints the gate's status and smoke tests the release it went back to.
+
+**On the server:**
+
+```bash
+sudo passel-deploy-gate rollback
+```
+
+A rollback starts the previous release's two images on the current database, without `db-migrate`: migrations only add, so the previous build's startup check passes ([The database schema](database.md#rollback)). It then swaps `release.env` and `release.previous.env`, so a second rollback returns to the newer release. Only those two releases are kept; for anything older, deploy it again from GitHub by re-running its Build workflow's `Deploy` job.
+
+## Looking at it
+
+| What | How, on the server |
+|-|-|
+| The current and previous releases, and the containers | `sudo passel-deploy-gate status` |
+| Every request the gate received, refused or not | `journalctl -t passel-deploy-gate` |
+| What the gate did, as root | `sudo cat /opt/passel/deploy.log` |
+| Every release that went live | `sudo cat /opt/passel/releases.log` |
+| A service's logs | `sudo docker logs --tail 200 passel-api-1` (or `passel-web-1`, `passel-postgres-1`) |
+
+Compose by hand, for anything else, always with both env files:
+
+```bash
+sudo docker compose --project-name passel --project-directory /opt/passel --file /opt/passel/compose.yaml \
+  --env-file /opt/passel/.env --env-file /opt/passel/release.env ps
+```
+
+## Changing the server's files
+
+`install.sh` puts the files in `deploy/server/` and `roles.sql` on the server; a deploy changes only the images. A pull request that changes any of them says so, and once it is merged the owner updates them before approving its deploy:
+
+```bash
+cd ~/passel && git pull && sudo bash deploy/server/install.sh
+```
+
+The compose file and the gate are root's configuration, so they stay in the owner's hands rather than arriving with an image: the deploy key can choose which of Passel's published images run, and nothing more.
+
+**PostgreSQL's minor releases** come only by hand, since the labels keep updaters away: `sudo docker pull postgres:18`, then the next deploy recreates the container on it (or `up -d postgres` with the compose command above). PostgreSQL restarts, so the API is briefly unavailable.
+
+## Security
+
+- **The deploy key** is in GitHub's `production` environment only. Its `authorized_keys` line accepts it only from Tailscale addresses, with no pty, forwarding or agent, and runs only the gate. The tailnet's policy lets the CI node reach only the server's port 22.
+- **The gate** accepts three fixed requests. Versions must be semantic versions and digests `sha256:` with 64 hex digits; the images always come from `ghcr.io/invex-games`. As the deploy user it only checks and logs the request; it then runs itself as root through one sudoers rule, which resets the environment, and checks everything again. It takes a lock, so deploys run one at a time, and it checks each release file it reads, so nothing else reaches Compose.
+- **The deploy user** is not in the `docker` group, and can't read `/opt/passel`.
+- **Secrets** are only in `/opt/passel/.env`, root's with mode 600. CI sends digests and a version, nothing else.
+- **Development sign-in** is refused outside Development by the API itself, and the smoke test checks it on every deploy.
+
+## What the local run covers
+
+`bash deploy/test/local-stack.sh` runs this deploy on a developer's machine with Docker: it publishes two releases to a local registry, installs the server's files into `.tools/local-stack/root`, runs a Caddy with its own CA on the `passel-edge` network serving the same site block, and drives the gate in its test mode through deploy, deploy, rollback, with the smoke test after each. `bash deploy/test/local-stack.sh down` removes it all.
+
+It doesn't cover SSH and the forced command, sudo, the tailnet, Let's Encrypt, the owner's own Caddy, or pulling public images from GHCR: the first real deploy proves those.

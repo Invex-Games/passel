@@ -1,0 +1,3 @@
+# /etc/sudoers.d/passel-deploy, installed by install.sh (docs/deploying.md). The deploy user may run the deploy gate as
+# root, with no password, and nothing else. The gate checks every argument itself; sudo resets the environment.
+passel-deploy ALL=(root) NOPASSWD: /usr/local/bin/passel-deploy-gate

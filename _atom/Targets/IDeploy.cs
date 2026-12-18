@@ -1,0 +1,230 @@
+using System.Text.RegularExpressions;
+
+namespace Atom.Targets;
+
+/// <summary>
+///     Deploys Passel to the owner's server and rolls it back (docs/deploying.md). Both reach the server over Tailscale
+///     and SSH, with a key that can only run the deploy gate, <c>/usr/local/bin/passel-deploy-gate</c>, which accepts
+///     <c>deploy &lt;version&gt; &lt;api-digest&gt; &lt;web-digest&gt;</c>, <c>rollback</c> and <c>status</c>. After either,
+///     the smoke test checks the live site; a deploy whose smoke test fails is rolled back.
+/// </summary>
+internal interface IDeploy : IImages, ISmokeTestHelper
+{
+    [ParamDefinition("deploy-host", "The server's Tailscale address")]
+    string? DeployHost => GetParam(() => DeployHost);
+
+    [ParamDefinition("deploy-user", "The user the deploy key signs in as")]
+    string? DeployUser => GetParam(() => DeployUser);
+
+    [ParamDefinition("deploy-known-hosts", "The server's host key, as a known_hosts line")]
+    string? DeployKnownHosts => GetParam(() => DeployKnownHosts);
+
+    [SecretDefinition("deploy-ssh-key", "The deploy key, in OpenSSH format, which may only run the deploy gate")]
+    string? DeploySshKey => GetParam(() => DeploySshKey);
+
+    [ParamDefinition("smoke-url", "The site the smoke test checks")]
+    string SmokeUrl => GetParam(() => SmokeUrl, "https://passel.link");
+
+    [ParamDefinition("smoke-version", "The version the smoke test expects /api/health to report; any when unset")]
+    string? SmokeVersion => GetParam(() => SmokeVersion);
+
+    [ParamDefinition("smoke-connect-to",
+        "host:port the smoke test connects to instead of smoke-url's host, as curl's --connect-to")]
+    string? SmokeConnectTo => GetParam(() => SmokeConnectTo);
+
+    [ParamDefinition("smoke-ca-cert", "A PEM root certificate the smoke test trusts too, such as a local Caddy's")]
+    string? SmokeCaCert => GetParam(() => SmokeCaCert);
+
+    /// <summary>The gate's last line on success.</summary>
+    private static readonly Regex RunningPattern = new(@"^passel-deploy-gate: running (\S+)$",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    Target Deploy =>
+        t => t
+            .DescribedAs("Deploys the published release to the server through the deploy gate, then smoke tests it")
+            .ConsumesVariable(nameof(PublishImages), nameof(ReleaseVersion))
+            .ConsumesVariable(nameof(PublishImages), nameof(ApiImageDigest))
+            .ConsumesVariable(nameof(PublishImages), nameof(WebImageDigest))
+            .RequiresParam(nameof(DeployHost))
+            .RequiresParam(nameof(DeployUser))
+            .RequiresParam(nameof(DeployKnownHosts))
+            .RequiresParam(nameof(DeploySshKey))
+            .UsesParam(nameof(SmokeUrl))
+            .Executes(async cancellationToken =>
+            {
+                var version = ReleaseVersion ?? "";
+                var api = ApiImageDigest ?? "";
+                var web = WebImageDigest ?? "";
+
+                // The gate checks the same; checking here fails before anything reaches the server
+                if (!VersionPattern.IsMatch(version) || !DigestPattern.IsMatch(api) || !DigestPattern.IsMatch(web))
+                    throw new StepFailedException(
+                        $"PublishImages handed on no valid release: version '{version}', digests '{api}', '{web}'");
+
+                Logger.LogInformation("Deploying {Version} (passel-api@{Api}, passel-web@{Web}) to {Host}",
+                    version,
+                    api,
+                    web,
+                    DeployHost);
+
+                await Gate(["deploy", version, api, web], cancellationToken);
+
+                try
+                {
+                    await RunSmokeTest(SmokeUrl, version, null, null, cancellationToken);
+                }
+                catch (StepFailedException smoke)
+                {
+                    Logger.LogError("{Failure}; rolling back", smoke.Message);
+
+                    var restored = await Gate(["rollback"], cancellationToken);
+
+                    throw new StepFailedException(
+                        $"{smoke.Message}. Rolled back to {restored ?? "the previous release"}");
+                }
+            });
+
+    Target Rollback =>
+        t => t
+            .DescribedAs("Rolls the server back to the release before the current one, then smoke tests it")
+            .RequiresParam(nameof(DeployHost))
+            .RequiresParam(nameof(DeployUser))
+            .RequiresParam(nameof(DeployKnownHosts))
+            .RequiresParam(nameof(DeploySshKey))
+            .UsesParam(nameof(SmokeUrl))
+            .Executes(async cancellationToken =>
+            {
+                var version = await Gate(["rollback"], cancellationToken);
+                await Gate(["status"], cancellationToken);
+                await RunSmokeTest(SmokeUrl, version, null, null, cancellationToken);
+            });
+
+    Target SmokeTest =>
+        t => t
+            .DescribedAs("Checks the live site: TLS, HSTS, /api/health, the privacy and terms pages, no dev sign-in")
+            .UsesParam(nameof(SmokeUrl))
+            .UsesParam(nameof(SmokeVersion))
+            .UsesParam(nameof(SmokeConnectTo))
+            .UsesParam(nameof(SmokeCaCert))
+            .Executes(async cancellationToken =>
+                await RunSmokeTest(SmokeUrl, SmokeVersion, SmokeConnectTo, SmokeCaCert, cancellationToken));
+
+    Target TestDeploy =>
+        t => t
+            .DescribedAs("Tests the deploy gate's checks and runs, lints the scripts, and validates the compose file " +
+                         "and the Caddyfiles")
+            .Executes(async cancellationToken =>
+            {
+                await Run(Bash, ["deploy/test/gate-tests.sh"], cancellationToken: cancellationToken);
+
+                string[] scripts =
+                [
+                    "deploy/server/passel-deploy-gate",
+                    "deploy/server/install.sh",
+                    "deploy/server/db-roles.sh",
+                    "deploy/test/gate-tests.sh",
+                    "deploy/test/local-stack.sh",
+                ];
+
+                if (FindOnPath("shellcheck") is not null)
+                    await Run("shellcheck", ["--severity=warning", .. scripts], cancellationToken: cancellationToken);
+                else if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                    throw new StepFailedException("shellcheck is not installed");
+                else
+                    Logger.LogWarning("shellcheck is not installed, so the scripts were not linted");
+
+                // The compose file, with a value for every variable it requires
+                await Run("docker",
+                    ["compose", "--file", "deploy/server/compose.yaml", "config", "--quiet"],
+                    environment: new()
+                    {
+                        ["POSTGRES_PASSWORD"] = "x",
+                        ["PASSEL_OWNER_DB_PASSWORD"] = "x",
+                        ["PASSEL_API_DB_PASSWORD"] = "x",
+                        ["PASSEL_IDS_ALPHABET"] = "x",
+                        ["PASSEL_API_IMAGE"] = "ghcr.io/invex-games/passel-api@sha256:" + new string('0', 64),
+                        ["PASSEL_WEB_IMAGE"] = "ghcr.io/invex-games/passel-web@sha256:" + new string('0', 64),
+                    },
+                    cancellationToken: cancellationToken);
+
+                // Both Caddyfiles, with the Caddy the web image is built on
+                var deploy = Path.Combine(RepositoryRoot, "deploy");
+
+                await Run("docker",
+                    [
+                        "run", "--rm", "--volume", $"{deploy}:/deploy:ro", "caddy:2-alpine", "sh", "-c",
+                        "caddy validate --adapter caddyfile --config /deploy/images/web/Caddyfile && " +
+                        "caddy validate --adapter caddyfile --config /deploy/caddy/passel.link.caddy",
+                    ],
+                    environment: new() { ["MSYS_NO_PATHCONV"] = "1" },
+                    cancellationToken: cancellationToken);
+            });
+
+    /// <summary>
+    ///     Sends one request to the deploy gate over SSH and returns the version it says is running, if it says. The key
+    ///     and the host key are written to a private temporary directory and removed afterwards.
+    /// </summary>
+    private async Task<string?> Gate(string[] request, CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory("passel-deploy-");
+
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(directory.FullName,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            var keyFile = Path.Combine(directory.FullName, "id_deploy");
+            var knownHostsFile = Path.Combine(directory.FullName, "known_hosts");
+
+            await WritePrivateFile(keyFile, DeploySshKey!, cancellationToken);
+            await WritePrivateFile(knownHostsFile, DeployKnownHosts!, cancellationToken);
+
+            var result = await ProcessRunner.RunAsync(new("ssh",
+                CommandLine([
+                    "-o", "BatchMode=yes",
+                    "-o", "IdentitiesOnly=yes",
+                    "-o", "StrictHostKeyChecking=yes",
+                    "-o", $"UserKnownHostsFile={knownHostsFile}",
+                    "-o", "ConnectTimeout=30",
+                    "-o", "ServerAliveInterval=30",
+                    "-i", keyFile,
+                    "-T",
+                    $"{DeployUser}@{DeployHost}",
+                    // The gate reads the request from SSH_ORIGINAL_COMMAND: the words joined by single spaces
+                    string.Join(' ', request),
+                ]))
+                {
+                    WorkingDirectory = RepositoryRoot,
+                    OutputLogLevel = LogLevel.Information,
+                    // Compose writes its progress to stderr, which is not a warning
+                    ErrorLogLevel = LogLevel.Information,
+                },
+                cancellationToken);
+
+            return RunningPattern.Match(result.Output) is { Success: true } match
+                ? match.Groups[1].Value
+                : null;
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    private static async Task WritePrivateFile(string path, string content, CancellationToken cancellationToken)
+    {
+        // Created with the mode already set, so the content is never readable by others, not even briefly
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+        await using (var stream = new FileStream(path, options))
+        await using (var writer = new StreamWriter(stream))
+        {
+            // ssh refuses a key without its final newline
+            await writer.WriteAsync(content.Replace("\r\n", "\n").TrimEnd('\n') + "\n");
+        }
+    }
+}

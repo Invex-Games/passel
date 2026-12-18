@@ -1,6 +1,6 @@
 # Decisions
 
-Each record says what was decided, when and why. All of them so far were made in the decision session on 17 December 2026, from [the agenda](agenda.md).
+Each record says what was decided, when and why. Up to 0015 they were made in the decision session on 17 December 2026, from [the agenda](agenda.md).
 
 | Record | Decision |
 |-|-|
@@ -19,5 +19,6 @@ Each record says what was decided, when and why. All of them so far were made in
 | [0013](0013-cost-and-donations.md) | Costs and the donation channel |
 | [0014](0014-owner-only-steps.md) | The owner-only steps, in order |
 | [0015](0015-pull-requests-from-milestone-2.md) | Pull requests from milestone 2 |
+| [0016](0016-milestone-3-deploy.md) | Milestone 3's first deploy, public images, and monitoring and the APK in milestone 3 |
 
 A new decision gets the next number, the date and its status, in the same shape.

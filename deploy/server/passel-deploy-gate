@@ -148,20 +148,34 @@ fail() {
 # --- Releases ----------------------------------------------------------------------------------------------------
 
 # Reads one key from a release file the gate wrote, and checks it again: the file is root's, but a value from it
-# reaches docker's command line
+# reaches docker's command line. Called in a command substitution its failure only ends the substitution, so every
+# release file is checked whole with check_release before anything uses it
 release_value() {
     local file=$1 key=$2 value
     value=$(sed -n "s/^$key=//p" "$file" | tail -n 1)
 
     case $key in
         PASSEL_VERSION) is_version "$value" || fail "$file has no valid $key" ;;
-        PASSEL_API_IMAGE | PASSEL_WEB_IMAGE)
-            [[ $value == "$REGISTRY/passel-api@"* || $value == "$REGISTRY/passel-web@"* ]] &&
-                is_digest "${value##*@}" || fail "$file has no valid $key"
-            ;;
+        PASSEL_API_IMAGE)
+            [[ $value == "$REGISTRY/passel-api@"* ]] && is_digest "${value#*@}" || fail "$file has no valid $key" ;;
+        PASSEL_WEB_IMAGE)
+            [[ $value == "$REGISTRY/passel-web@"* ]] && is_digest "${value#*@}" || fail "$file has no valid $key" ;;
+        *) fail "release files have no key $key" ;;
     esac
 
     printf '%s' "$value"
+}
+
+# Exits unless a release file holds exactly the three keys the gate writes, each valid. Compose reads the file
+# itself, so anything else in it, another variable above all, would reach the deploy unchecked
+check_release() {
+    local file=$1
+    [[ -f $file ]] || fail "$file is missing"
+    [[ $(wc -l <"$file") -eq 3 ]] && ! grep -qvE '^PASSEL_(VERSION|API_IMAGE|WEB_IMAGE)=' "$file" ||
+        fail "$file holds something other than a release; see docs/deploying.md"
+    release_value "$file" PASSEL_VERSION >/dev/null
+    release_value "$file" PASSEL_API_IMAGE >/dev/null
+    release_value "$file" PASSEL_WEB_IMAGE >/dev/null
 }
 
 write_release() {
@@ -209,6 +223,7 @@ recover() {
     compose "$attempted" logs --no-color --tail 100 db-migrate api web >&2 || true
 
     if [[ -f $ROOT/release.env ]]; then
+        check_release "$ROOT/release.env"
         echo "passel-deploy-gate: putting back $(describe_release "$ROOT/release.env")" >&2
         if start_release "$ROOT/release.env" >&2; then
             log "put back $(describe_release "$ROOT/release.env")"
@@ -224,6 +239,7 @@ prune_images() {
     local keep=() image
     for file in "$ROOT/release.env" "$ROOT/release.previous.env"; do
         if [[ -f $file ]]; then
+            check_release "$file"
             keep+=("$(release_value "$file" PASSEL_API_IMAGE)" "$(release_value "$file" PASSEL_WEB_IMAGE)")
         fi
     done
@@ -244,6 +260,10 @@ do_deploy() {
     local next=$ROOT/release.next.env
 
     write_release "$next" "$version" "$api_digest" "$web_digest"
+    check_release "$next"
+    if [[ -f $ROOT/release.env ]]; then
+        check_release "$ROOT/release.env"
+    fi
     log "deploy $(describe_release "$next"): starting"
 
     local step
@@ -284,6 +304,8 @@ do_deploy() {
 do_rollback() {
     [[ -f $ROOT/release.previous.env ]] || fail "there is no previous release to roll back to"
     [[ -f $ROOT/release.env ]] || fail "there is no current release"
+    check_release "$ROOT/release.previous.env"
+    check_release "$ROOT/release.env"
 
     local target
     target=$(release_value "$ROOT/release.previous.env" PASSEL_VERSION)
@@ -313,8 +335,10 @@ do_status() {
         return 0
     fi
 
+    check_release "$ROOT/release.env"
     echo "Current:  $(describe_release "$ROOT/release.env")"
     if [[ -f $ROOT/release.previous.env ]]; then
+        check_release "$ROOT/release.previous.env"
         echo "Previous: $(describe_release "$ROOT/release.previous.env")"
     else
         echo "Previous: none"

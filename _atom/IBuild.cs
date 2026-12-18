@@ -11,8 +11,9 @@ namespace Atom;
 ///         committed ones are out of date. Regenerate with <c>dotnet atom Gen</c> and commit the result.
 ///     </para>
 ///     <para>
-///         GitVersion's build version is deliberately not turned on yet: GitVersion fails before the first commit, in
-///         a worktree and in a shallow clone, and nothing needs a version until the release targets arrive.
+///         GitVersion's build version is deliberately not turned on for the whole build: GitVersion fails in a
+///         worktree and in a shallow clone. Only <c>PublishImages</c> needs a version, and it runs GitVersion itself, in
+///         a job that checks out the full history.
 ///     </para>
 /// </remarks>
 [BuildDefinition]
@@ -22,22 +23,52 @@ internal interface IBuild : IWorkflowBuildDefinition,
     ISetupDevEnvironment,
     INpmWorkspace,
     IApi,
-    IMobileApp
+    IMobileApp,
+    IDeploy
 {
     IReadOnlyList<WorkflowDefinition> IWorkflowBuildDefinition.Workflows =>
     [
         new("Validate")
         {
             Triggers = [WorkflowTriggers.PullIntoMain, WorkflowTriggers.Manual],
-            Targets = CiTargets,
+            Targets = [..CiTargets, new(nameof(BuildImages)) { Options = Ci.Steps(mobile: false) }],
             Types = [WorkflowTypes.GitHub.Action],
             Options = [Ci.CancelSupersededRuns],
         },
+        // Every push to main: the same jobs, then the images are published and deployed to production. Production's
+        // required reviewer approves each deploy before its job starts (docs/deploying.md)
         new("Build")
         {
             Triggers = [WorkflowTriggers.PushToMain, WorkflowTriggers.Manual],
-            Targets = CiTargets,
+            Targets =
+            [
+                ..CiTargets,
+                new(nameof(PublishImages))
+                {
+                    Options =
+                    [
+                        ..Ci.Steps(mobile: false, fullHistory: true),
+                        BuildOptions.GitHub.TokenPermissions.Set(new Permissions.Exact(new()
+                        {
+                            Contents = PermissionsLevel.Read,
+                            Packages = PermissionsLevel.Write,
+                        })),
+                        BuildOptions.Inject.Secret(nameof(GithubToken)),
+                        BuildOptions.Inject.Param(nameof(PushImages), "true"),
+                    ],
+                },
+                new(nameof(Deploy)) { Options = DeployOptions },
+            ],
             Types = [WorkflowTypes.GitHub.Action],
+            Options = [Ci.QueueRuns],
+        },
+        // By hand only: back to the release before the current one, in the same environment and through the same gate
+        new("Rollback")
+        {
+            Triggers = [WorkflowTriggers.Manual],
+            Targets = [new(nameof(Rollback)) { Options = DeployOptions }],
+            Types = [WorkflowTypes.GitHub.Action],
+            // One at a time, and never cancelled half-way
             Options = [Ci.QueueRuns],
         },
     ];
@@ -47,6 +78,29 @@ internal interface IBuild : IWorkflowBuildDefinition,
     ///     other, so they run in parallel.
     /// </summary>
     private static List<WorkflowTargetDefinition> CiTargets =>
+        [..TestTargets, new(nameof(TestDeploy)) { Options = Ci.Steps(mobile: false) }];
+
+    /// <summary>
+    ///     The deploy and rollback jobs: in the production environment, whose required reviewer approves them and whose
+    ///     secret and variables only they see, on the tailnet, with the deploy key.
+    /// </summary>
+    private static IReadOnlyList<IBuildOption> DeployOptions =>
+    [
+        ..Ci.Steps(mobile: false),
+        BuildOptions.Deploy.ToEnvironment("production"),
+        BuildOptions.GitHub.TokenPermissions.Set(new Permissions.Exact(new()
+        {
+            Contents = PermissionsLevel.Read,
+            IdTokens = PermissionsLevel.Write,
+        })),
+        Ci.JoinTailnet,
+        BuildOptions.Inject.ParamFromWorkflowEnvironment(nameof(DeployHost)),
+        BuildOptions.Inject.ParamFromWorkflowEnvironment(nameof(DeployUser)),
+        BuildOptions.Inject.ParamFromWorkflowEnvironment(nameof(DeployKnownHosts)),
+        BuildOptions.Inject.Secret(nameof(DeploySshKey)),
+    ];
+
+    private static List<WorkflowTargetDefinition> TestTargets =>
     [
         new(nameof(BuildApi)) { Options = Ci.Steps(mobile: false) },
         new(nameof(TestApi)) { Options = Ci.Steps(mobile: false) },

@@ -1,0 +1,36 @@
+# Passel's site blocks for the server's own Caddy (docs/deploying.md). Paste them into its Caddyfile, or import this
+# file, once that Caddy's container has joined the passel-edge network; then reload Caddy.
+#
+# Caddy gets the certificates from Let's Encrypt itself (the CAA record for passel.link allows only Let's Encrypt).
+# It reaches the API and the web app by their aliases on passel-edge. The web app's container serves the static build
+# with its own rules: /privacy and /terms are prerendered pages, and other paths fall back to the app shell.
+
+www.passel.link {
+	redir https://passel.link{uri} 308
+}
+
+passel.link {
+	header {
+		# One year, this name only: www redirects, and the leftover api record must not be pinned to HTTPS
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		# Not a full policy yet: SvelteKit's inline start-up script needs hashes first. This much holds for every page
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		-Server
+	}
+
+	# The API serves its routes under /api itself, so the path goes through unchanged. flush_interval -1 sends the
+	# event stream's frames as they come
+	handle /api/* {
+		reverse_proxy passel-api:8080 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy passel-web:8080
+	}
+}
