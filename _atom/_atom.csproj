@@ -6,6 +6,8 @@
     <!-- The build project is not part of the product; its warnings stay warnings -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Where local release builds read their secrets from, such as the Android release keystore (apps/mobile/README.md) -->
+    <UserSecretsId>passel-atom</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
