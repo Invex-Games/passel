@@ -255,3 +255,41 @@ jobs:
           deploy-user: ${{ vars.DEPLOY_USER }}
           deploy-known-hosts: ${{ vars.DEPLOY_KNOWN_HOSTS }}
 
+  PublishApk:
+    permissions:
+      contents: write
+    needs: [ PublishImages ]
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+
+      - name: Checkout (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET from global.json (v6.1.0)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+
+      - name: Setup Java 21 (v6.3.0)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Bootstrap
+        run: bash eng/bootstrap.sh --headless
+
+      - name: PublishApk
+        id: PublishApk
+        run: dotnet run --project _atom/_atom.csproj -- PublishApk --skip --headless
+        env:
+          release-version: ${{ needs.PublishImages.outputs.release-version }}
+          android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          android-keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          android-key-alias: ${{ vars.ANDROID_KEY_ALIAS }}
+          publish-apk: true
+

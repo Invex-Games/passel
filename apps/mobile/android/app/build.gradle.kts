@@ -23,8 +23,28 @@ android {
         versionName = flutter.versionName
     }
 
-    // Milestone 2 builds debug APKs only. Release signing arrives with CI in milestone 3, so a release
-    // build is left unsigned rather than signed with the debug key.
+    // The release key comes from the environment, which `dotnet atom BuildMobileRelease` and `PublishApk`
+    // set: the keystore is never in the repository (apps/mobile/README.md). Without it a release build is
+    // left unsigned, never signed with the debug key.
+    val releaseKeystore = System.getenv("PASSEL_ANDROID_KEYSTORE")
+
+    if (releaseKeystore != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("PASSEL_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PASSEL_ANDROID_KEY_ALIAS")
+                // One password for the keystore and the key, as a PKCS12 keystore has
+                keyPassword = System.getenv("PASSEL_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+
+        buildTypes {
+            getByName("release") {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
 }
 
 kotlin {

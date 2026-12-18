@@ -10,8 +10,11 @@ From the repository's root, after `dotnet atom SetupDevEnvironment`:
 |-|-|
 | `dotnet atom TestMobile` | Checks formatting, runs `flutter analyze`, and runs the unit and widget tests |
 | `dotnet atom BuildMobile` | Builds the debug APK into `build/app/outputs/flutter-apk/`. Needs a JDK (17 or later) and the Android SDK |
+| `dotnet atom BuildMobileRelease` | Builds the release APK, signed with the release key, and verifies its signature. Needs the keystore in .NET user secrets ([Android releases](../../docs/android-releases.md#building-a-signed-apk-locally)) |
 
-Both skip when `PASSEL_SETUP_MOBILE=0`.
+They skip when `PASSEL_SETUP_MOBILE=0`.
+
+Releases are built and signed in CI and published on GitHub Releases, for Obtainium: [Android releases](../../docs/android-releases.md) covers installing and how a release is cut. The keystore is never in the repository: Gradle reads it from the environment that the Atom targets set, and without it a release build is unsigned.
 
 ## Run it
 

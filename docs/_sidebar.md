@@ -3,6 +3,7 @@
 - [The end-to-end check](/end-to-end-check.md)
 - [The database schema](/database.md)
 - [Deploying Passel](/deploying.md)
+- [Android releases](/android-releases.md)
 - [The API contract](/api/README.md)
   - [Fixtures](/api/fixtures/README.md)
 - [Decisions](/decisions/README.md)
