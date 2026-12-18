@@ -40,7 +40,7 @@ The API, `db-migrate` and the web app drop every capability, can't gain new ones
    4. records the release in `/opt/passel/release.env`, moving the one before to `release.previous.env`, and removes Passel's older images.
 
    If any step fails, nothing is recorded: the gate prints the logs, puts the running release's containers back, and the job fails. A failed `db-migrate` never touches the running API.
-4. **The smoke test** checks `https://passel.link`: the certificate validates and has at least 7 days left, every page sends HSTS and `Cache-Control: no-cache`, `/api/health` is healthy and reports the deployed version, `/privacy` and `/terms` are their prerendered pages (by their titles) rather than the app shell, and `/api/me` with the development sign-in answers 401. If it fails, the job rolls back and fails.
+4. **The smoke test** checks `https://passel.link`: the certificate validates and has at least 7 days left, every page sends HSTS and `Cache-Control: no-cache`, `/api/health` is healthy and reports the deployed version, `/privacy` and `/terms` are their prerendered pages (by their titles) rather than the app shell, and `/api/me` with the development sign-in answers 401. If it fails, the job sends `rollback <version>`, which rolls back only while that release is still the current one, so a rollback or deploy that ran in the meantime stays; then the job fails.
 
 ## The owner's one-time steps
 
@@ -67,7 +67,7 @@ In this order, once this change is merged: its Build run publishes the images an
    | `POSTGRES_PASSWORD`, `PASSEL_OWNER_DB_PASSWORD`, `PASSEL_API_DB_PASSWORD` | `openssl rand -hex 32`, each different. Hex only: they go into connection strings |
    | `PASSEL_IDS_ALPHABET` | `printf '%s\n' {0..9} {A..Z} {a..z} \| shuf --random-source=/dev/urandom \| tr -d '\n'; echo`. Set it once and never change it: every public id depends on it |
 
-   Put all four in the password manager. `POSTGRES_PASSWORD` is fixed when PostgreSQL first creates its data; the two role passwords can change later (edit `.env`, then deploy or roll back and forward: `db-roles` sets them on every deploy). Check the file stays root's with mode 600; the gate refuses to run otherwise.
+   Put all four in the password manager. `POSTGRES_PASSWORD` is fixed when PostgreSQL first creates its data; the two role passwords can change later: edit `.env`, then deploy, for example by re-running the latest Build run's `Deploy` job, which deploys the running release again. `db-roles` sets them on every deploy; a rollback doesn't run it, so it would start the API with a password PostgreSQL doesn't have yet. Check the file stays root's with mode 600; the gate refuses to run otherwise.
 
 4. **Connect the owner's Caddy.** In the compose file of the stack that runs Caddy, add the network to the Caddy service and declare it external:
 
@@ -139,7 +139,7 @@ The compose file and the gate are root's configuration, so they stay in the owne
 ## Security
 
 - **The deploy key** is in GitHub's `production` environment only. Its `authorized_keys` line accepts it only from Tailscale addresses, with no pty, forwarding or agent, and runs only the gate. The tailnet's policy lets the CI node reach only the server's port 22.
-- **The gate** accepts three fixed requests. Versions must be semantic versions and digests `sha256:` with 64 hex digits; the images always come from `ghcr.io/invex-games`. As the deploy user it only checks and logs the request; it then runs itself as root through one sudoers rule, which resets the environment, and checks everything again. It takes a lock, so deploys run one at a time, and it checks each release file it reads, so nothing else reaches Compose.
+- **The gate** accepts three fixed requests. Versions must be semantic versions and digests `sha256:` with 64 hex digits; the images always come from `ghcr.io/invex-games`. As the deploy user it only checks and logs the request; it then runs itself as root through one sudoers rule, which resets the environment, and checks everything again. It takes a lock, so deploys and rollbacks run one at a time and status never reads a release half-swapped, and it checks each release file it reads, so nothing else reaches Compose.
 - **The deploy user** is not in the `docker` group, and can't read `/opt/passel`.
 - **Secrets** are only in `/opt/passel/.env`, root's with mode 600. CI sends digests and a version, nothing else.
 - **Development sign-in** is refused outside Development by the API itself, and the smoke test checks it on every deploy.

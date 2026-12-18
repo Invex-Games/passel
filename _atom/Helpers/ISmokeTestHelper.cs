@@ -206,7 +206,8 @@ internal interface ISmokeTestHelper : IBuildAccessor
                 }
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
-                                           or KeyNotFoundException && !cancellationToken.IsCancellationRequested)
+                                           or KeyNotFoundException or InvalidOperationException &&
+                                       !cancellationToken.IsCancellationRequested)
             {
                 problem = $"/api/health failed: {ex.Message}";
             }

@@ -5,8 +5,9 @@ namespace Atom.Targets;
 /// <summary>
 ///     Deploys Passel to the owner's server and rolls it back (docs/deploying.md). Both reach the server over Tailscale
 ///     and SSH, with a key that can only run the deploy gate, <c>/usr/local/bin/passel-deploy-gate</c>, which accepts
-///     <c>deploy &lt;version&gt; &lt;api-digest&gt; &lt;web-digest&gt;</c>, <c>rollback</c> and <c>status</c>. After either,
-///     the smoke test checks the live site; a deploy whose smoke test fails is rolled back.
+///     <c>deploy &lt;version&gt; &lt;api-digest&gt; &lt;web-digest&gt;</c>, <c>rollback [&lt;version&gt;]</c> and
+///     <c>status</c>. After either, the smoke test checks the live site; a deploy whose smoke test fails is rolled back,
+///     unless another release has gone live since.
 /// </summary>
 internal interface IDeploy : IImages, ISmokeTestHelper
 {
@@ -39,6 +40,9 @@ internal interface IDeploy : IImages, ISmokeTestHelper
     string? SmokeCaCert => GetParam(() => SmokeCaCert);
 
     /// <summary>The gate's last line on success.</summary>
+    /// <summary>The gate's exit code for a rollback from a version that is no longer the current one.</summary>
+    private const int NotRolledBack = 3;
+
     private static readonly Regex RunningPattern = new(@"^passel-deploy-gate: running (\S+?)\r?$",
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
@@ -73,7 +77,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     web,
                     DeployHost);
 
-                await Gate(["deploy", version, api, web], cancellationToken);
+                (await Gate(["deploy", version, api, web], cancellationToken)).ThrowIfFailed();
 
                 try
                 {
@@ -87,7 +91,13 @@ internal interface IDeploy : IImages, ISmokeTestHelper
 
                     try
                     {
-                        outcome = $"Rolled back to {await Gate(["rollback"], cancellationToken) ?? "the previous release"}";
+                        // Only while this release is still the current one: a rollback or another deploy that ran
+                        // during the smoke test stays as it is
+                        var reply = await Gate(["rollback", version], cancellationToken);
+
+                        outcome = reply.ExitCode == NotRolledBack
+                            ? $"Not rolled back: {version} is no longer the current release"
+                            : $"Rolled back to {reply.ThrowIfFailed().Running ?? "the previous release"}";
                     }
                     catch (Exception rollback) when (rollback is not OperationCanceledException)
                     {
@@ -113,10 +123,10 @@ internal interface IDeploy : IImages, ISmokeTestHelper
             .Executes(async cancellationToken =>
             {
                 // Without the version the smoke test can't tell the rollback happened
-                var version = await Gate(["rollback"], cancellationToken) ??
+                var version = (await Gate(["rollback"], cancellationToken)).ThrowIfFailed().Running ??
                               throw new StepFailedException("The gate didn't say which release it rolled back to");
 
-                await Gate(["status"], cancellationToken);
+                (await Gate(["status"], cancellationToken)).ThrowIfFailed();
                 await RunSmokeTest(SmokeUrl, version, SmokeConnectTo, SmokeCaCert, cancellationToken);
             });
 
@@ -184,10 +194,10 @@ internal interface IDeploy : IImages, ISmokeTestHelper
             });
 
     /// <summary>
-    ///     Sends one request to the deploy gate over SSH and returns the version it says is running, if it says. The key
-    ///     and the host key are written to a private temporary directory and removed afterwards.
+    ///     Sends one request to the deploy gate over SSH and returns its exit code and the version it says is running,
+    ///     if it says. The key and the host key are written to a private temporary directory and removed afterwards.
     /// </summary>
-    private async Task<string?> Gate(string[] request, CancellationToken cancellationToken)
+    private async Task<GateReply> Gate(string[] request, CancellationToken cancellationToken)
     {
         var directory = Directory.CreateTempSubdirectory("passel-deploy-");
 
@@ -220,20 +230,33 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                 ]))
                 {
                     WorkingDirectory = RepositoryRoot,
+                    AllowFailedResult = true,
                     OutputLogLevel = LogLevel.Information,
                     // Compose writes its progress to stderr, which is not a warning
                     ErrorLogLevel = LogLevel.Information,
                 },
                 cancellationToken);
 
-            return RunningPattern.Match(result.Output) is { Success: true } match
+            var running = RunningPattern.Match(result.Output) is { Success: true } match
                 ? match.Groups[1].Value
                 : null;
+
+            return new(string.Join(' ', request), result.ExitCode, running);
         }
         finally
         {
             directory.Delete(true);
         }
+    }
+
+    /// <summary>What the gate answered: 0 when it did what was asked, 2 when it refused, 3 when it didn't roll back.</summary>
+    private sealed record GateReply(string Request, int ExitCode, string? Running)
+    {
+        public GateReply ThrowIfFailed() =>
+            ExitCode == 0
+                ? this
+                : throw new StepFailedException(
+                    $"The deploy gate answered '{Request}' with exit code {ExitCode}; its output is above");
     }
 
     private static async Task WritePrivateFile(string path, string content, CancellationToken cancellationToken)

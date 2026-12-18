@@ -9,7 +9,8 @@
 # It accepts exactly three requests, in SSH_ORIGINAL_COMMAND:
 #
 #   deploy <version> <api-digest> <web-digest>   deploy the release whose images have these digests
-#   rollback                                     go back to the release before the current one
+#   rollback [<version>]                         go back to the release before the current one; with a version, only
+#                                                while that version is the current one
 #   status                                       print the current and previous releases and the containers
 #
 # <version> is a semantic version without build metadata, and each digest is sha256: and 64 lowercase hex digits.
@@ -66,7 +67,7 @@ readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
 # The only characters a request may hold at all: those of the verbs, versions and digests, and single spaces
 readonly REQUEST_PATTERN='^[A-Za-z0-9.:-]+( [A-Za-z0-9.:-]+)*$'
 
-readonly USAGE='accepted requests: "deploy <version> <api-digest> <web-digest>", "rollback" or "status"'
+readonly USAGE='accepted requests: "deploy <version> <api-digest> <web-digest>", "rollback [<version>]" or "status"'
 
 is_version() {
     [[ ${#1} -le 64 && $1 =~ $VERSION_PATTERN ]]
@@ -93,9 +94,19 @@ check_request() {
                 return 1
             fi
             ;;
-        rollback | status)
+        rollback)
+            if [[ $# -gt 2 ]]; then
+                echo "rollback takes at most a version" >&2
+                return 1
+            fi
+            if [[ $# -eq 2 ]] && ! is_version "$2"; then
+                echo "not a version: $2" >&2
+                return 1
+            fi
+            ;;
+        status)
             if [[ $# -ne 1 ]]; then
-                echo "$1 takes no arguments" >&2
+                echo "status takes no arguments" >&2
                 return 1
             fi
             ;;
@@ -302,11 +313,23 @@ do_deploy() {
     echo "passel-deploy-gate: running $version"
 }
 
+# With a version, rolls back only while that release is the current one: a deploy's automatic rollback after its
+# smoke test failed must not undo a rollback, or a deploy, that ran in between
 do_rollback() {
-    [[ -f $ROOT/release.previous.env ]] || fail "there is no previous release to roll back to"
+    local expected=${1:-}
     [[ -f $ROOT/release.env ]] || fail "there is no current release"
-    check_release "$ROOT/release.previous.env"
     check_release "$ROOT/release.env"
+
+    local current
+    current=$(release_value "$ROOT/release.env" PASSEL_VERSION)
+    if [[ -n $expected && $current != "$expected" ]]; then
+        log "rollback from $expected: not rolled back, $current is running"
+        echo "passel-deploy-gate: not rolled back: $current is running, not $expected" >&2
+        exit 3
+    fi
+
+    [[ -f $ROOT/release.previous.env ]] || fail "there is no previous release to roll back to"
+    check_release "$ROOT/release.previous.env"
 
     local target
     target=$(release_value "$ROOT/release.previous.env" PASSEL_VERSION)
@@ -366,20 +389,21 @@ run_as_root() {
         [[ $owner == 0 && $mode == 600 ]] || fail "$ROOT/.env must belong to root with mode 600"
     fi
 
-    if [[ $1 == status ]]; then
-        do_status
-        return
-    fi
-
-    # One deploy or rollback at a time; a second waits for the first
+    # One deploy or rollback at a time; a second waits for the first, and status waits until the release files
+    # are consistent
     exec 9>>"$ROOT/.gate.lock"
     if command -v flock >/dev/null; then
-        flock --wait 900 9 || fail "another deploy held the lock for 15 minutes"
+        if [[ $1 == status ]]; then
+            flock --shared --wait 900 9 || fail "a deploy held the lock for 15 minutes"
+        else
+            flock --wait 900 9 || fail "another deploy held the lock for 15 minutes"
+        fi
     fi
 
     case $1 in
         deploy) do_deploy "$2" "$3" "$4" ;;
-        rollback) do_rollback ;;
+        rollback) do_rollback "${2:-}" ;;
+        status) do_status ;;
     esac
 }
 

@@ -30,8 +30,10 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
     /// </summary>
     private const string GitVersionTool = "gitversion.tool@6.8.2";
 
+    // Not named ImageVersion: Atom reads a parameter from the environment variable of its property's name first, and
+    // GitHub's runners set ImageVersion to their own image's version
     [ParamDefinition("image-version", "The images' version; GitVersion's SemVer for the commit when unset")]
-    string? ImageVersion => GetParam(() => ImageVersion);
+    string? ImageTag => GetParam(() => ImageTag);
 
     [ParamDefinition("push-images", "Whether PublishImages pushes; in CI only on a push to main")]
     bool PushImages => GetParam(() => PushImages, false, value => bool.TryParse(value, out var push) && push);
@@ -53,7 +55,7 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
         t => t
             .DescribedAs("Builds the API and web images, without pushing them")
             .UsesParam(nameof(ImageRegistry))
-            .UsesParam(nameof(ImageVersion))
+            .UsesParam(nameof(ImageTag))
             .Executes(async cancellationToken =>
             {
                 var version = await ResolveImageVersion(cancellationToken);
@@ -75,7 +77,7 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
             .DependsOn("BuildMobile")
             .DependsOn("TestDeploy")
             .UsesParam(nameof(ImageRegistry))
-            .UsesParam(nameof(ImageVersion))
+            .UsesParam(nameof(ImageTag))
             .UsesParam(nameof(PushImages))
             .UsesParam(nameof(GithubToken))
             .ProducesVariable(nameof(ReleaseVersion))
@@ -125,12 +127,12 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
 
     private async Task<string> ResolveImageVersion(CancellationToken cancellationToken)
     {
-        var version = string.IsNullOrWhiteSpace(ImageVersion)
+        var version = string.IsNullOrWhiteSpace(ImageTag)
             ? await TryGetOutput("dotnet",
                 ["tool", "exec", "--yes", GitVersionTool, "--", "/showvariable", "SemVer"],
                 null,
                 cancellationToken)
-            : ImageVersion.Trim();
+            : ImageTag.Trim();
 
         if (string.IsNullOrEmpty(version))
             throw new StepFailedException(
@@ -174,7 +176,7 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
     /// </summary>
     private async Task<string> Push(string reference, string revision, CancellationToken cancellationToken)
     {
-        if (await TryGetOutput("docker", ["manifest", "inspect", reference], null, cancellationToken) is not null)
+        if (await IsPublished(reference, cancellationToken))
         {
             await Run("docker", ["pull", "--quiet", reference], cancellationToken: cancellationToken);
 
@@ -214,6 +216,46 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
 
         return digest ?? throw new StepFailedException($"No digest for {reference} after pushing it");
     }
+
+    /// <summary>
+    ///     Whether the registry has the tag. Only an answer that the registry doesn't have it counts as no; any other
+    ///     failure, a network error or a registry outage, is tried again and then fails the step, so that a tag is never
+    ///     pushed over one the registry couldn't be asked about.
+    /// </summary>
+    private async Task<bool> IsPublished(string reference, CancellationToken cancellationToken)
+    {
+        string answer = "";
+
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var result = await ProcessRunner.RunAsync(new("docker", CommandLine(["manifest", "inspect", reference]))
+                {
+                    WorkingDirectory = RepositoryRoot,
+                    AllowFailedResult = true,
+                    OutputLogLevel = LogLevel.Debug,
+                    ErrorLogLevel = LogLevel.Debug,
+                },
+                cancellationToken);
+
+            if (result.ExitCode == 0)
+                return true;
+
+            answer = $"{result.Error} {result.Output}".Trim();
+
+            // A tag or a package that isn't there. GHCR answers "denied" for a package that doesn't exist yet
+            if (NotPublishedPattern.IsMatch(answer))
+                return false;
+
+            Logger.LogWarning("Could not ask the registry about {Reference}: {Answer}", reference, answer);
+            await Task.Delay(TimeSpan.FromSeconds(10 * attempt), cancellationToken);
+        }
+
+        throw new StepFailedException($"Could not tell whether {reference} is already published: {answer}");
+    }
+
+    private static readonly Regex NotPublishedPattern = new(
+        @"no such manifest|manifest unknown|name unknown|not found|: denied",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private async Task LogInToGhcr(CancellationToken cancellationToken)
     {

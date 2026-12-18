@@ -72,7 +72,9 @@ digest_c=sha256:$(printf 'c%.0s' {1..64})
     expect refuse "deploy with an extra word" check_request deploy 1.2.3 "$digest_a" "$digest_b" --force
     expect refuse "deploy with a bad version" check_request deploy latest "$digest_a" "$digest_b"
     expect refuse "deploy with a tag for a digest" check_request deploy 1.2.3 "$digest_a" latest
-    expect refuse "rollback with an argument" check_request rollback 1.2.3
+    expect accept "rollback from a version" check_request rollback 1.2.3
+    expect refuse "rollback from a non-version" check_request rollback latest
+    expect refuse "rollback with two versions" check_request rollback 1.2.3 1.2.4
     expect refuse "status with an argument" check_request status --all
 
     expect accept "a request" split_request "deploy 1.2.3 $digest_a $digest_b"
@@ -183,6 +185,18 @@ grep -q "running 1.0.0" "$work/out" && ok || not_ok "rollback says what runs"
 # A second rollback goes forward again
 expect_exit 0 "second rollback" run_gate rollback
 [[ $(release release.env PASSEL_VERSION) == 1.1.0-rc.2 ]] && ok || not_ok "second rollback returns to the newer release"
+
+# A rollback from a version that isn't the current one changes nothing: a deploy's automatic rollback must not undo
+# a rollback that ran during its smoke test
+expect_exit 3 "rollback from a version no longer running" run_gate "rollback 1.0.0"
+expect_no_docker "rollback from a version no longer running"
+[[ $(release release.env PASSEL_VERSION) == 1.1.0-rc.2 ]] && ok || not_ok "a refused rollback keeps the current release"
+grep -q "not rolled back: 1.1.0-rc.2 is running, not 1.0.0" "$work/err" && ok || not_ok "a refused rollback says why"
+
+# From the current version it rolls back as usual; a plain rollback then goes forward again
+expect_exit 0 "rollback from the running version" run_gate "rollback 1.1.0-rc.2"
+[[ $(release release.env PASSEL_VERSION) == 1.0.0 ]] && ok || not_ok "rollback from the running version: current"
+expect_exit 0 "rollback forward again" run_gate rollback
 
 # Status names both releases
 expect_exit 0 "status" run_gate status
