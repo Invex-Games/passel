@@ -40,8 +40,10 @@ public sealed class SchemaTests(ApiFixture fixture)
         var privileges = await database.Query(database.Admin,
             """
             select format('tables %s, functions %s',
-                (select bool_and(has_table_privilege('passel_api', format('passel.%I', tablename), 'select, insert, update, delete'))
-                 from pg_tables where schemaname = 'passel'),
+                (select bool_and(has_table_privilege('passel_api', format('passel.%I', tablename), privilege))
+                 from pg_tables
+                 cross join unnest(array['select', 'insert', 'update', 'delete']) as privilege
+                 where schemaname = 'passel'),
                 (select bool_and(has_function_privilege('passel_api', oid, 'execute'))
                  from pg_proc where pronamespace = 'passel'::regnamespace))
             """);
@@ -117,6 +119,20 @@ public sealed class SchemaTests(ApiFixture fixture)
 
         Assert.Contains("column user_id of passel.mt_doc_item", error);
         Assert.Contains("index mt_doc_item_idx_user_idid of passel.mt_doc_item", error);
+    }
+
+    [Fact]
+    public async Task The_api_refuses_to_start_without_a_primary_key()
+    {
+        await using var database = await SchemaDatabase.Create(fixture);
+        Assert.Equal(0, (await SchemaDatabase.RunMigrate(database.Owner)).ExitCode);
+
+        await database.Execute(database.Owner, "alter table passel.mt_doc_item drop constraint pkey_mt_doc_item_id");
+
+        await using var api = new ApiFactory(database.Api, "Production");
+        var error = AssertStartFails(api);
+
+        Assert.Contains("primary key pkey_mt_doc_item_id of passel.mt_doc_item", error);
     }
 
     [Theory]

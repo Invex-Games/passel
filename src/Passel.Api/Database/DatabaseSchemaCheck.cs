@@ -52,6 +52,10 @@ public sealed partial class DatabaseSchemaCheck(IDocumentStore store, ILogger<Da
             if (delta is not TableDelta { Expected: var expected, Actual: { } actual })
                 continue;
 
+            // Weasel keeps the primary key apart from the indexes
+            if (expected.PrimaryKeyColumns.Count > 0 && actual.PrimaryKeyColumns.Count == 0)
+                missing.Add($"primary key {expected.PrimaryKeyName} of {name}");
+
             missing.AddRange(expected.Columns
                 .Where(c => !actual.HasColumn(c.Name))
                 .Select(c => $"column {c.Name} of {name}"));

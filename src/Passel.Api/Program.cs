@@ -14,9 +14,9 @@ using Passel.Api.Users;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// A command when the first argument names one, such as db-migrate (docs/database.md). Settings start with "-", as the
-// test host passes them, and run the API
-var command = args is [var first, ..] && !first.StartsWith('-') ? first : null;
+// A command when the first argument names one, such as db-migrate (docs/database.md). Settings, which start with "-"
+// (as the test host passes them) or are key=value, run the API
+var command = args is [var first, ..] && !first.StartsWith('-') && !first.Contains('=') ? first : null;
 
 builder.AddServiceDefaults();
 builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());

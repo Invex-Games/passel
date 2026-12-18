@@ -46,7 +46,7 @@ The API has JasperFx's other commands too, such as `db-dump <file>`, which write
 
 ## The check at startup
 
-Outside Development, before anything else starts, the API compares the database with its configuration. If a table, column, index, foreign key or function that this build declares is missing, `db-migrate` hasn't run for this build, so the API stops with an error that lists what is missing and says to run it. It never serves a request on a schema too old for it. The check needs the database: if PostgreSQL can't be reached, the API stops too, so the deploy is to start it once PostgreSQL is healthy.
+Outside Development, before anything else starts, the API compares the database with its configuration. If a table, column, primary key, index, foreign key or function that this build declares is missing, `db-migrate` hasn't run for this build, so the API stops with an error that lists what is missing and says to run it. It never serves a request on a schema too old for it. The check needs the database: if PostgreSQL can't be reached, the API stops too, so the deploy is to start it once PostgreSQL is healthy.
 
 Anything beyond that is accepted and logged at Information: extra columns, indexes or functions, and objects whose definition differs. A newer release's migration may have made them, and the previous release must still start on that schema after a rollback. Marten's own `db-assert` refuses any difference, so it would turn every rollback into an outage.
 
