@@ -24,6 +24,12 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
         "Where the images are pushed: ghcr.io/invex-games, or a local registry for a test")]
     string ImageRegistry => GetParam(() => ImageRegistry, "ghcr.io/invex-games");
 
+    /// <summary>
+    ///     GitVersion, run with <c>dotnet tool exec</c> rather than from the tool manifest: the .NET 11 SDK's
+    ///     <c>dotnet tool restore</c> on Linux fails on this package beside the others.
+    /// </summary>
+    private const string GitVersionTool = "gitversion.tool@6.8.2";
+
     [ParamDefinition("image-version", "The images' version; GitVersion's SemVer for the commit when unset")]
     string? ImageVersion => GetParam(() => ImageVersion);
 
@@ -120,7 +126,10 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
     private async Task<string> ResolveImageVersion(CancellationToken cancellationToken)
     {
         var version = string.IsNullOrWhiteSpace(ImageVersion)
-            ? await TryGetOutput("dotnet", ["gitversion", "/showvariable", "SemVer"], null, cancellationToken)
+            ? await TryGetOutput("dotnet",
+                ["tool", "exec", "--yes", GitVersionTool, "--", "/showvariable", "SemVer"],
+                null,
+                cancellationToken)
             : ImageVersion.Trim();
 
         if (string.IsNullOrEmpty(version))

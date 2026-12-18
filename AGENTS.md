@@ -26,7 +26,8 @@ The bootstrap prints the line that puts installed tools on your `PATH`. The list
 | Tool | Pinned in |
 |-|-|
 | .NET SDK | `global.json` |
-| Atom, the Aspire CLI, GitVersion | `dotnet-tools.json` |
+| Atom, the Aspire CLI | `dotnet-tools.json` |
+| GitVersion, for the images' version | `GitVersionTool` in `_atom/Targets/IImages.cs` (run with `dotnet tool exec`) |
 | Atom's packages, and the API's, AppHost's and tests' NuGet packages (Aspire's match the Aspire CLI) | `Directory.Packages.props` |
 | Node | `.node-version` |
 | npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`); npm also in `packageManager` in `package.json` |
