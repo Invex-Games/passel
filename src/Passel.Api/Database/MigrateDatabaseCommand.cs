@@ -17,8 +17,19 @@ public sealed class MigrateDatabaseCommand : JasperFxAsyncCommand<NetCoreInput>
         // The built host is never started, so neither Kestrel nor the hosted services run
         using var host = input.BuildHost();
 
-        await host.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync(CancellationToken.None);
+        try
+        {
+            await host.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync(CancellationToken.None);
 
-        return true;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            // Logged, so the reason reaches the deploy's logs whole: JasperFx wraps what it prints at the console's width
+            host.Services.GetRequiredService<ILogger<MigrateDatabaseCommand>>()
+                .LogCritical(exception, "db-migrate failed: {Reason}", exception.Message);
+
+            return false;
+        }
     }
 }
