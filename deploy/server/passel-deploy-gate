@@ -228,9 +228,10 @@ start_release() {
     compose "$1" up --detach --wait --wait-timeout "$WAIT_TIMEOUT" --no-deps api web
 }
 
-# After a failure: the logs that say why, then the running release's containers back as they were. Before the API
-# and the web app were touched there is nothing to put back, and recreating them could only do harm: after a password
-# change in .env, say, that db-roles never got to apply
+# After a failure: the logs that say why, then the running release's containers back as they were. Before db-roles
+# has succeeded there is nothing to put back, and recreating them could only do harm: after a password change in .env,
+# say, that db-roles never got to apply. Once db-roles has succeeded, a password change in .env is in the database, so
+# the running release is recreated to pick it up even when db-migrate then fails
 recover() {
     local attempted=$1 touched=${2:-true}
     echo "passel-deploy-gate: the logs of db-migrate, the API and the web app follow" >&2
@@ -302,7 +303,7 @@ do_deploy() {
     }; then
         log "deploy $version: failed at $step"
         echo "passel-deploy-gate: deploying $version failed at $step" >&2
-        if [[ $step == "starting the API and the web app" ]]; then
+        if [[ $step == "db-migrate" || $step == "starting the API and the web app" ]]; then
             recover "$next" true
         else
             recover "$next" false

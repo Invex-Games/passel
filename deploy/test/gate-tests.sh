@@ -179,10 +179,19 @@ unset FAKE_DOCKER_FAIL_ON
 [[ $(release release.previous.env PASSEL_VERSION) == 1.0.0 ]] && ok || not_ok "failed deploy keeps the previous release"
 [[ ! -f $root/release.next.env ]] && ok || not_ok "failed deploy leaves no release.next.env"
 grep -q "failed at db-migrate" "$work/err" && ok || not_ok "failed deploy says where"
-# Before the API and the web app were touched, the running release is left as it is: recreating it could only
-# do harm, after a password change in .env that db-roles never applied, say
+# db-roles has applied any password change in .env by then, so the running release is recreated to pick it up
+grep -qF -- "--env-file $root/release.env up --detach --wait" "$FAKE_DOCKER_LOG" &&
+    ok || not_ok "a deploy failing at db-migrate puts the running release back"
+
+# Before db-roles has succeeded, the running release is left as it is: recreating it could only do harm, after a
+# password change in .env that db-roles never applied, say
+export FAKE_DOCKER_FAIL_ON=db-roles
+expect_exit 1 "deploy failing at db-roles" run_gate "deploy 2.0.0 $digest_a $digest_a"
+unset FAKE_DOCKER_FAIL_ON
+[[ $(release release.env PASSEL_VERSION) == 1.1.0-rc.2 ]] && ok || not_ok "a deploy failing at db-roles keeps the current release"
+grep -q "failed at db-roles" "$work/err" && ok || not_ok "a deploy failing at db-roles says where"
 ! grep -qF -- "--env-file $root/release.env up" "$FAKE_DOCKER_LOG" &&
-    ok || not_ok "a deploy failing at db-migrate leaves the running release alone"
+    ok || not_ok "a deploy failing at db-roles leaves the running release alone"
 
 # A deploy whose API or web app fails to start puts the running release back
 export FAKE_DOCKER_FAIL_ON="release.next.env up --detach --wait --wait-timeout 300 --no-deps api web"
