@@ -18,7 +18,7 @@ Every night the server backs up Passel's database and files with **restic** to *
 | `passel-backup.timer` | A systemd timer: every night at about 03:30 server time (up to 20 minutes later, at random), and at the next boot after a night the server was off | `deploy/server/passel-backup.timer` and `.service`, installed and enabled by `install.sh` |
 | `/opt/passel/backup.env` | The backup's settings and secrets, root's with mode 600 | Created by `install.sh` from `backup.env.example`, filled in by the owner |
 | `/var/lib/passel-backup` | restic's cache, the last run's log, and the database saved before a production restore | Made by the script, root only |
-| `restic/restic:0.20.0` | restic, run in its official image, so the server needs only Docker, curl and flock | Pulled by Docker on the first run |
+| `restic/restic:0.20.0` | restic, run in its official image, pinned by tag and digest, so the server needs only Docker, curl and flock | Pulled by Docker on the first run |
 
 It stays outside the compose project and the deploy gate: a deploy never starts, stops or waits for it, and nothing in `compose.yaml` or `.env` changes.
 
@@ -27,7 +27,7 @@ It stays outside the compose project and the deploy gate: a deploy never starts,
 `passel-backup run`, started by the timer:
 
 1. Pings the check's `/start`.
-2. Takes the deploy gate's lock, shared, so a deploy can't recreate PostgreSQL in the middle, and dumps the `passel` database from the running `postgres` container: `pg_dump --format custom`, as the superuser, which reads one consistent snapshot and keeps every object's owner and privileges. Then counts every table's rows, and releases the lock.
+2. Takes the deploy gate's lock, shared, so a deploy can't recreate PostgreSQL in the middle, and dumps the `passel` database from the running `postgres` container: `pg_dump --format custom`, as the superuser, which reads one consistent snapshot and keeps every object's owner and privileges. Then counts every table's rows, and releases the lock. A deploy holds the same lock, exclusively, from its first step to its last, so a dump never runs beside `db-migrate`: whichever comes second waits (a deploy for up to 15 minutes, far longer than a dump of Passel's size takes). The dump would be consistent anyway, since pg_dump reads one snapshot, but a deploy also recreates PostgreSQL, which would fail the dump.
 3. Lists every file in the `files` volume with its SHA-256.
 4. Backs up the dump, the counts, the file list and the `files` volume together, as one snapshot of `/passel` for the host `passel`, tagged `nightly`. restic reads the volume read-only, with no capability but `DAC_READ_SEARCH`, which it needs because the volume belongs to the API's user with mode 700.
 5. Applies the retention, `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 3 --prune`, and runs `restic check`.
@@ -206,7 +206,7 @@ A quicker check needs no stack: `restore-scratch` in test mode, with `backup.env
 ## Changing it
 
 - **The retention** is `RETENTION` in `passel-backup`. A longer one breaks the 90 days the privacy policy states.
-- **restic** is pinned as `RESTIC_IMAGE` in `passel-backup` and in the tests. A new version changes nothing in the repository's format without saying so in its changelog: check it, then run the tests.
+- **restic** is pinned by tag and digest, as `RESTIC_IMAGE` in `passel-backup` and `restic_image` in the tests: change both, with the new tag's index digest (`docker buildx imagetools inspect restic/restic:<tag>`). The scratch restore's `postgres:18` follows `compose.yaml`, by tag only. A new version changes nothing in the repository's format without saying so in its changelog: check it, then run the tests.
 - **The SAS token** expires with its stored access policy each December ([0014](decisions/0014-owner-only-steps.md)). Moving the policy's expiry on keeps the same token. A new token goes into `backup.env`, and the next run uses it.
 - **The restic password** can't change in place: `restic key add` and `restic key remove` change it, through `docker run` with the same settings. Keep the old one until the new one has opened the repository.
 

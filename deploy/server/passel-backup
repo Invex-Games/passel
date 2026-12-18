@@ -37,7 +37,11 @@
 set -euo pipefail
 umask 077
 
-readonly RESTIC_IMAGE=restic/restic:0.20.0
+# restic by tag and digest (the multi-platform index), so the image can never change under the tag. Change both together
+readonly RESTIC_IMAGE=restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+# The scratch restore's PostgreSQL follows compose.yaml's postgres:18, by tag only: its minor releases come by hand
+# (docs/deploying.md), and a dump restores into any PostgreSQL 18. Production's dump and restore use the running
+# container's own pg_dump and pg_restore
 readonly POSTGRES_IMAGE=postgres:18
 readonly SNAPSHOT_HOST=passel
 readonly WAIT_TIMEOUT=300
