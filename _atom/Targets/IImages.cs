@@ -125,7 +125,8 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
                     digests["web"]);
             });
 
-    private async Task<string> ResolveImageVersion(CancellationToken cancellationToken)
+    /// <summary>image-version when set, otherwise GitVersion's SemVer for the commit; checked against the gate's pattern.</summary>
+    async Task<string> ResolveImageVersion(CancellationToken cancellationToken)
     {
         var version = string.IsNullOrWhiteSpace(ImageTag)
             ? await TryGetOutput("dotnet",
@@ -278,7 +279,7 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
             cancellationToken);
     }
 
-    private async Task<string> Git(string[] args, CancellationToken cancellationToken) =>
+    async Task<string> Git(string[] args, CancellationToken cancellationToken) =>
         await TryGetOutput("git", args, null, cancellationToken) ??
         throw new StepFailedException($"git {string.Join(' ', args)} failed");
 }

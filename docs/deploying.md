@@ -84,7 +84,7 @@ In this order, once this change is merged: its Build run publishes the images an
        external: true
    ```
 
-   Recreate the container (`docker compose up -d caddy`), paste [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy) into its Caddyfile, and reload (`docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`). Caddy gets the certificates for `passel.link` and `www.passel.link` from Let's Encrypt at once: the DNS records point at the server and the CAA record allows Let's Encrypt. Until the first deploy, `passel.link` answers 502.
+   Paste [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy) into its Caddyfile, check it (`docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`), then recreate the container (`docker compose up -d caddy`), which joins the network and loads the new Caddyfile together. The owner's Caddyfile sets `admin off`, so `caddy reload` can't reach Caddy's admin endpoint: after a later change to the Caddyfile, restart the container (`docker compose restart caddy`) instead. Caddy gets the certificates for `passel.link` and `www.passel.link` from Let's Encrypt at once: the DNS records point at the server and the CAA record allows Let's Encrypt. Until the first deploy, `passel.link` answers 502.
 
 5. **The first deploy.** The merge's Build run has published the two packages, which start **private**. Before approving its `Deploy` job:
    1. On GitHub, under the organisation's Packages, open `passel-api`, then Package settings, then Change visibility, and make it **Public**. The same for `passel-web`. The server pulls them without a token ([0016](decisions/0016-milestone-3-deploy.md)).
@@ -96,7 +96,7 @@ In this order, once this change is merged: its Build run publishes the images an
 
 ## Deploying
 
-Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment. Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.
+Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment, as does `PublishApk`, which publishes the Android APK ([Android releases](android-releases.md)). Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.
 
 ## Rolling back
 

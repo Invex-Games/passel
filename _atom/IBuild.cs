@@ -13,17 +13,19 @@ namespace Atom;
 ///     <para>
 ///         GitVersion's build version is deliberately not turned on for the whole build: GitVersion fails in a
 ///         worktree and in a shallow clone. Only <c>PublishImages</c> needs a version, and it runs GitVersion itself, in
-///         a job that checks out the full history.
+///         a job that checks out the full history; <c>PublishApk</c> takes the version it hands on.
 ///     </para>
 /// </remarks>
 [BuildDefinition]
 [GenerateEntryPoint]
 internal interface IBuild : IWorkflowBuildDefinition,
     IGitHubWorkflows,
+    IDotnetUserSecrets,
     ISetupDevEnvironment,
     INpmWorkspace,
     IApi,
     IMobileApp,
+    IAndroidRelease,
     IDeploy
 {
     IReadOnlyList<WorkflowDefinition> IWorkflowBuildDefinition.Workflows =>
@@ -66,6 +68,26 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     ],
                 },
                 new(nameof(Deploy)) { Options = DeployOptions },
+                // Beside Deploy, after PublishImages: the release APK, signed with the release key, on a GitHub Release.
+                // In production, whose required reviewer approves it and whose keystore secrets only it sees
+                new(nameof(PublishApk))
+                {
+                    Options =
+                    [
+                        ..Ci.Steps(mobile: true),
+                        Ci.SetupJava,
+                        BuildOptions.Deploy.ToEnvironment("production"),
+                        BuildOptions.GitHub.TokenPermissions.Set(new Permissions.Exact(new()
+                        {
+                            Contents = PermissionsLevel.Write,
+                        })),
+                        BuildOptions.Inject.Secret(nameof(AndroidKeystoreBase64)),
+                        BuildOptions.Inject.Secret(nameof(AndroidKeystorePassword)),
+                        BuildOptions.Inject.ParamFromWorkflowEnvironment(nameof(AndroidKeyAlias)),
+                        BuildOptions.Inject.Secret(nameof(GithubToken)),
+                        BuildOptions.Inject.Param(nameof(PublishApkRelease), "true"),
+                    ],
+                },
             ],
             Types = [WorkflowTypes.GitHub.Action],
             Options = [Ci.QueueRuns],

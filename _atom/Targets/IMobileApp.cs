@@ -57,7 +57,7 @@ internal interface IMobileApp : IFlutterHelper
     ///     The pinned Flutter, once the app's packages are restored; null, after saying so, when
     ///     <c>PASSEL_SETUP_MOBILE=0</c> turns the mobile app off.
     /// </summary>
-    private async Task<FlutterTool?> RequireMobileFlutter(CancellationToken cancellationToken)
+    async Task<FlutterTool?> RequireMobileFlutter(CancellationToken cancellationToken)
     {
         if (!SetupMobile)
         {
