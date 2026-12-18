@@ -45,6 +45,9 @@ public sealed class ItemNotificationListener(
     /// <summary>1 once a notification was dropped because the backlog was full.</summary>
     private int _overflowed;
 
+    /// <summary>1 once <see cref="DisposeAsync" /> has begun.</summary>
+    private int _disposed;
+
     private readonly CancellationTokenSource _stopping = new();
     private NpgsqlConnection? _connection;
     private Task? _listening;
@@ -69,9 +72,24 @@ public sealed class ItemNotificationListener(
         _dispatching = Dispatch(_stopping.Token);
     }
 
+    /// <remarks>
+    ///     Does nothing once the listener is disposed: the host can stop its services after the service provider has
+    ///     already disposed them, as <c>WebApplicationFactory</c> may when a test ends.
+    /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _stopping.CancelAsync();
+        if (Volatile.Read(ref _disposed) == 1)
+            return;
+
+        try
+        {
+            await _stopping.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Disposed between the check and the cancel: DisposeAsync stops the loops itself
+            return;
+        }
 
         foreach (var task in new[] { _listening, _dispatching }.OfType<Task>())
             await task.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -79,6 +97,9 @@ public sealed class ItemNotificationListener(
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
+
         // StopAsync may have given up waiting when shutdown timed out: let the loops finish before their
         // cancellation source and connection go
         await _stopping.CancelAsync();
