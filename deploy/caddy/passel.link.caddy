@@ -1,5 +1,6 @@
 # Passel's site blocks for the server's own Caddy (docs/deploying.md). Paste them into its Caddyfile, or import this
-# file, once that Caddy's container has joined the passel-edge network; then reload Caddy.
+# file, and recreate that Caddy's container so it joins the passel-edge network and loads them. That Caddy runs with
+# admin off, so caddy reload can't reach it: restart its container instead.
 #
 # Caddy gets the certificates from Let's Encrypt itself (the CAA record for passel.link allows only Let's Encrypt).
 # It reaches the API and the web app by their aliases on passel-edge. The web app's container serves the static build
