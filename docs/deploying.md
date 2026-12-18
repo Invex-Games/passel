@@ -13,6 +13,7 @@ The first deploy is the skeleton ([0016](decisions/0016-milestone-3-deploy.md)):
 | `/opt/passel` | The compose project: `compose.yaml`, `db-roles.sh`, `roles.sql`, `.env`, and the gate's release files and logs | [`deploy/server/`](https://github.com/Invex-Games/passel/tree/main/deploy/server), put there by `install.sh` |
 | `/usr/local/bin/passel-deploy-gate` | The only command CI's deploy key can run | `deploy/server/passel-deploy-gate`, put there by `install.sh` |
 | The `passel-edge` Docker network | How the server's Caddy reaches the API (`passel-api:8080`) and the web app (`passel-web:8080`) | `install.sh` creates it; the owner's Caddy joins it |
+| `/usr/local/bin/passel-backup` and `passel-backup.timer` | The nightly backup to Azure Blob Storage, and the restore ([Backups and restore](backups.md)) | `deploy/server/`, put there and enabled by `install.sh` |
 | The `passel.link` site block | TLS, HSTS and the security headers, `/api/*` to the API and everything else to the web app | [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy), pasted into the owner's Caddyfile |
 
 The web app's container, not the owner's Caddy, serves the static files. Its Caddyfile sends `/privacy` and `/terms` to their prerendered pages (`try_files {path} {path}.html`), answers a missing asset with 404, and falls back to the app shell for every other path. So a release is two images, and a rollback restores both together, pages included.
@@ -58,7 +59,7 @@ In this order, once this change is merged: its Build run publishes the images an
    cd ~/passel && sudo bash deploy/server/install.sh
    ```
 
-   It checks that the `passel-deploy` user, Docker, Compose, sudo and flock are there, installs `/usr/local/bin/passel-deploy-gate` (root's, mode 755) and `/etc/sudoers.d/passel-deploy` (after `visudo` checks it), creates `/opt/passel` (root only) with `compose.yaml`, `db-roles.sh`, `roles.sql` and `env.example`, creates the `passel-edge` network, and creates `/opt/passel/.env` from `env.example`, mode 600, if there is none. It warns if `passel-deploy` is in the `docker` group: take it out, since that group is root on the server. The deploy key's `authorized_keys` line from [0014](decisions/0014-owner-only-steps.md) already names the gate, so the key works from now on, and can do nothing else.
+   It checks that the `passel-deploy` user, Docker, Compose, sudo, flock, curl and systemd are there, installs `/usr/local/bin/passel-deploy-gate` (root's, mode 755) and `/etc/sudoers.d/passel-deploy` (after `visudo` checks it), creates `/opt/passel` (root only) with `compose.yaml`, `db-roles.sh`, `roles.sql` and `env.example`, creates the `passel-edge` network, and creates `/opt/passel/.env` from `env.example`, mode 600, if there is none. It also installs the backup and enables its nightly timer, and creates `/opt/passel/backup.env`, which [Backups and restore](backups.md#the-owners-one-time-setup) covers. It warns if `passel-deploy` is in the `docker` group: take it out, since that group is root on the server. The deploy key's `authorized_keys` line from [0014](decisions/0014-owner-only-steps.md) already names the gate, so the key works from now on, and can do nothing else.
 
 3. **Fill in `/opt/passel/.env`** (`sudo nano /opt/passel/.env`). Every value is described in the file:
 
@@ -90,6 +91,8 @@ In this order, once this change is merged: its Build run publishes the images an
    2. In the workflow run, approve the `Deploy` job's `production` deployment.
 
    It creates the database, its roles and schema, starts everything and smoke tests the site. Check `https://passel.link/privacy` in a browser afterwards, from outside the home network, since a local DNS override sends `passel.link` to a LAN address there.
+
+6. **Backups.** Set them up as [Backups and restore](backups.md#the-owners-one-time-setup) says: until then the database has no off-site copy.
 
 ## Deploying
 

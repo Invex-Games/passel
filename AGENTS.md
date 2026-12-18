@@ -117,7 +117,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
-| `deploy/` | The deploy: the two images' Dockerfiles (`images/`), the server's files and the deploy gate (`server/`), the site block for the server's Caddy (`caddy/`), and the gate's tests and the local end-to-end run (`test/`) ([docs/deploying.md](docs/deploying.md)) |
+| `deploy/` | The deploy: the two images' Dockerfiles (`images/`), the server's files and the deploy gate (`server/`), the site block for the server's Caddy (`caddy/`), and the gate's tests, the local end-to-end run and the backup's tests (`test/`) ([docs/deploying.md](docs/deploying.md), [docs/backups.md](docs/backups.md)) |
 | `docs/` | The docs site: `index.html` (Docsify, with no build step), `_sidebar.md` and the pages |
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |

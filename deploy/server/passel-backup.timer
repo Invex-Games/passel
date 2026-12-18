@@ -1,0 +1,12 @@
+# /etc/systemd/system/passel-backup.timer, installed and enabled by install.sh (docs/backups.md). Every night at
+# about 03:30 server time; after a night the server was off, at the next boot.
+[Unit]
+Description=Passel's nightly backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

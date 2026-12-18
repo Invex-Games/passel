@@ -3,6 +3,7 @@
 - [The end-to-end check](/end-to-end-check.md)
 - [The database schema](/database.md)
 - [Deploying Passel](/deploying.md)
+- [Backups and restore](/backups.md)
 - [The API contract](/api/README.md)
   - [Fixtures](/api/fixtures/README.md)
 - [Decisions](/decisions/README.md)
