@@ -1,4 +1,4 @@
-// Development configuration, read by vite.config.ts in Node and by the app in the browser.
+// Build and development configuration, read by vite.config.ts in Node and by the app in the browser.
 
 /**
  * Where the dev server sends `/api` when PASSEL_API_URL isn't set: the API's local port under Aspire, which the stub
@@ -12,4 +12,12 @@ export function apiProxyTarget(configured: string | undefined): string {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
         throw new Error(`PASSEL_API_URL must be an http or https address, not ${configured}`);
     return parsed.origin;
+}
+
+/**
+ * The version a build reports in its error reports: PASSEL_VERSION when it is set, otherwise the package's version,
+ * otherwise `0.0.0`.
+ */
+export function appVersion(configured: string | undefined, packageVersion: string | undefined): string {
+    return configured?.trim() || packageVersion?.trim() || '0.0.0';
 }

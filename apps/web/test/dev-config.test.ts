@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apiProxyTarget, defaultApiUrl } from '../src/lib/dev-config.ts';
+import { apiProxyTarget, appVersion, defaultApiUrl } from '../src/lib/dev-config.ts';
 
 describe('apiProxyTarget', () => {
     it('defaults to the stub API', () => {
@@ -14,5 +14,13 @@ describe('apiProxyTarget', () => {
 
     it('refuses an address that is not http or https', () => {
         expect(() => apiProxyTarget('ws://localhost:5000')).toThrow();
+    });
+});
+
+describe('appVersion', () => {
+    it('takes PASSEL_VERSION, then the package version, then 0.0.0', () => {
+        expect(appVersion('1.4.0', '0.0.0')).toBe('1.4.0');
+        expect(appVersion(' ', '0.1.0')).toBe('0.1.0');
+        expect(appVersion(undefined, undefined)).toBe('0.0.0');
     });
 });

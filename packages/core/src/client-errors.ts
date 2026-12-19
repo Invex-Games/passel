@@ -1,0 +1,307 @@
+// Reports a client's unhandled errors to `POST /api/client-errors` (docs/api/README.md#client-errors). A report holds
+// the client, its version, and the error's message and stack, scrubbed of URLs' queries, of URLs on other sites and of
+// anything that looks like a token, because the API logs them as they are ([0010], [0011]). The reporter sends
+// without credentials, never retries, and caps itself, so a crash loop can't flood the endpoint. It never throws.
+
+/** The clients that report, as the contract names them. */
+export type ClientKind = 'web' | 'extension' | 'android';
+
+/** The body of `POST /api/client-errors`: these four properties and no others. */
+export interface ClientErrorReport {
+    readonly client: ClientKind;
+    readonly appVersion: string;
+    readonly message: string;
+    readonly stack: string | null;
+}
+
+/** The contract's limits, in UTF-16 code units. */
+export const maxMessageLength = 500;
+export const maxStackLength = 2_000;
+
+/** The version a report carries when the app's own doesn't fit the contract. */
+export const fallbackAppVersion = '0.0.0';
+
+const appVersionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/;
+
+/**
+ * The app's version as the contract takes it: 1 to 32 letters, digits and `.` `+` `_` `-`, starting with a letter or
+ * digit. A longer one is cut (a build's version can be up to 64 characters), and one that still doesn't fit is
+ * `0.0.0`, so a report is never refused for its version.
+ */
+export function toAppVersion(version: string | undefined | null): string {
+    const cut = (version ?? '').trim().slice(0, 32);
+    return appVersionPattern.test(cut) ? cut : fallbackAppVersion;
+}
+
+export interface ScrubOptions {
+    /**
+     * The origins whose URLs are kept, without their query or fragment: the app's own, where its scripts are. A URL on
+     * any other origin may be something the user sent, so it becomes `[url]`. Origins are compared exactly.
+     */
+    readonly allowedOrigins?: readonly string[];
+}
+
+// A URL with a scheme, up to the first character that can't be part of one in a message or a stack.
+const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`()<>[\]{}]+/gi;
+// A query or a fragment that holds a parameter, after a relative path or on its own: `/items?cursor=…`, `#token=…`.
+const relativeQuery = /[?#][\w.%~-]+=[^\s"'`()<>[\]{}]*/g;
+// A JSON Web Token: three base64url parts, the first of them a JSON object.
+const jwt = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
+// An Authorization header's value.
+const authorization = /\b(Bearer|Basic|Dev)(\s+)[^\s"',;)]+/g;
+// A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`.
+const namedSecret =
+    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*["']?)(?!(?:Bearer|Basic|Dev)\b|\[)[^\s"'&,;)]+/gi;
+// A long opaque run with letters and digits, such as a token, a key or an item's id.
+const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
+// A double-quoted string. V8 quotes the text it couldn't parse (`"hello" is not valid JSON`), which may be what the
+// user sent; property names, which help, are in single quotes.
+const doubleQuoted = /"[^"\n]*"/g;
+// A stack frame's `:line:column` at the end of a URL, which is kept.
+const position = /(?::\d+){1,2}$/;
+
+/**
+ * Removes from an error's message or stack what a report may not carry: queries and fragments of URLs, URLs on other
+ * origins, tokens and secrets, long opaque values, and double-quoted text. What is left says where the error was.
+ */
+export function scrub(text: string, options: ScrubOptions = {}): string {
+    const allowed = new Set(options.allowedOrigins ?? []);
+    return text
+        .replace(absoluteUrl, (url) => scrubUrl(url, allowed))
+        .replace(relativeQuery, '')
+        .replace(jwt, '[token]')
+        .replace(authorization, '$1$2[token]')
+        .replace(namedSecret, '$1$2[redacted]')
+        .replace(opaqueRun, (run) => (/[0-9]/.test(run) && /[A-Za-z]/.test(run) ? '[id]' : run))
+        .replace(doubleQuoted, '"…"');
+}
+
+function scrubUrl(url: string, allowed: ReadonlySet<string>): string {
+    const at = position.exec(url);
+    const tail = at?.[0] ?? '';
+    const bare = url.slice(0, url.length - tail.length);
+    let origin: string;
+    try {
+        origin = new URL(bare).origin;
+    } catch {
+        return '[url]';
+    }
+    // `new URL(...).origin` is "null" for schemes such as chrome-extension: in some engines, so compare by prefix too.
+    const kept = [...allowed].some((o) => o !== 'null' && (origin === o || bare === o || bare.startsWith(`${o}/`)));
+    if (!kept) return '[url]';
+    const end = bare.search(/[?#]/);
+    return (end < 0 ? bare : bare.slice(0, end)) + tail;
+}
+
+/**
+ * Cuts text to at most `max` UTF-16 code units without splitting a surrogate pair, after replacing any lone
+ * surrogate: the API can't read one.
+ */
+export function truncate(text: string, max: number): string {
+    const whole = text.toWellFormed();
+    if (whole.length <= max) return whole;
+    let end = max;
+    const last = whole.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end--;
+    return whole.slice(0, end);
+}
+
+/**
+ * Builds a report from anything thrown or rejected, scrubbed and cut to the contract's limits. The message is the
+ * error's name and message, as a stack's first line has them; a value that isn't an error gives only its type, since
+ * it may be anything at all.
+ */
+export function buildReport(
+    error: unknown,
+    client: ClientKind,
+    appVersion: string,
+    options: ScrubOptions = {},
+): ClientErrorReport {
+    let message = describe(error);
+    let stack: string | null = null;
+    try {
+        if (error instanceof Error && typeof error.stack === 'string' && error.stack.trim() !== '') stack = error.stack;
+    } catch {
+        // A getter that throws: no stack.
+    }
+
+    message = truncate(scrub(message, options).trim(), maxMessageLength);
+    if (message.trim() === '') message = 'Error';
+    stack = stack === null ? null : truncate(scrub(stack, options), maxStackLength);
+    return { client, appVersion: toAppVersion(appVersion), message, stack };
+}
+
+function describe(error: unknown): string {
+    try {
+        if (error instanceof Error) {
+            const name = typeof error.name === 'string' && error.name ? error.name : 'Error';
+            const text = typeof error.message === 'string' ? error.message : '';
+            return text ? `${name}: ${text}` : name;
+        }
+        if (typeof error === 'string') return error;
+        if (error === null) return 'Rejected with null';
+        if (error === undefined) return 'Rejected with undefined';
+        return `Rejected with a value of type ${typeof error}`;
+    } catch {
+        return 'Error';
+    }
+}
+
+/** A clock in ms, for tests. */
+export type Clock = () => number;
+
+export interface ClientErrorReporterOptions extends ScrubOptions {
+    readonly client: ClientKind;
+    /** The app's version; cut or replaced to fit the contract (see `toAppVersion`). */
+    readonly appVersion: string;
+    /**
+     * The API's origin, such as `https://passel.link`, with no trailing `/api`. Empty (the default) posts to the
+     * relative `/api/client-errors`, as the web app does.
+     */
+    readonly baseUrl?: string;
+    /** The `fetch` to call. Defaults to the global one. */
+    readonly fetch?: typeof globalThis.fetch;
+    readonly now?: Clock;
+    /** The most reports sent in any minute. Well under the API's 10 a minute from one address. */
+    readonly maxPerMinute?: number;
+    /** How many different errors it remembers so as not to send them again. */
+    readonly rememberedErrors?: number;
+}
+
+/** Why a report wasn't sent, or `sent`. For tests and the stub; the app ignores it. */
+export type ReportOutcome = 'sent' | 'skipped' | 'duplicate' | 'capped' | 'paused' | 'refused' | 'failed';
+
+const minuteMs = 60_000;
+
+/**
+ * Sends error reports, at most a few a minute, each different error once. It drops a report the API refuses, with a
+ * 400 or a 429, and one that gets no answer: it never queues or retries. After a 429 it sends nothing until
+ * `Retry-After` has passed. Nothing it does throws or rejects.
+ */
+export class ClientErrorReporter {
+    readonly endpoint: string;
+    readonly #options: ClientErrorReporterOptions;
+    readonly #fetch: typeof globalThis.fetch;
+    readonly #now: Clock;
+    readonly #maxPerMinute: number;
+    readonly #remembered: number;
+    readonly #seen = new Set<string>();
+    readonly #sentAt: number[] = [];
+    #pausedUntil = 0;
+
+    constructor(options: ClientErrorReporterOptions) {
+        this.#options = options;
+        let base = options.baseUrl ?? '';
+        while (base.endsWith('/')) base = base.slice(0, -1);
+        this.endpoint = `${base}/api/client-errors`;
+        const f = options.fetch ?? globalThis.fetch;
+        // Called unbound, the browser's fetch throws "Illegal invocation".
+        this.#fetch = (input, init) => f(input, init);
+        this.#now = options.now ?? Date.now;
+        this.#maxPerMinute = options.maxPerMinute ?? 3;
+        this.#remembered = options.rememberedErrors ?? 50;
+    }
+
+    /** Reports an error, unless it was reported already, the cap is reached or the API asked for a pause. */
+    async report(error: unknown): Promise<ReportOutcome> {
+        try {
+            if (isIgnored(error)) return 'skipped';
+            const { client, appVersion } = this.#options;
+            const report = buildReport(error, client, appVersion, this.#options);
+            return await this.#send(report);
+        } catch {
+            return 'failed';
+        }
+    }
+
+    async #send(report: ClientErrorReport): Promise<ReportOutcome> {
+        const key = `${report.message}\n${report.stack ?? ''}`;
+        if (this.#seen.has(key)) return 'duplicate';
+
+        const now = this.#now();
+        if (now < this.#pausedUntil) return 'paused';
+        while (this.#sentAt.length > 0 && now - this.#sentAt[0]! >= minuteMs) this.#sentAt.shift();
+        if (this.#sentAt.length >= this.#maxPerMinute) return 'capped';
+
+        this.#remember(key);
+        this.#sentAt.push(now);
+
+        let response: Response;
+        try {
+            response = await this.#fetch(this.endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(report),
+                credentials: 'omit',
+                cache: 'no-store',
+                // Lets a report of an error during unload still go.
+                keepalive: true,
+            });
+        } catch {
+            return 'failed';
+        }
+        await response.body?.cancel().catch(() => {});
+
+        if (response.ok) return 'sent';
+        if (response.status === 429) this.#pausedUntil = this.#now() + retryAfterMs(response.headers.get('Retry-After'));
+        return 'refused';
+    }
+
+    #remember(key: string): void {
+        this.#seen.add(key);
+        if (this.#seen.size > this.#remembered) this.#seen.delete(this.#seen.values().next().value!);
+    }
+}
+
+/** A cancelled request isn't an error worth reporting. */
+function isIgnored(error: unknown): boolean {
+    try {
+        return (error instanceof Error || error instanceof DOMException) && error.name === 'AbortError';
+    } catch {
+        return false;
+    }
+}
+
+/** `Retry-After` in ms: delay seconds or an HTTP date. A minute when it is missing or can't be read. */
+export function retryAfterMs(value: string | null, now: number = Date.now()): number {
+    if (value === null) return minuteMs;
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+    const date = Date.parse(trimmed);
+    return Number.isNaN(date) ? minuteMs : Math.max(0, date - now);
+}
+
+/** The events a page or a service worker raises for an unhandled error. */
+export interface ErrorEventTarget {
+    addEventListener(type: 'error' | 'unhandledrejection', listener: (event: Event) => void): void;
+    removeEventListener(type: 'error' | 'unhandledrejection', listener: (event: Event) => void): void;
+}
+
+/**
+ * Reports a page's or a service worker's unhandled errors and rejections: `window` in a page, `self` in a service
+ * worker. Answers a function that stops it.
+ */
+export function installErrorReporting(target: ErrorEventTarget, reporter: ClientErrorReporter): () => void {
+    const onError = (event: Event) => {
+        try {
+            const e = event as ErrorEvent;
+            // Without `error`, as for a cross-origin script's "Script error.", only the message is known.
+            void reporter.report(e.error ?? (typeof e.message === 'string' && e.message ? e.message : 'Script error'));
+        } catch {
+            // Never throws into the app.
+        }
+    };
+    const onRejection = (event: Event) => {
+        try {
+            void reporter.report((event as PromiseRejectionEvent).reason);
+        } catch {
+            // Never throws into the app.
+        }
+    };
+    target.addEventListener('error', onError);
+    target.addEventListener('unhandledrejection', onRejection);
+    return () => {
+        target.removeEventListener('error', onError);
+        target.removeEventListener('unhandledrejection', onRejection);
+    };
+}
