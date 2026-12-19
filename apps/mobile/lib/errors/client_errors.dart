@@ -252,28 +252,36 @@ final class ClientErrorReporter {
           ..headers['Content-Type'] = 'application/json'
           ..body = jsonEncode(report.toJson());
 
-    final int status;
-    final String? retryAfterHeader;
+    final http.StreamedResponse response;
     try {
-      final response = await http.Response.fromStream(
-        await _client.send(request),
-      );
-      status = response.statusCode;
-      retryAfterHeader = response.headers['retry-after'];
+      response = await _client.send(request);
     } catch (_) {
+      deadline.cancel();
       return ReportOutcome.failed;
+    }
+
+    // The answer is in the status and headers, so a body that fails or stalls changes nothing.
+    final status = response.statusCode;
+    if (status == 429) _pause(response.headers['retry-after']);
+    try {
+      await response.stream.drain<void>();
+    } catch (_) {
+      // Nothing to read in it.
     } finally {
       deadline.cancel();
     }
 
-    if (status >= 200 && status < 300) return ReportOutcome.sent;
-    if (status == 429) {
-      // Reports in flight together may get different delays: keep the later end.
-      final at = _now();
-      final until = at.add(retryAfter(retryAfterHeader, at));
-      final current = _pausedUntil;
-      if (current == null || until.isAfter(current)) _pausedUntil = until;
-    }
-    return ReportOutcome.refused;
+    return status >= 200 && status < 300
+        ? ReportOutcome.sent
+        : ReportOutcome.refused;
+  }
+
+  /// Pauses for `Retry-After`. Reports in flight together may get different delays: the later end
+  /// is kept.
+  void _pause(String? retryAfterHeader) {
+    final at = _now();
+    final until = at.add(retryAfter(retryAfterHeader, at));
+    final current = _pausedUntil;
+    if (current == null || until.isAfter(current)) _pausedUntil = until;
   }
 }

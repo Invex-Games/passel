@@ -296,6 +296,25 @@ my secret note (package:passel/a.dart:1:1)
       );
     });
 
+    test('pauses after a 429 whose body fails', () async {
+      reporter();
+      final r = ClientErrorReporter(
+        client: MockClient.streaming(
+          (request, _) async => http.StreamedResponse(
+            Stream<List<int>>.error(http.ClientException('cut off')),
+            429,
+            headers: {'retry-after': '60'},
+          ),
+        ),
+        baseUri: Uri.parse('https://passel.link'),
+        appVersion: '1',
+        now: () => now,
+      );
+      expect(await r.report(StateError('x'), null), ReportOutcome.refused);
+      now = now.add(const Duration(seconds: 59));
+      expect(await r.report(ArgumentError(), null), ReportOutcome.paused);
+    });
+
     test('drops a report on a network failure and never throws', () async {
       final r = reporter();
       answer = (_) => throw http.ClientException('offline');
