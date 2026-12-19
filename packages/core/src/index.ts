@@ -6,6 +6,7 @@ export {
     ClientErrorReporter,
     fallbackAppVersion,
     installErrorReporting,
+    jsonParseMessage,
     maxMessageLength,
     maxStackLength,
     retryAfterMs,

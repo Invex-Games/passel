@@ -90,6 +90,14 @@ describe('the stub API', () => {
         expect((await post(fake, JSON.stringify({ ...base, message: 'x'.repeat(500), stack: 'y'.repeat(2000) }))).status).toBe(204);
     });
 
+    it('refuses a charset other than utf-8 wherever it is among the parameters', async () => {
+        const fake = new FakePassel();
+        const body = JSON.stringify(accepted[0]![1]);
+        expect((await post(fake, body, 'application/json; profile=test; charset=iso-8859-1')).status).toBe(415);
+        expect((await post(fake, body, 'application/json; profile=test; charset="UTF-8"')).status).toBe(204);
+        expect((await post(fake, body, 'application/json; charset=utf-8')).status).toBe(204);
+    });
+
     it('answers 429 with Retry-After past its limit', async () => {
         const fake = new FakePassel({ clientErrorsPerMinute: 1 });
         const body = JSON.stringify(accepted[0]![1]);
@@ -339,9 +347,21 @@ describe('scrub', () => {
             error = e;
         }
         const report = buildReport(error, 'web', '1');
-        expect(report.message).toMatch(/^SyntaxError: /);
-        expect(report.message).not.toContain('secret');
+        expect(report.message).toBe('SyntaxError: The text is not valid JSON');
+        expect(report.stack).toMatch(/^SyntaxError: The text is not valid JSON\n\s+at /);
         expect(report.stack ?? '').not.toContain('secret');
+
+        // Quotes no pattern pairs up: an embedded one, and a snippet the engine cut short.
+        const odd = new SyntaxError('Unexpected token \'s\', "say "my secret" now" is not valid JSON');
+        odd.stack = `SyntaxError: ${odd.message}\n    at parse (feed.ts:1:1)`;
+        expect(buildReport(odd, 'web', '1')).toMatchObject({
+            message: 'SyntaxError: The text is not valid JSON',
+            stack: 'SyntaxError: The text is not valid JSON\n    at parse (feed.ts:1:1)',
+        });
+        const firefox = new SyntaxError('JSON.parse: unexpected character "my secret"');
+        firefox.stack = 'parse@feed.ts:1:1';
+        expect(buildReport(firefox, 'web', '1').stack).toBe('parse@feed.ts:1:1');
+        expect(scrubbed('cut short: "my secret note that never')).toBe('cut short: "…"');
         expect(scrubbed('Unexpected token \'m\', "my secret "... is not valid JSON')).toBe('Unexpected token \'m\', "…"... is not valid JSON');
     });
 });

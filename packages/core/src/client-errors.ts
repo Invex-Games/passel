@@ -62,7 +62,10 @@ const namedSecret =
 const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
 // A double-quoted string, across lines and past escaped quotes. V8 quotes the text it couldn't parse (`"hello" is not
 // valid JSON`), which may be what the user sent; property names, which help, are in single quotes.
-const doubleQuoted = /"(?:[^"\\]|\\.)*"/g;
+// One that never closes, as when the text was cut, is dropped to the end.
+const doubleQuoted = /"(?:[^"\\]|\\.)*(?:"|$)/g;
+/** The message a JSON parse error is reported with: the engine's own quotes the text it couldn't parse. */
+export const jsonParseMessage = 'The text is not valid JSON';
 /** How much of a message or a stack is scrubbed: a few times the limit, so that scrubbing a huge one stays quick. */
 const scrubbedLength = 8_000;
 
@@ -178,10 +181,33 @@ export function buildReport(
         // A getter that throws: no stack.
     }
 
+    // A JSON parse error quotes what it couldn't parse, which may be what the user sent, in ways no pattern can be sure
+    // to catch (embedded quotes, a snippet cut short). So it is reported with a message of its own, and a stack that
+    // starts with the engine's message (V8's does) starts with that one instead.
+    if (isJsonParseError(error)) {
+        const generic = `SyntaxError: ${jsonParseMessage}`;
+        if (stack !== null) stack = stack.startsWith(message) ? generic + stack.slice(message.length) : stripFirstLine(stack, message);
+        message = generic;
+    }
+
     message = truncate(scrub(message.slice(0, scrubbedLength), options).trim(), maxMessageLength);
     if (message.trim() === '') message = 'Error';
     stack = stack === null ? null : truncate(scrub(stack.slice(0, scrubbedLength), options), maxStackLength);
     return { client, appVersion: toAppVersion(appVersion), message, stack };
+}
+
+function isJsonParseError(error: unknown): boolean {
+    try {
+        return error instanceof SyntaxError && typeof error.message === 'string' && /JSON/i.test(error.message);
+    } catch {
+        return false;
+    }
+}
+
+/** A stack that doesn't start with the message (Firefox's and Safari's are frames only) loses nothing. */
+function stripFirstLine(stack: string, message: string): string {
+    const firstLine = stack.split('\n', 1)[0]!;
+    return firstLine.includes(message.slice(message.indexOf(': ') + 2)) ? stack.slice(firstLine.length + 1) : stack;
 }
 
 function describe(error: unknown): string {

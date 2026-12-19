@@ -271,8 +271,12 @@ export class FakePassel {
             this.#clientErrorTimes.push(now);
         }
 
-        const type = /^\s*([^;\s]+)\s*(?:;\s*charset\s*=\s*"?([^";\s]+)"?)?/i.exec(request.headers.get('Content-Type') ?? '');
-        if (!type || type[1]!.toLowerCase() !== 'application/json' || (type[2] && type[2].toLowerCase() !== 'utf-8'))
+        // As the API: application/json, and a charset, wherever it is among the parameters, of utf-8 only.
+        const [mediaType = '', ...parameters] = (request.headers.get('Content-Type') ?? '').split(';').map((p) => p.trim());
+        const charsets = parameters
+            .map((p) => /^charset\s*=\s*"?([^"]*)"?$/i.exec(p)?.[1])
+            .filter((c): c is string => c !== undefined);
+        if (mediaType.toLowerCase() !== 'application/json' || charsets.some((c) => c.toLowerCase() !== 'utf-8'))
             return problem(415, 'Unsupported Media Type');
 
         const bytes = new Uint8Array(await request.arrayBuffer());
