@@ -24,8 +24,12 @@ RUN npm ci --workspace @passel/web --include-workspace-root --no-audit --no-fund
 COPY packages/ packages/
 COPY apps/web/ apps/web/
 
+# The image's version, which the app's error reports carry (PASSEL_VERSION, read by apps/web/vite.config.ts). Declared
+# after the install and the copies, so a new version doesn't invalidate their layers
+ARG VERSION=0.0.0-local
+
 # The same build as BuildWeb's, type checks included
-RUN npm run build --workspace @passel/web
+RUN PASSEL_VERSION="$VERSION" npm run build --workspace @passel/web
 
 FROM caddy:2-alpine
 
