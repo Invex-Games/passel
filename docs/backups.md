@@ -15,7 +15,7 @@ Every night the server backs up Passel's database and files with **restic** to *
 | Piece | What it is | Where it comes from |
 |-|-|-|
 | `/usr/local/bin/passel-backup` | The backup and the restore, in one root-only script | [`deploy/server/passel-backup`](https://github.com/Invex-Games/passel/blob/main/deploy/server/passel-backup), put there by `install.sh` |
-| `passel-backup.timer` | A systemd timer: every night at about 03:30 server time (up to 20 minutes later, at random), and at the next boot after a night the server was off | `deploy/server/passel-backup.timer` and `.service`, installed and enabled by `install.sh` |
+| `passel-backup.timer` | A systemd timer: every night at about 03:30 server time (up to 20 minutes later, at random), and at the next boot after a night the server was off. The timer uses the server's local time, but `passel-backup snapshots` prints restic's times in UTC, so a snapshot's time can differ from the schedule by the server's offset from UTC | `deploy/server/passel-backup.timer` and `.service`, installed and enabled by `install.sh` |
 | `/opt/passel/backup.env` | The backup's settings and secrets, root's with mode 600 | Created by `install.sh` from `backup.env.example`, filled in by the owner |
 | `/var/lib/passel-backup` | restic's cache, the last run's log, and the database saved before a production restore | Made by the script, root only |
 | `restic/restic:0.20.0` | restic, run in its official image, pinned by tag and digest, so the server needs only Docker, curl and flock | Pulled by Docker on the first run |
@@ -96,7 +96,7 @@ After this change is merged, on the server, with the values from step 9 of the [
 | When the timer runs next, and ran last | `systemctl list-timers passel-backup.timer` |
 | The runs' output | `journalctl -u passel-backup` |
 | The last run's log | `sudo cat /var/lib/passel-backup/last-run.log` |
-| The snapshots | `sudo passel-backup snapshots` |
+| The snapshots (restic prints their times in UTC, not the server's local time) | `sudo passel-backup snapshots` |
 | A backup now | `sudo systemctl start passel-backup` |
 
 ## Restoring
