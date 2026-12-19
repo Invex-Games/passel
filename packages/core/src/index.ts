@@ -2,6 +2,25 @@
 
 export { ApiClient, ApiError, defaultDevUser, isValidDevUser, type ApiClientOptions } from './api.ts';
 export {
+    buildReport,
+    ClientErrorReporter,
+    fallbackAppVersion,
+    installErrorReporting,
+    maxMessageLength,
+    maxStackLength,
+    retryAfterMs,
+    maxFrames,
+    stackFrames,
+    toAppVersion,
+    truncate,
+    type ClientErrorReport,
+    type ClientErrorReporterOptions,
+    type ClientKind,
+    type ErrorEventTarget,
+    type ReportOutcome,
+    type ReportOptions,
+} from './client-errors.ts';
+export {
     EventStream,
     defaultRetryMs,
     idleTimeoutMs,

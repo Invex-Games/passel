@@ -1,7 +1,8 @@
 // An in-memory Passel API that follows docs/api: the development sign-in, the feed with keyset paging, sends and
-// deletes, and the event stream. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, the event stream, and the client error reports. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
+import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
 import type { Item } from '../src/types.ts';
 
 /**
@@ -20,6 +21,8 @@ export interface FakePasselOptions {
     readonly pingMs?: number;
     /** Adds CORS headers, for previewing a client outside its own origin. The real API sends none. */
     readonly cors?: boolean;
+    /** Error reports taken a minute, from everyone, before a 429; 0 (the default) takes every one. */
+    readonly clientErrorsPerMinute?: number;
 }
 
 /** An item to store: an item's own properties, with the id and time made up when left out. */
@@ -84,6 +87,14 @@ export class FakePassel {
 
     /** Every request the fake received, in order, as `METHOD /path?query`. */
     readonly requests: string[] = [];
+
+    /** The error reports the fake took, in order. */
+    readonly clientErrors: ClientErrorReport[] = [];
+
+    /** Called with each error report the fake takes; the stub API prints them. */
+    onClientError: ((report: ClientErrorReport) => void) | null = null;
+
+    #clientErrorTimes: number[] = [];
 
     constructor(options: FakePasselOptions = {}) {
         this.#options = options;
@@ -161,6 +172,8 @@ export class FakePassel {
     async #handle(request: Request, url: URL): Promise<Response> {
         if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
         if (!url.pathname.startsWith('/api/')) return problem(404, 'Not Found');
+        // Anonymous: an Authorization header is ignored, and no user is made.
+        if (url.pathname === '/api/client-errors' && request.method === 'POST') return this.#clientError(request);
 
         const auth = devUserPattern.exec(request.headers.get('Authorization') ?? '');
         if (!auth) return new Response(null, { status: 401 });
@@ -243,6 +256,68 @@ export class FakePassel {
         user.items.unshift({ seq: ++this.#seq, item });
         this.emit(user.name, 'item-created', item);
         return json(201, item, { Location: `/api/items/${item.id}` });
+    }
+
+    /** As the API: 429 before the body is read, 415, 413, 400 for a body it can't read, then the field rules. */
+    async #clientError(request: Request): Promise<Response> {
+        const limit = this.#options.clientErrorsPerMinute ?? 0;
+        if (limit > 0) {
+            const now = Date.now();
+            this.#clientErrorTimes = this.#clientErrorTimes.filter((t) => now - t < 60_000);
+            if (this.#clientErrorTimes.length >= limit) {
+                const wait = Math.max(1, Math.ceil((60_000 - (now - this.#clientErrorTimes[0]!)) / 1000));
+                return json(429, { title: 'Too Many Requests', status: 429 }, { 'Retry-After': String(wait) });
+            }
+            this.#clientErrorTimes.push(now);
+        }
+
+        // As the API: application/json, and a charset, wherever it is among the parameters, of utf-8 only.
+        const [mediaType = '', ...parameters] = (request.headers.get('Content-Type') ?? '').split(';').map((p) => p.trim());
+        const charsets = parameters
+            .map((p) => /^charset\s*=\s*"?([^"]*)"?$/i.exec(p)?.[1])
+            .filter((c): c is string => c !== undefined);
+        if (mediaType.toLowerCase() !== 'application/json' || charsets.some((c) => c.toLowerCase() !== 'utf-8'))
+            return problem(415, 'Unsupported Media Type');
+
+        const unreadable = () => problem(400, 'The request body could not be read.');
+        let bytes: Uint8Array;
+        try {
+            bytes = new Uint8Array(await request.arrayBuffer());
+        } catch {
+            return unreadable();
+        }
+        if (bytes.length > 16 * 1024) return problem(413, 'Content Too Large');
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        } catch {
+            return unreadable();
+        }
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return unreadable();
+        const body = parsed as Record<string, unknown>;
+        const fields = ['client', 'appVersion', 'message', 'stack'];
+        for (const [name, value] of Object.entries(body)) {
+            if (!fields.includes(name)) return unreadable();
+            if (value !== null && typeof value !== 'string') return unreadable();
+        }
+
+        const { client, appVersion, message, stack } = body as Record<string, string | null | undefined>;
+        const errors: Record<string, string[]> = {};
+        if (client !== 'web' && client !== 'extension' && client !== 'android')
+            errors.client = ['The client must be web, extension or android.'];
+        if (typeof appVersion !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/.test(appVersion))
+            errors.appVersion = ['The app version must be 1 to 32 letters, digits and . + _ -, starting with a letter or digit.'];
+        if (typeof message !== 'string' || isWhitespaceOnly(message))
+            errors.message = ['The message must not be empty or whitespace only.'];
+        else if (message.length > 500) errors.message = ['The message must be at most 500 characters.'];
+        if (typeof stack === 'string' && stack.length > 2000) errors.stack = ['The stack must be at most 2,000 characters.'];
+        if (Object.keys(errors).length > 0) return problem(400, 'One or more validation errors occurred.', errors);
+
+        const report: ClientErrorReport = { client: client as ClientKind, appVersion: appVersion!, message: message!, stack: stack ?? null };
+        this.clientErrors.push(report);
+        this.onClientError?.(report);
+        return new Response(null, { status: 204 });
     }
 
     #events(user: UserRecord, signal: AbortSignal): Response {

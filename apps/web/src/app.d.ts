@@ -3,6 +3,9 @@
 
 declare global {
     namespace App {}
+
+    /** The app's version, from PASSEL_VERSION at build time (see vite.config.ts). */
+    const __PASSEL_VERSION__: string;
 }
 
 interface ImportMetaEnv {

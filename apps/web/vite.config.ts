@@ -2,12 +2,16 @@ import adapter from '@sveltejs/adapter-static';
 import tailwindcss from '@tailwindcss/vite';
 import { withPwa } from '@vite-pwa/sveltekit';
 import { defineConfig, loadEnv } from 'vite';
-import { apiProxyTarget } from './src/lib/dev-config.ts';
+import { apiProxyTarget, appVersion } from './src/lib/dev-config.ts';
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), 'PASSEL_');
 
     return {
+        define: {
+            // The version error reports carry: PASSEL_VERSION when the build sets it, otherwise the package's.
+            __PASSEL_VERSION__: JSON.stringify(appVersion(env.PASSEL_VERSION, process.env.npm_package_version)),
+        },
         plugins: [
             tailwindcss(),
             withPwa(
