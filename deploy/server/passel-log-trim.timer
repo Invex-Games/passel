@@ -1,0 +1,13 @@
+# /etc/systemd/system/passel-log-trim.timer, installed and enabled by install.sh (docs/monitoring.md#log-retention).
+# Every hour; after a time the server was off, at the next boot. passel-log-trim allows 13 days, so the hour between
+# runs keeps every line inside 14.
+[Unit]
+Description=Passel's log trim, every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

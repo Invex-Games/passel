@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# passel-log-trim: keeps Docker's logs of Passel's containers within the 14 days the privacy policy states for server
+# logs and error reports (docs/monitoring.md#log-retention). install.sh installs it as /usr/local/bin/passel-log-trim,
+# and passel-log-trim.timer runs it as root every hour.
+#
+# Docker's json-file driver rotates by size only. On a quiet server a 10 MB file can take months to fill, so its lines
+# would outlive the 14 days that Loki keeps. Docker can't rotate by age, so this does it: for every container of the
+# compose projects passel and passel-monitoring, running or not, it reads the first line of each of its log files, the
+# oldest, and when that line is more than 13 days old it removes the file, or empties it if it is the one Docker is
+# writing. A day under 14, so that a line lives at most 13 days and an hour, plus any time the server was off.
+#
+# Emptying the file Docker is writing drops its younger lines too. They are in Loki, except PostgreSQL's, which aren't
+# shipped: "docker logs" shows between none and 13 days of them. Docker appends to the file, so it carries on writing
+# at its new end, and it rotates as before.
+#
+# It prints one logfmt line for each file it changes, and one at the end, to the journal (identifier passel-log-trim):
+#
+#   trim service=postgres file=1f0c...-json.log.2 action=removed oldest=2026-11-30T03:12:09
+#   trim service=api file=8a7b...-json.log action=emptied oldest=2026-12-01T00:00:01
+#   trim containers=9 removed=1 emptied=1
+#
+# It exits 0 unless it can't run at all: without docker, or when docker ps fails. For tests: PASSEL_LOG_TRIM_PROJECTS
+# names the compose projects, and PASSEL_LOG_TRIM_NOW, in seconds since the epoch, stands in for the time.
+set -euo pipefail
+
+readonly MAX_AGE_DAYS=13
+read -r -a PROJECTS <<<"${PASSEL_LOG_TRIM_PROJECTS:-passel passel-monitoring}"
+readonly PROJECTS
+
+removed=0
+emptied=0
+
+# Docker writes times in UTC with a Z, so the first 19 characters compare as strings
+cutoff_time() {
+    local now=${PASSEL_LOG_TRIM_NOW:-$(date -u +%s)}
+    date -u -d "@$((now - MAX_AGE_DAYS * 86400))" +%Y-%m-%dT%H:%M:%S
+}
+
+# The time of a json-file log's first line, to the second, or nothing when the file is empty or its first line isn't
+# one of Docker's. Docker writes "time" after "attrs", but either order is read. A quote in the line's own text is
+# escaped, so a "time" in the text has a backslash before its quote, and doesn't match
+oldest_time() {
+    local file=$1 line=
+    if [[ $file == *.gz ]]; then
+        line=$(gzip -dc -- "$file" 2>/dev/null | head -n 1) || true
+    else
+        IFS= read -r line <"$file" || true
+    fi
+
+    if [[ $line =~ (^|[^\\])\"time\":\"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})[^\"]*\"[,}] ]]; then
+        printf '%s' "${BASH_REMATCH[2]}"
+    fi
+}
+
+# One log file: removed when it is a rotated one, emptied when it is the one Docker is writing
+trim_file() {
+    local service=$1 file=$2 cutoff=$3 oldest
+    [[ -f $file && -s $file ]] || return 0
+
+    oldest=$(oldest_time "$file")
+    if [[ -z $oldest ]]; then
+        printf 'trim service=%s file=%s error="not a json-file log"\n' "$service" "${file##*/}"
+        return 0
+    fi
+    [[ $oldest < $cutoff ]] || return 0
+
+    if [[ $file == *-json.log ]]; then
+        : >"$file"
+        emptied=$((emptied + 1))
+        printf 'trim service=%s file=%s action=emptied oldest=%s\n' "$service" "${file##*/}" "$oldest"
+    else
+        rm -f -- "$file"
+        removed=$((removed + 1))
+        printf 'trim service=%s file=%s action=removed oldest=%s\n' "$service" "${file##*/}" "$oldest"
+    fi
+}
+
+main() {
+    local cutoff project ids id driver service path rotated containers=0
+    command -v docker >/dev/null || {
+        echo "trim error=\"docker is not installed\""
+        exit 1
+    }
+    cutoff=$(cutoff_time)
+
+    for project in "${PROJECTS[@]}"; do
+        # Without the list nothing is trimmed, so the run fails, and systemctl shows it
+        if ! ids=$(docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project=$project"); then
+            echo "trim error=\"docker ps failed for the project $project\""
+            exit 1
+        fi
+
+        for id in $ids; do
+            IFS='|' read -r driver service path < <(docker inspect --format \
+                '{{.HostConfig.LogConfig.Type}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.LogPath}}' \
+                "$id" 2>/dev/null || true) || continue
+            # A container removed since the list, or one whose driver keeps no file this reads
+            [[ $driver == json-file && $path == /* ]] || continue
+            containers=$((containers + 1))
+
+            trim_file "$service" "$path" "$cutoff"
+            for rotated in "$path".*; do
+                if [[ $rotated =~ \.[0-9]+(\.gz)?$ ]]; then
+                    trim_file "$service" "$rotated" "$cutoff"
+                fi
+            done
+        done
+    done
+
+    printf 'trim containers=%s removed=%s emptied=%s\n' "$containers" "$removed" "$emptied"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

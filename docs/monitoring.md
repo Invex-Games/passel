@@ -4,7 +4,7 @@ Passel's logs go to **Loki** on the server, and **Grafana** alerts on them ([001
 
 | | |
 |-|-|
-| Log retention | 14 days in Loki, the period the privacy policy states for server logs and error reports. Loki's compactor deletes older lines |
+| Log retention | 14 days, the period the privacy policy states for server logs and error reports: Loki's compactor deletes older lines, and `passel-log-trim` keeps Docker's own copies of Passel's container logs to the same period ([Log retention](#log-retention)) |
 | What is logged | Passel's containers, and the journal lines of `passel-probe`, `passel-backup` and `passel-deploy-gate`. Never another stack's containers or another unit's lines: Alloy drops them before Loki |
 | Alerts | Grafana, to a Telegram chat. UptimeRobot, by email. Healthchecks.io, for the backup |
 | Reached at | Grafana on the server's loopback address, port 3300, over the tailnet. Loki has no port outside Docker |
@@ -19,6 +19,7 @@ Passel's logs go to **Loki** on the server, and **Grafana** alerts on them ([001
 | `grafana` | `grafana/grafana:13.3.3`. The Loki data source, the alert rules and the Telegram contact point, all provisioned from files | `grafana/provisioning/` |
 | `/opt/passel/monitoring.env` | Grafana's admin password and the Telegram bot's token and chat, root's with mode 600 | Created by `install.sh` from `monitoring.env.example`, filled in by the owner |
 | `/usr/local/bin/passel-monitoring` | Starts, upgrades and inspects the stack | `deploy/server/passel-monitoring`, put there by `install.sh` |
+| `/usr/local/bin/passel-log-trim` and `passel-log-trim.timer` | Every hour, as root: removes or empties Docker's log files of Passel's containers once their oldest line is 13 days old ([Log retention](#log-retention)) | `deploy/server/`, put there and enabled by `install.sh` |
 | `/usr/local/bin/passel-probe` and `passel-probe.timer` | Every minute, as root: the health of the `api`, `web` and `postgres` containers, how full the disks are, and the days left on the certificate `passel.link` serves, as lines in the journal | `deploy/server/`, put there and enabled by `install.sh` |
 
 Every image is pinned by tag and digest, and every container carries the labels that keep Watchtower, What's Up Docker and Diun away.
@@ -72,6 +73,29 @@ The clients' error reports (`POST /api/client-errors`, [the contract](api/README
 A report has no other property, and the line holds no header, credential or client address: the endpoint rate limits by address in memory only. The fields' limits keep the largest report's line at about 15 KB, under the 16 KB at which Docker splits a line. The clients keep what the user sent out of the message and the stack.
 
 Before any line reaches Loki, from a container or the journal, Alloy replaces the whole query string of any Azure Storage URL (`*.core.windows.net`) and the value of any `sig=` (in a query string or on its own, plain or JSON-escaped) with `REDACTED`. The backup reaches Azure with a SAS token in the URL, so a restic error that printed that URL would otherwise keep the token in Loki for 14 days.
+
+## Log retention
+
+The privacy policy keeps server logs and error reports for 14 days. These are the places Passel's own setup writes logs, and how long each keeps them:
+
+| Where | Kept | What it holds |
+|-|-|-|
+| Loki | 14 days: its compactor deletes older lines | The lines below that Alloy ships |
+| Docker's json-file logs of the `passel` and `passel-monitoring` containers, in Docker's `containers` directory | At most 13 days and an hour: `passel-log-trim` | Everything the containers print: the API's request lines and its errors, the error reports clients send once the API takes them, PostgreSQL's errors, which can quote a row's values, and the web app's Caddy's errors, which name the client's address |
+| The journal: `passel-probe`, `passel-backup`, `passel-deploy-gate` and `passel-log-trim` | As the server's journald is set: by size, unless the owner sets `MaxRetentionSec` | The containers' health, the disks, the certificate's days, the backup's output and row counts, releases, and the CI runner's tailnet address. Nothing about a user |
+| `/opt/passel/deploy.log` and `releases.log` | Never trimmed | The gate's lines, as in the journal |
+| `/var/lib/passel-backup/last-run.log` | Replaced every night | The last backup's output |
+
+Docker's json-file driver rotates by size only (`max-size` and `max-file` in the compose files), and can't rotate by age. On a quiet server a 10 MB file can take months to fill, so without the trim its lines would outlive Loki's. `passel-log-trim` runs every hour from `passel-log-trim.timer`, as root. For every container of the two projects, running or stopped, it reads the first line of each of its log files, which is the oldest, and once that line is more than 13 days old it removes the file, or empties it if it is the one Docker is writing. Docker appends to that file, so it carries on writing at its new start, and rotates as before. The day's margin covers the hour between runs; after the server has been off, the timer runs at the next boot.
+
+Emptying a file drops its younger lines too. They are in Loki, except PostgreSQL's, which aren't shipped: `docker logs passel-postgres-1` shows between none and 13 days of them.
+
+It prints a line to the journal for each file it changes, and a count at the end: `journalctl -t passel-log-trim`. `sudo passel-log-trim` runs it now.
+
+Outside the repository, two more hold Passel's logs:
+
+- **The owner's Caddy.** Passel's site block turns on no access log. But Caddy's error log records every 5xx, such as a 502 while the API is down, with the client's address, the full URL and its headers, at the error level, in the Caddy container's own log, which the owner's logging options keep. A `handle_errors` in Passel's block would hide those lines, but for every site on that Caddy, so Passel's block doesn't add one: the owner's logging keeps them within 14 days, or turns that logger off.
+- **GitHub Actions.** A failed deploy prints the last 100 lines of `db-migrate`, the API and the web app into the job's log, and GitHub keeps it as long as the repository's log retention says.
 
 ## The alerts
 
@@ -160,7 +184,7 @@ After this change is merged, on the server:
 
 ## What the tests cover
 
-`TestDeploy` lints `passel-monitoring` and `passel-probe` with shellcheck, validates `deploy/monitoring/compose.yaml`, and runs `deploy/test/monitoring-tests.sh`, which starts the stack on the local Docker as the project `passel-monitoring-test` and checks:
+`TestDeploy` lints `passel-monitoring`, `passel-probe` and `passel-log-trim` with shellcheck, runs `deploy/test/log-trim-tests.sh` (the trim's rules on made-up log files, then on a real container that writes into small rotating files: Docker keeps writing, rotating and reading them after a trim), validates `deploy/monitoring/compose.yaml`, and runs `deploy/test/monitoring-tests.sh`, which starts the stack on the local Docker as the project `passel-monitoring-test` and checks:
 
 - Loki's and Alloy's configurations validate;
 - Loki has retention on, at 14 days;

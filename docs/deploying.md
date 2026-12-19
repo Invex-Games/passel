@@ -14,7 +14,7 @@ The first deploy is the skeleton ([0016](decisions/0016-milestone-3-deploy.md)):
 | `/usr/local/bin/passel-deploy-gate` | The only command CI's deploy key can run | `deploy/server/passel-deploy-gate`, put there by `install.sh` |
 | The `passel-edge` Docker network | How the server's Caddy reaches the API (`passel-api:8080`) and the web app (`passel-web:8080`) | `install.sh` creates it; the owner's Caddy joins it |
 | `/usr/local/bin/passel-backup` and `passel-backup.timer` | The nightly backup to Azure Blob Storage, and the restore ([Backups and restore](backups.md)) | `deploy/server/`, put there and enabled by `install.sh` |
-| `/opt/passel/monitoring`, `passel-monitoring` and `passel-probe.timer` | Loki, Alloy and Grafana in a compose project of their own, which no deploy touches, and the probe that checks the containers, the disks and the certificate every minute ([Monitoring](monitoring.md)) | `deploy/monitoring/` and `deploy/server/`, put there by `install.sh`; started by the owner |
+| `/opt/passel/monitoring`, `passel-monitoring`, `passel-probe.timer` and `passel-log-trim.timer` | Loki, Alloy and Grafana in a compose project of their own, which no deploy touches, the probe that checks the containers, the disks and the certificate every minute, and the hourly trim that keeps Docker's logs of Passel's containers within 14 days ([Monitoring](monitoring.md)) | `deploy/monitoring/` and `deploy/server/`, put there by `install.sh`; started by the owner |
 | The `passel.link` site block | TLS, HSTS and the security headers, `/api/*` to the API and everything else to the web app | [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy), pasted into the owner's Caddyfile |
 
 The web app's container, not the owner's Caddy, serves the static files. Its Caddyfile sends `/privacy` and `/terms` to their prerendered pages (`try_files {path} {path}.html`), answers a missing asset with 404, and falls back to the app shell for every other path. So a release is two images, and a rollback restores both together, pages included.
@@ -121,7 +121,7 @@ A rollback starts the previous release's two images on the current database, wit
 | Every request the gate received, refused or not | `journalctl -t passel-deploy-gate` |
 | What the gate did, as root | `sudo cat /opt/passel/deploy.log` |
 | Every release that went live | `sudo cat /opt/passel/releases.log` |
-| A service's logs | `sudo docker logs --tail 200 passel-api-1` (or `passel-web-1`, `passel-postgres-1`), or the last 14 days in Grafana ([Monitoring](monitoring.md#where-to-look)) |
+| A service's logs | `sudo docker logs --tail 200 passel-api-1` (or `passel-web-1`, `passel-postgres-1`), at most 13 days of them ([Log retention](monitoring.md#log-retention)), or the last 14 days in Grafana ([Monitoring](monitoring.md#where-to-look)) |
 
 Compose by hand, for anything else, always with both env files:
 

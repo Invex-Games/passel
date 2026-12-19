@@ -11,7 +11,9 @@
 # timer that runs it every night, which it enables, and /opt/passel/backup.env from backup.env.example when there is
 # none (docs/backups.md). It installs the monitoring (docs/monitoring.md): its compose project in /opt/passel/monitoring,
 # /usr/local/bin/passel-monitoring that starts it, and /usr/local/bin/passel-probe with the timer that runs it every
-# minute, which it enables, and /opt/passel/monitoring.env from monitoring.env.example when there is none. It never
+# minute, which it enables, and /opt/passel/monitoring.env from monitoring.env.example when there is none. It installs
+# /usr/local/bin/passel-log-trim with the timer that runs it every hour, which it enables, so Docker's logs of Passel's
+# containers are kept no longer than 14 days (docs/monitoring.md#log-retention). It never
 # changes an existing .env, backup.env or monitoring.env, starts no container and deploys nothing. Running it again
 # changes only the files that changed.
 set -euo pipefail
@@ -38,7 +40,7 @@ monitoring_files=(compose.yaml loki.yaml config.alloy grafana/provisioning/datas
 
 for file in passel-deploy-gate sudoers compose.yaml db-roles.sh env.example passel-backup passel-backup.service \
     passel-backup.timer backup.env.example passel-monitoring passel-probe passel-probe.service passel-probe.timer \
-    monitoring.env.example; do
+    monitoring.env.example passel-log-trim passel-log-trim.service passel-log-trim.timer; do
     [[ -f $source_dir/$file ]] || die "$source_dir/$file is missing; run it from a checkout of the repository"
 done
 [[ -f $roles_sql ]] || die "$roles_sql is missing; run it from a checkout of the repository"
@@ -125,6 +127,14 @@ install -o root -g root -m 0644 "$source_dir/passel-probe.timer" /etc/systemd/sy
 systemctl daemon-reload
 systemctl enable --now passel-probe.timer
 echo "Installed /usr/local/bin/passel-monitoring and /usr/local/bin/passel-probe, and enabled passel-probe.timer"
+
+# The log trim, every hour: Docker rotates its logs by size only, and the privacy policy keeps server logs 14 days
+install -o root -g root -m 0755 "$source_dir/passel-log-trim" /usr/local/bin/passel-log-trim
+install -o root -g root -m 0644 "$source_dir/passel-log-trim.service" /etc/systemd/system/passel-log-trim.service
+install -o root -g root -m 0644 "$source_dir/passel-log-trim.timer" /etc/systemd/system/passel-log-trim.timer
+systemctl daemon-reload
+systemctl enable --now passel-log-trim.timer
+echo "Installed /usr/local/bin/passel-log-trim, and enabled passel-log-trim.timer"
 
 if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
     docker network create "$NETWORK" >/dev/null
