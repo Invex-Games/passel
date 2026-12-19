@@ -116,12 +116,19 @@ wait_for_lines() {
     if [[ $got -ge $want ]]; then ok "$name"; else not_ok "$name: $got lines, wanted $want"; fi
 }
 
-# Pushes lines to Loki as passel-probe's journal lines, from inside the stack's internal network
+# The time in seconds on the clock the stack runs on, which Grafana evaluates by. On Docker Desktop that is a VM's
+# clock, which can be apart from this machine's
+stack_now() {
+    docker run --rm "$ALPINE_IMAGE" date +%s | tr -d '\r'
+}
+
+# Pushes lines to Loki as passel-probe's journal lines, in one request, from inside the stack's internal network. Each
+# argument is a line's time in nanoseconds, a space and the line
 push_probe_lines() {
-    local at=$1 body
-    shift
-    body=$(printf '%s\n' "$@" | jq -R -s -c --arg at "$at" \
-        '{streams: [{stream: {job: "journal", identifier: "passel-probe"}, values: [split("\n")[] | select(. != "") | [$at, .]]}]}' |
+    local body
+    body=$(printf '%s\n' "$@" | jq -R -s -c \
+        '{streams: [{stream: {job: "journal", identifier: "passel-probe"},
+            values: [split("\n")[] | select(. != "") | capture("^(?<at>[0-9]+) (?<line>.*)$") | [.at, .line]]}]}' |
         tr -d '\r')
     docker run --rm --network "${PROJECT}_logs" "$CURL_IMAGE" --silent --show-error --fail \
         --header 'Content-Type: application/json' --data "$body" http://loki:3100/loki/api/v1/push
@@ -271,39 +278,48 @@ check "the probe reports a site it can't reach without days left" \
 # A certificate about to expire, as the probe reports one
 probe_output+=$'\ncheck=certificate host=passel.link days_left=3'
 
-now=$(date +%s)
+now=$(stack_now)
 mapfile -t probe_lines <<<"$probe_output"
-# A disk and a certificate that were bad a minute ago and are fine now: the rules read the latest value, not the
-# worst in the window, so neither may alert
-push_probe_lines "$((now - 60))000000000" "${probe_lines[@]}" \
-    "check=disk path=/pmt-recovered used_percent=97 available_kb=10" \
-    "check=certificate host=renewed.example days_left=2"
-push_probe_lines "${now}000000000" "${probe_lines[@]}" \
-    "check=disk path=/pmt-recovered used_percent=40 available_kb=900" \
-    "check=certificate host=renewed.example days_left=89"
-
-# Grafana evaluates every minute: the rules with no "for" fire, the unhealthy one is pending first
-states() {
-    grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r' |
-        jq -r '.data.groups[] | select(.name == "passel") | .rules[] | "\(.name)=\(.state)"'
+# Two rounds of the probe, a minute apart, as one push: an evaluation sees both or neither. In them, a disk and a
+# certificate that were bad a minute ago and are fine now: the rules read the latest value, not the worst in the
+# window, so neither may alert
+probe_round() {
+    local at=$1 line
+    shift
+    for line in "${probe_lines[@]}" "$@"; do printf '%s %s\n' "$at" "$line"; done
 }
-want_firing=("Passel API 5xx responses" "Passel API error logged" "Passel client errors spike")
-want_active=("Passel container unhealthy" "Passel certificate expiring")
+mapfile -t pushed < <(
+    probe_round "$((now - 60))000000000" \
+        "check=disk path=/pmt-recovered used_percent=97 available_kb=10" \
+        "check=certificate host=renewed.example days_left=2"
+    probe_round "${now}000000000" \
+        "check=disk path=/pmt-recovered used_percent=40 available_kb=900" \
+        "check=certificate host=renewed.example days_left=89"
+)
+push_probe_lines "${pushed[@]}"
+
+# Grafana evaluates every minute, at a tick it then queries Loki for, spread over the next few seconds. Every
+# assertion below reads one evaluation whose tick came after the push, so it saw every line above: the rules with no
+# "for" fire, the ones with a "for" are pending, and the silence rule is quiet. Earlier evaluations, before the lines
+# arrived, leave instances in states such as "Normal (NoData)", with none of the rule's labels
+evaluated_after=$(($(stack_now) + 1))
+evaluated=false
 for _ in $(seq 1 50); do
-    current=$(states)
-    done_waiting=true
-    for rule in "${want_firing[@]}"; do
-        grep -qx "$rule=firing" <<<"$current" || done_waiting=false
-    done
-    for rule in "${want_active[@]}"; do
-        grep -qE "^$rule=(pending|firing)$" <<<"$current" || done_waiting=false
-    done
-    # It may have gone pending on an evaluation before the probe's lines arrived: wait for the next
-    grep -qx "Passel monitoring silent=inactive" <<<"$current" || done_waiting=false
-    [[ $done_waiting == true ]] && break
+    snapshot=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r')
+    if jq -e --argjson after "$evaluated_after" \
+        '[.data.groups[] | select(.name == "passel") | .rules[].lastEvaluation | sub("\\.[0-9]+"; "") |
+            if startswith("0001-") then 0 else fromdateiso8601 end] | length > 0 and all(. >= $after)' \
+        <<<"$snapshot" >/dev/null; then
+        evaluated=true
+        break
+    fi
     sleep 5
 done
+[[ $evaluated == true ]] || not_ok "Grafana evaluates every rule after the probe's lines reach Loki"
+current=$(jq -r '.data.groups[] | select(.name == "passel") | .rules[] | "\(.name)=\(.state)"' <<<"$snapshot")
 echo "$current"
+want_firing=("Passel API 5xx responses" "Passel API error logged" "Passel client errors spike")
+want_active=("Passel container unhealthy" "Passel certificate expiring")
 for rule in "${want_firing[@]}"; do
     check "the rule '$rule' fires" grep -qx "$rule=firing" <<<"$current"
 done
@@ -311,18 +327,19 @@ for rule in "${want_active[@]}"; do
     check "the rule '$rule' goes off" grep -qE "^$rule=(pending|firing)$" <<<"$current"
 done
 check "the rule 'Passel monitoring silent' stays quiet" grep -qx "Passel monitoring silent=inactive" <<<"$current"
-instances=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r')
-check_jq "a disk that recovered doesn't alert" "$instances" \
-    '[.data.groups[].rules[].alerts[]? | select(.labels.path == "/pmt-recovered" and .state != "Normal")] | length == 0'
-check_jq "a renewed certificate doesn't alert" "$instances" \
-    '[.data.groups[].rules[].alerts[]? | select(.labels.host == "renewed.example" and .state != "Normal")] | length == 0'
-check_jq "the expiring certificate alerts by its host" "$instances" \
-    'any(.data.groups[].rules[].alerts[]?; .labels.host == "passel.link" and .state != "Normal")'
+# An instance is quiet in any Normal state: "Normal", or "Normal (NoData)" and the like
+active='def active: .state | startswith("Normal") | not;'
+check_jq "a disk that recovered doesn't alert" "$snapshot" "$active"'
+    [.data.groups[].rules[].alerts[]? | select(.labels.path == "/pmt-recovered" and active)] | length == 0'
+check_jq "a renewed certificate doesn't alert" "$snapshot" "$active"'
+    [.data.groups[].rules[].alerts[]? | select(.labels.host == "renewed.example" and active)] | length == 0'
+check_jq "the expiring certificate alerts by its host" "$snapshot" "$active"'
+    any(.data.groups[].rules[].alerts[]?; .labels.host == "passel.link" and active)'
 # Ten from the web app, one from the extension and three from Android: the rule counts by client
-check_jq "ten client errors from one client alert for that client only" "$instances" \
-    '[.data.groups[].rules[] | select(.name == "Passel client errors spike") | .alerts[]? | select(.state != "Normal") | .labels.State_Client] == ["web"]'
-health=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r' |
-    jq -r '.data.groups[] | select(.name == "passel") | .rules[] | select(.health != "ok") | "\(.name): \(.lastError)"')
+check_jq "ten client errors from one client alert for that client only" "$snapshot" "$active"'
+    [.data.groups[].rules[] | select(.name == "Passel client errors spike") | .alerts[]? | select(active) | .labels.State_Client] == ["web"]'
+health=$(jq -r '.data.groups[] | select(.name == "passel") | .rules[] | select(.health != "ok") | "\(.name): \(.lastError)"' \
+    <<<"$snapshot")
 check "every rule evaluates without an error" test -z "$health"
 [[ -z $health ]] || echo "$health" >&2
 
