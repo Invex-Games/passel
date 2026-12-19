@@ -339,6 +339,9 @@ describe('scrub', () => {
         expect(scrubbed('BASIC dXNlcjpwYXNz')).toBe('BASIC [token]');
         expect(scrubbed('the dev server stopped')).toBe('the dev server stopped');
         expect(scrubbed('password=[hunter2] token=[private-value]')).toBe('password=[redacted] token=[redacted]');
+        expect(scrubbed("client_secret: 'correct horse battery staple'")).toBe("client_secret: '[redacted]'");
+        expect(scrubbed('code_verifier=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ')).toBe('code_verifier=[redacted]');
+        expect(scrubbed('x-api-key: k1 user-credentials=c2')).toBe('x-api-key: [redacted] user-credentials=[redacted]');
         expect(scrubbed("password: 'correct\\\nhorse battery' then")).toBe("password: '[redacted]' then");
         expect(scrubbed("password: 'cut short\\")).toBe("password: '[redacted]'");
         expect(scrubbed('token=[redacted]')).toBe('token=[redacted]');

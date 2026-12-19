@@ -58,11 +58,12 @@ const jwt = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
 // An Authorization header's value. Bearer and Basic in any case, as schemes are; Dev as Passel's clients send it, so
 // that "dev server" in a message is left alone.
 const authorization = /\b(Dev|[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])(\s+)[^\s"',;)]+/g;
-// A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`. A quoted value is taken whole,
+// A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`, also as the last part of a longer
+// name (`client_secret`, `code_verifier`), which `\b` would miss since `_` is a word character. A quoted value is taken whole,
 // spaces, escaped quotes and escaped line breaks included, and one whose quote never closes to the end; an unquoted
 // one up to a delimiter.
 const namedSecret =
-    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*)("(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$)|(?!(?:Bearer|Basic|Dev)\b)[^\s"'&,;)]+)/gi;
+    /(?<![A-Za-z0-9])((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce|verifier|credentials?)(["']?\s*[:=]\s*)("(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$)|(?!(?:Bearer|Basic|Dev)\b)[^\s"'&,;)]+)/gi;
 // A long opaque run with letters and digits, such as a token, a key or an item's id.
 const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
 // A double-quoted string, across lines and past escaped quotes. V8 quotes the text it couldn't parse (`"hello" is not
