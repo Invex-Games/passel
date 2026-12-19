@@ -273,6 +273,7 @@ describe('scrub', () => {
     it('drops the query and the fragment of the app own URLs, keeping the line and column', () => {
         expect(scrubbed(`at f (${site}/_app/chunk.js?v=2&token=abc:1:2045)`)).toBe(`at f (${site}/_app/chunk.js:1:2045)`);
         expect(scrubbed(`Failed to load ${site}/items?cursor=c42#frag`)).toBe(`Failed to load ${site}/items`);
+        expect(scrubbed(`(${site}/a(b).js?q='x':1:2).`)).toBe(`(${site}/a(b).js:1:2).`);
         expect(scrubbed(`${site}/#access_token=xyz`)).toBe(`${site}/`);
         expect(scrubbed('at chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban/popup.html?x=1:3:4')).toBe(
             'at chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban/popup.html:3:4',
@@ -283,6 +284,8 @@ describe('scrub', () => {
         expect(scrubbed('Failed to fetch https://example.com/private/plan.pdf')).toBe('Failed to fetch [url]');
         expect(scrubbed('https://passel.link.evil.test/x')).toBe('[url]');
         expect(scrub('http://localhost:5173/src/app.ts:3:1')).toBe('[url]');
+        expect(scrubbed("Failed: https://example.com/plans/bob's-surprise(party)[1].pdf, sorry")).toBe('Failed: [url], sorry');
+        expect(scrubbed("at x ('https://example.com/it's(mine)')")).toBe("at x ('[url])')");
     });
 
     it('drops a query after a relative path', () => {

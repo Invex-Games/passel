@@ -41,8 +41,11 @@ export interface ScrubOptions {
     readonly allowedOrigins?: readonly string[];
 }
 
-// A URL with a scheme, up to the first character that can't be part of one in a message or a stack.
-const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`()<>[\]{}]+/gi;
+// A URL with a scheme, up to the next space, double quote, backtick or angle bracket. Quotes, brackets and
+// parentheses can be part of a path, so they belong to the URL, but those at its end are given back (see scrubUrl).
+const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"`<>]+/gi;
+// What ends a URL in text rather than belongs to it: `(https://…/x.js:1:2)`, `'https://…'`, `https://…/a.`.
+const urlEnd = /[)\]}'.,;!]+$/;
 // A query or a fragment that holds a parameter, after a relative path or on its own: `/items?cursor=…`, `#token=…`.
 const relativeQuery = /[?#][\w.%~-]+=[^\s"'`()<>[\]{}]*/g;
 // A JSON Web Token: three base64url parts, the first of them a JSON object.
@@ -76,7 +79,13 @@ export function scrub(text: string, options: ScrubOptions = {}): string {
         .replace(doubleQuoted, '"…"');
 }
 
-function scrubUrl(url: string, allowed: ReadonlySet<string>): string {
+/** A URL on an allowed origin without its query or fragment, or `[url]`, followed by the punctuation after it. */
+function scrubUrl(match: string, allowed: ReadonlySet<string>): string {
+    const after = urlEnd.exec(match)?.[0] ?? '';
+    return scrubBareUrl(match.slice(0, match.length - after.length), allowed) + after;
+}
+
+function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
     const at = position.exec(url);
     const tail = at?.[0] ?? '';
     const bare = url.slice(0, url.length - tail.length);
