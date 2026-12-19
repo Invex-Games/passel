@@ -55,6 +55,7 @@
           {
             "type": "command",
             "command": "if [ \"$CLAUDE_CODE_REMOTE\" = true ]; then bash \"$CLAUDE_PROJECT_DIR/eng/cloud-setup.sh\" --session-start; fi",
+            "shell": "bash",
             "timeout": 300
           }
         ]

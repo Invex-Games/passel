@@ -7,7 +7,7 @@ A Claude Code cloud session on this repository is ready to build and test when i
 | The environment's setup script | Before the session, as root. Its result is kept as a snapshot when it finishes in about 5 minutes | Runs the bootstrap, links the tools into `~/.local/bin`, restores the NuGet packages, starts Docker, pulls the test images and stops Docker again |
 | The `SessionStart` hook in [`.claude/settings.json`](https://github.com/Invex-Games/passel/blob/main/.claude/settings.json) | At the start of every session, and when one is resumed | Starts Docker, runs the bootstrap again so that this branch's pins win over an older snapshot, and pulls any test image that is missing, in the background |
 
-Both do nothing outside the cloud. The hook's command checks `CLAUDE_CODE_REMOTE` before it runs anything, so on Windows, macOS, a dev container or a runner it starts no process at all.
+Both do nothing outside the cloud. The hook runs in bash (Git Bash on Windows) and checks `CLAUDE_CODE_REMOTE` before anything else, so on Windows, macOS, a dev container or a runner it exits at once.
 
 ## The environment
 

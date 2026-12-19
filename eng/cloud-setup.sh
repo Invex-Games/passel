@@ -21,6 +21,9 @@ session_log="$log_dir/session-start.log"
 pull_log="$log_dir/pull-images.log"
 docker_log="$log_dir/dockerd.log"
 
+# Sessions set CLAUDE_CODE_REMOTE; the setup script runs without it, so it's read before this script sets it below
+caller_remote="${CLAUDE_CODE_REMOTE:-}"
+
 export PASSEL_TOOLS_DIR="${PASSEL_TOOLS_DIR:-/opt/passel-tools}"
 export PASSEL_SETUP_MOBILE="${PASSEL_SETUP_MOBILE:-0}"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
@@ -31,9 +34,11 @@ export PATH="$HOME/.local/bin:$HOME/.dotnet:$PATH"
 
 log() { printf '==> %s\n' "$*"; }
 
-# Is this a Claude Code cloud machine? The setup script runs as root in /home/user, with the repository cloned there
+# Is this a Claude Code cloud machine? A session says so with CLAUDE_CODE_REMOTE. The setup script has no such variable:
+# it runs as root in /home/user, with the repository cloned there
 in_cloud() {
     [ "${PASSEL_CLOUD_SETUP_FORCE:-}" = "1" ] && return 0
+    [ "$caller_remote" = "true" ] && return 0
     [ "$(id -u)" -eq 0 ] && [ "$root" = /home/user/passel ]
 }
 
