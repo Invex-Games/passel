@@ -33,7 +33,9 @@ public sealed class ClientErrorLimiter : IAsyncDisposable
 {
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
 
+    private readonly PartitionedRateLimiter<HttpContext> _global;
     private readonly PartitionedRateLimiter<HttpContext> _limiter;
+    private readonly PartitionedRateLimiter<HttpContext> _perAddress;
     private readonly bool _trustForwardedFor;
 
     public ClientErrorLimiter(IOptions<ClientErrorOptions> options)
@@ -41,13 +43,13 @@ public sealed class ClientErrorLimiter : IAsyncDisposable
         var settings = options.Value;
         _trustForwardedFor = settings.TrustForwardedFor;
 
-        var perAddress = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        _perAddress = PartitionedRateLimiter.Create<HttpContext, string>(context =>
             RateLimitPartition.GetFixedWindowLimiter(Address(context), _ => Limit(settings.PerAddressPerMinute)));
 
-        var global = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
+        _global = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
             RateLimitPartition.GetFixedWindowLimiter("all", _ => Limit(settings.PerMinute)));
 
-        _limiter = PartitionedRateLimiter.CreateChained(perAddress, global);
+        _limiter = PartitionedRateLimiter.CreateChained(_perAddress, _global);
     }
 
     /// <summary>Takes one report's permit, or says how long until there is one.</summary>
@@ -60,7 +62,13 @@ public sealed class ClientErrorLimiter : IAsyncDisposable
         return lease.IsAcquired;
     }
 
-    public ValueTask DisposeAsync() => _limiter.DisposeAsync();
+    /// <summary>The chained limiter doesn't own the two it chains, so each is disposed too, with its timer.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _limiter.DisposeAsync();
+        await _perAddress.DisposeAsync();
+        await _global.DisposeAsync();
+    }
 
     /// <summary>
     ///     The key for the client's address: the address itself for IPv4, its /64 for IPv6, which is what one
