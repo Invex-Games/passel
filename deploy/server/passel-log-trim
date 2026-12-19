@@ -19,8 +19,8 @@
 #   trim service=api file=8a7b...-json.log action=emptied oldest=2026-12-01T00:00:01
 #   trim containers=9 removed=1 emptied=1
 #
-# It exits 0 unless it can't run at all. For tests: PASSEL_LOG_TRIM_PROJECTS names the compose projects, and
-# PASSEL_LOG_TRIM_NOW, in seconds since the epoch, stands in for the time.
+# It exits 0 unless it can't run at all: without docker, or when docker ps fails. For tests: PASSEL_LOG_TRIM_PROJECTS
+# names the compose projects, and PASSEL_LOG_TRIM_NOW, in seconds since the epoch, stands in for the time.
 set -euo pipefail
 
 readonly MAX_AGE_DAYS=13
@@ -75,7 +75,7 @@ trim_file() {
 }
 
 main() {
-    local cutoff project id driver service path rotated containers=0
+    local cutoff project ids id driver service path rotated containers=0
     command -v docker >/dev/null || {
         echo "trim error=\"docker is not installed\""
         exit 1
@@ -83,7 +83,13 @@ main() {
     cutoff=$(cutoff_time)
 
     for project in "${PROJECTS[@]}"; do
-        for id in $(docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project=$project"); do
+        # Without the list nothing is trimmed, so the run fails, and systemctl shows it
+        if ! ids=$(docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project=$project"); then
+            echo "trim error=\"docker ps failed for the project $project\""
+            exit 1
+        fi
+
+        for id in $ids; do
             IFS='|' read -r driver service path < <(docker inspect --format \
                 '{{.HostConfig.LogConfig.Type}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.LogPath}}' \
                 "$id" 2>/dev/null || true) || continue

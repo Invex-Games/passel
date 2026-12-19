@@ -8,7 +8,7 @@
 #      old is removed when it is rotated and emptied when it is the one Docker writes; a younger one, one at the
 #      cutoff to the second, an empty one, one that isn't a json-file log and a container with another driver are
 #      left alone; a "time" inside a line's own text is not the line's time; gzipped rotations are read; it looks at
-#      the projects passel and passel-monitoring by default; a second run changes nothing.
+#      the projects passel and passel-monitoring by default; a second run changes nothing; it fails when docker ps does.
 #   2. On this machine's Docker, with a container that writes a line every 50 ms into small rotating files, and the
 #      clock moved 30 days on: the trim empties the file Docker writes and removes the rotated ones, and then the
 #      container keeps running, Docker keeps appending at the file's new start, rotates again, and "docker logs"
@@ -71,6 +71,7 @@ cat >"$work/bin/docker" <<'EOF'
 printf '%s\n' "$*" >>"$FAKE_DIR/calls"
 case $1 in
     ps)
+        [[ -n ${FAKE_PS_FAILS:-} ]] && exit 1
         for word in "$@"; do
             [[ $word == label=com.docker.compose.project=* ]] && project=${word#label=com.docker.compose.project=}
         done
@@ -177,6 +178,11 @@ check "looked at passel and passel-monitoring by default" bash -c \
 
 output=$(run_trim)
 check "a second run changes nothing" contains "$output" "trim containers=6 removed=0 emptied=0"
+
+status=0
+output=$(FAKE_PS_FAILS=1 run_trim) || status=$?
+check "fails when docker ps fails" test "$status" -eq 1
+check "says why" contains "$output" 'trim error="docker ps failed for the project passel"'
 
 # --- 2. On Docker -----------------------------------------------------------------------------------------------------
 
