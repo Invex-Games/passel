@@ -67,7 +67,7 @@ A request that matched no route logs `(unmatched)`, and a method that isn't a st
 The clients' error reports (`POST /api/client-errors`, [the contract](api/README.md#client-error-reports)) are lines at Error in the category `Passel.Api.ClientErrors`. The message names the client and its version; `State` holds the client, the version, and the report's message (the error's type, never its own message text) and stack as the client sent them:
 
 ```json
-{"EventId":1,"LogLevel":"Error","Category":"Passel.Api.ClientErrors","Message":"Client error in web 1.4.0","State":{"Client":"web","AppVersion":"1.4.0","ErrorMessage":"TypeError: x is undefined","Stack":"    at render (feed.js:1:2)","{OriginalFormat}":"Client error in {Client} {AppVersion}"}}
+{"EventId":1,"LogLevel":"Error","Category":"Passel.Api.ClientErrors","Message":"Client error in web 1.4.0","State":{"Client":"web","AppVersion":"1.4.0","ErrorMessage":"TypeError","Stack":"    at render (feed.js:1:2)","{OriginalFormat}":"Client error in {Client} {AppVersion}"}}
 ```
 
 A report has no other property, and the line holds no header, credential or client address: the endpoint rate limits by address in memory only. The fields' limits keep the largest report's line at about 15 KB, under the 16 KB at which Docker splits a line. The clients keep what the user sent out of the message and the stack.

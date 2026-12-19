@@ -32,4 +32,4 @@ Decided by the owner on 19 December 2026, for the monitoring stack ([Monitoring]
 
 ## Addendum: 19 December 2026 (error reports)
 
-The clients send less than this record says. A report's `message` is only the error's type, such as `TypeError`, or a fixed phrase, never the error's own message text, and its `stack` is only frames: function names and the app's own script files with line and column. The privacy policy says so.
+The clients send less than this record says. A report's `message` is only the error's type, such as `TypeError`, or a fixed phrase, never the error's own message text, and its `stack` is only scrubbed frames: function names, positions, and the app's own script files (a script on any other origin shows as `[url]`; `native` and `<anonymous>` locations stay as they are). The privacy policy says so.
