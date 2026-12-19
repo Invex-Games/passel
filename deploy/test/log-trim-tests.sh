@@ -122,6 +122,8 @@ line "a second inside" 2026-12-07T00:00:01 >"$(file_of web1 .1)"
 
 container passel-monitoring loki1 loki
 line 'quoted: {\"time\":\"2020-01-01T00:00:00Z\"}' 2026-12-18T00:00:00 >"$(file_of loki1)"
+# The same line with its time before its attrs, which Docker doesn't write today
+printf '{"log":"time first\\n","stream":"stdout","time":"2026-11-30T00:00:00.1Z","attrs":{}}\n' >"$(file_of loki1 .1)"
 
 container passel mig1 db-migrate local
 line "another driver" 2026-11-01T00:00:00 >"$(file_of mig1)"
@@ -160,6 +162,7 @@ check "removed an old gzipped rotated file" missing "$(file_of pg1 .2.gz)"
 check "kept a file at the cutoff" has_lines "$(file_of web1)"
 check "kept a rotated file a second inside the cutoff" has_lines "$(file_of web1 .1)"
 check "took the line's time, not a time in its text" has_lines "$(file_of loki1)"
+check "read a time that comes before the attrs" missing "$(file_of loki1 .1)"
 check "left a container with another driver alone" has_lines "$(file_of mig1)"
 check "left a file that isn't a json-file log alone" has_lines "$(file_of bad1)"
 check "left an empty file alone" exists "$(file_of empty1)"
@@ -170,8 +173,8 @@ check "reported what it emptied" \
     contains "$output" "trim service=api file=api1-json.log action=emptied oldest=2026-12-01T00:00:00"
 check "reported what it removed" \
     contains "$output" "trim service=postgres file=pg1-json.log.2.gz action=removed oldest=2026-12-01T00:00:00"
-check "summed up: six json-file containers, four removed, one emptied" \
-    contains "$output" "trim containers=6 removed=4 emptied=1"
+check "summed up: six json-file containers, five removed, one emptied" \
+    contains "$output" "trim containers=6 removed=5 emptied=1"
 check "looked at passel and passel-monitoring by default" bash -c \
     'grep -q "project=passel\$" "$1" && grep -q "project=passel-monitoring\$" "$1" && ! grep -q "project=other" "$1"' \
     _ "$fake/calls"
@@ -205,6 +208,7 @@ helper() {
 docker run --detach --name "$WRITER" \
     --label "com.docker.compose.project=$PROJECT" --label com.docker.compose.service=writer \
     --log-driver json-file --log-opt max-size=2k --log-opt max-file=3 \
+    --log-opt labels=com.docker.compose.project,com.docker.compose.service \
     "$ALPINE_IMAGE" sh -c 'i=0; while true; do i=$((i + 1)); echo "line $i"; sleep 0.05; done' >/dev/null
 log_path=$(docker inspect --format '{{.LogPath}}' "$WRITER")
 
@@ -227,7 +231,8 @@ check "emptied the writer's file and removed both rotated ones" \
     contains "$output" "trim containers=1 removed=2 emptied=1"
 
 sleep 1
-first_after=$(docker logs "$WRITER" 2>&1 | head -n 1)
+# Read whole: head would end docker logs early, and pipefail would end this script
+first_after=$(docker logs "$WRITER" 2>&1 | sed -n 1p)
 check "docker logs no longer has the lines from before" \
     test "${first_after#line }" -gt "${last_before#line }"
 check "Docker appends at the emptied file's start" \
