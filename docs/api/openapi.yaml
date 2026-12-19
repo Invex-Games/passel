@@ -7,7 +7,8 @@ info:
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
     built against. This version covers **milestone 2's thin slice** only: the development sign-in,
     the current user, sending a note or a link, the feed, deleting an item and the live event stream,
-    and the anonymous health check that deploys use.
+    and the anonymous health check that deploys use. Milestone 3 adds the anonymous client error
+    reports that monitoring alerts on.
 
     Read [README.md](README.md) alongside this document. It covers what OpenAPI expresses badly:
     the event stream's frames and reconnection, authentication, the error format, ids, ordering
@@ -38,6 +39,8 @@ tags:
     description: The things a user sends, and the feed of them.
   - name: Events
     description: The live stream of changes to the user's items.
+  - name: Client errors
+    description: The clients' unhandled errors, for monitoring.
 paths:
   /api/health:
     get:
@@ -279,6 +282,57 @@ paths:
 
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/client-errors:
+    post:
+      tags: [Client errors]
+      operationId: reportClientError
+      summary: Report a client's unhandled error
+      description: |
+        The web app, the extension and the Android app report their unhandled errors here. The API
+        logs each report at Error, so the monitoring stack alerts on it (decision 0011). It needs no
+        credentials, because an error on the sign-in page has no session, and it ignores any it
+        gets. A client removes what the user sent, URL queries and tokens from the message and the
+        stack before it sends them, and cuts them to fit the limits: a report over a limit is
+        refused, not shortened.
+
+        Rate limited before the body is read, refused reports included: 10 a minute from one
+        address (an IPv6 address counts as its /64) and 60 a minute in all. The address is never
+        logged. Clients drop a report that gets 429 or 400 rather than retry it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientErrorReport'
+            examples:
+              web:
+                summary: From the web app
+                value:
+                  client: web
+                  appVersion: 1.4.0
+                  message: "TypeError: Cannot read properties of undefined (reading 'kind')"
+                  stack: |-
+                    TypeError: Cannot read properties of undefined (reading 'kind')
+                        at renderItem (https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:2045)
+              android:
+                summary: From the Android app, without a stack
+                value:
+                  client: android
+                  appVersion: 1.4.0+12
+                  message: 'FormatException: Unexpected character (at character 1)'
+                  stack: null
+      responses:
+        '204':
+          description: The report was logged.
+        '400':
+          $ref: '#/components/responses/ValidationProblem'
+        '413':
+          $ref: '#/components/responses/ClientErrorTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
     dev:
@@ -345,6 +399,24 @@ components:
             $ref: '#/components/schemas/Problem'
     UnsupportedMediaType:
       description: The request body is not `application/json`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ClientErrorTooLarge:
+      description: The error report's body is larger than 16 KB.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Too many requests from this address, or in all. Try again after `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds until a request may succeed, at least 1.
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/problem+json:
           schema:
@@ -538,6 +610,35 @@ components:
       minLength: 1
       maxLength: 256
       example: An example article
+    ClientErrorReport:
+      type: object
+      description: |
+        A client's unhandled error. Any other property refuses the report, so nothing a client adds
+        by mistake reaches the log. Lengths count UTF-16 code units, as JavaScript's and Dart's
+        string lengths do. The limits keep the API's log line for the largest report under the
+        16 KB at which Docker splits a line.
+      required: [client, appVersion, message]
+      properties:
+        client:
+          type: string
+          enum: [web, extension, android]
+        appVersion:
+          type: string
+          description: The client's version, as it shows it.
+          pattern: '^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$'
+          maxLength: 32
+        message:
+          type: string
+          description: The error's message. Not empty or whitespace only.
+          minLength: 1
+          maxLength: 500
+        stack:
+          type:
+            - string
+            - 'null'
+          description: Where in the code it happened, when the client knows.
+          maxLength: 2000
+      additionalProperties: false
     ResyncEvent:
       type: object
       description: |
@@ -594,7 +695,7 @@ components:
               type: object
               description: |
                 Messages keyed by the field's JSON name (`text`, `url`, `title`, `kind`, `cursor`,
-                `limit`). The messages are for people, not for matching.
+                `limit`, and an error report's `client`, `appVersion`, `message` and `stack`). The messages are for people, not for matching.
               additionalProperties:
                 type: array
                 items:

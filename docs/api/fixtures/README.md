@@ -12,6 +12,8 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `send/rejected.json` | Bodies that are refused: the status, and for a 400 the keys of `errors`. A case has `body` (JSON) or `rawBody` (sent as is). `contentType` is `application/json` unless the case sets it, and `null` means no `Content-Type` header |
 | `events/resync.json`, `events/ping.json`, `events/item-deleted.json` | The `data` of those events. `item-created`'s data is an item, as in `items/` |
 | `events/stream.txt` | The example stream from the README, byte for byte |
+| `client-errors/web.json`, `client-errors/extension.json`, `client-errors/android.json` | `POST /api/client-errors` bodies that are accepted, one per client. The extension's has no stack (`null`) |
+| `client-errors/rejected.json` | Reports that are refused, in the same shape as `send/rejected.json` |
 | `problems/validation.json`, `problems/not-found.json` | A 400 with `errors`, and a 404 |
 
 ## How the API's tests compare

@@ -11,8 +11,10 @@
 #   - Loki runs with retention on and 14 days of it, and publishes no port;
 #   - Grafana provisioned the data source, the contact point and every alert rule, with its templates unescaped;
 #   - Alloy ships a container of the project "passel", with the API's level as a label, and drops another project's;
+#   - the largest client error report the API takes reaches Loki as one line, with its level, and parses;
 #   - with passel-probe's lines and the API's lines in Loki, the 5xx, error and unhealthy rules go off, and the
-#     silence rule does not; with a certificate line of 3 days left, the certificate rule goes off.
+#     silence rule does not; with a certificate line of 3 days left, the certificate rule goes off; ten client
+#     errors from one client set off the spike rule for that client, and three from another don't.
 #
 # What it can't show: the journal (Alloy reads it on the server only), Telegram, and the tailnet.
 set -euo pipefail
@@ -176,8 +178,8 @@ check "Loki's retention is on" grep -q "retention_enabled: true" <<<"$loki_confi
 check "Loki keeps 14 days" grep -qE "^ *retention_period: (2w|14d|336h)$" <<<"$loki_config"
 
 rules=$(grafana /api/v1/provisioning/alert-rules | tr -d '\r')
-for uid in passel-api-unhealthy passel-probe-silent passel-http-5xx passel-api-errors passel-disk-filling \
-    passel-certificate-expiring; do
+for uid in passel-api-unhealthy passel-probe-silent passel-http-5xx passel-api-errors passel-client-errors-spike \
+    passel-disk-filling passel-certificate-expiring; do
     check_jq "the rule $uid is provisioned" "$rules" --arg uid "$uid" 'any(.[]; .uid == $uid)'
 done
 check_jq "templates keep their \$labels" "$rules" \
@@ -193,9 +195,23 @@ echo "--- shipping containers' logs"
 request() {
     printf '{"EventId":1330097018,"LogLevel":"Information","Category":"Passel.Api.Requests","Message":"GET /api/items responded %s in 3 ms (aborted: False)","State":{"Method":"GET","Route":"/api/items","StatusCode":%s,"DurationMs":3,"Aborted":false,"{OriginalFormat}":"{Method} {Route} responded {StatusCode} in {DurationMs} ms (aborted: {Aborted})"}}' "$1" "$1"
 }
+# A client error report exactly as the API logs it in Production (ClientErrorTests), from a client, with a version,
+# message and stack already JSON-escaped
+client_error() {
+    printf '{"EventId":1,"LogLevel":"Error","Category":"Passel.Api.ClientErrors","Message":"Client error in %s %s","State":{"Client":"%s","AppVersion":"%s","ErrorMessage":"%s","Stack":"%s","{OriginalFormat}":"Client error in {Client} {AppVersion}"}}' \
+        "$1" "$2" "$1" "$2" "$3" "$4"
+}
+# The largest report the API takes: a 32-character version, and a message of 500 and a stack of 2,000 characters
+# that the formatter escapes as \uXXXX, about 15 KB. Docker splits a line at 16 KB
+largest_version=$(printf '9%.0s' $(seq 1 24))$run_id
+largest_message=$(printf '\\u00E9%.0s' $(seq 1 500))
+largest_stack=$(printf '\\u2028%.0s' $(seq 1 2000))
 api_lines=$(
     for status in 200 500 502 503 500; do request "$status"; echo; done
     printf '{"EventId":2,"LogLevel":"Error","Category":"Passel.Api.Test","Message":"test-error-%s"}\n' "$run_id"
+    for _ in $(seq 1 10); do client_error web 1.4.0 "TypeError: x is undefined" '    at render (feed.js:1:2)'; echo; done
+    client_error extension "$largest_version" "$largest_message" "$largest_stack"; echo
+    for _ in $(seq 1 3); do client_error android 1.4.0+12 "FormatException" ''; echo; done
 )
 other_line="pmt-other-$run_id"
 # Made-up SAS tokens, never a real one: in a plain URL, and after a non-Azure URL's &, as .NET's JSON escapes it
@@ -228,6 +244,10 @@ wait_for_lines "an API container's lines reach Loki, with their level" \
     "{job=\"docker\", project=\"passel\", service=\"api\", level=\"Error\"} |= \"test-error-$run_id\"" 1
 wait_for_lines "the 5xx lines parse" \
     '{job="docker", project="passel", service="api"} | json | Category="Passel.Api.Requests" | State_StatusCode >= 500 | State_Aborted!="true"' 4
+wait_for_lines "the largest client error reaches Loki as one line, with its level, and parses" \
+    "{job=\"docker\", project=\"passel\", service=\"api\", level=\"Error\"} | json | __error__=\"\" | Category=\"Passel.Api.ClientErrors\" | State_AppVersion=\"$largest_version\"" 1
+check "the largest client error isn't split" \
+    test "$(count_lines "{job=\"docker\", project=\"passel\", service=\"api\"} |= \"Client error in extension $largest_version\" |= \"{OriginalFormat}\"")" -eq 1
 wait_for_lines "the lines with SAS tokens reach Loki" "{job=\"docker\", project=\"passel\"} |= \"sas-$run_id\"" 5
 check "a SAS token's signature is redacted before Loki" test "$(count_lines "{job=\"docker\"} |= \"$fake_signature\"")" -eq 0
 check "an Azure URL's whole query string is redacted" test \
@@ -267,7 +287,7 @@ states() {
     grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r' |
         jq -r '.data.groups[] | select(.name == "passel") | .rules[] | "\(.name)=\(.state)"'
 }
-want_firing=("Passel API 5xx responses" "Passel API error logged")
+want_firing=("Passel API 5xx responses" "Passel API error logged" "Passel client errors spike")
 want_active=("Passel container unhealthy" "Passel certificate expiring")
 for _ in $(seq 1 50); do
     current=$(states)
@@ -298,6 +318,9 @@ check_jq "a renewed certificate doesn't alert" "$instances" \
     '[.data.groups[].rules[].alerts[]? | select(.labels.host == "renewed.example" and .state != "Normal")] | length == 0'
 check_jq "the expiring certificate alerts by its host" "$instances" \
     'any(.data.groups[].rules[].alerts[]?; .labels.host == "passel.link" and .state != "Normal")'
+# Ten from the web app, one from the extension and three from Android: the rule counts by client
+check_jq "ten client errors from one client alert for that client only" "$instances" \
+    '[.data.groups[].rules[] | select(.name == "Passel client errors spike") | .alerts[]? | select(.state != "Normal") | .labels.State_Client] == ["web"]'
 health=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r' |
     jq -r '.data.groups[] | select(.name == "passel") | .rules[] | select(.health != "ok") | "\(.name): \(.lastError)"')
 check "every rule evaluates without an error" test -z "$health"

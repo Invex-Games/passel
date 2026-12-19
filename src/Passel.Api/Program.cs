@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Npgsql;
 using OpenTelemetry.Trace;
 using Passel.Api.Auth;
+using Passel.Api.ClientErrors;
 using Passel.Api.Database;
 using Passel.Api.Events;
 using Passel.Api.Health;
@@ -69,6 +70,10 @@ builder.Services.AddSingleton<DatabaseMigrator>();
 if (!builder.Environment.IsDevelopment())
     builder.Services.AddHostedService<DatabaseSchemaCheck>();
 
+// Client error reports (decision 0011): rate limited per client address and in all
+builder.Services.Configure<ClientErrorOptions>(builder.Configuration.GetSection(ClientErrorOptions.SectionName));
+builder.Services.AddSingleton<ClientErrorLimiter>();
+
 builder.Services.AddSingleton<UserAccounts>();
 builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<ItemNotificationListener>();
@@ -99,6 +104,7 @@ app.MapHealthEndpoints();
 app.MapMeEndpoints();
 app.MapItemEndpoints();
 app.MapEventEndpoints();
+app.MapClientErrorEndpoints();
 
 // db-migrate, which the deploy runs before the API starts, and JasperFx's own commands
 if (command is not null)
