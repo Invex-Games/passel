@@ -150,9 +150,9 @@ describe('the reporter', () => {
         expect(buildReport({ text: 'my secret note' }, 'web', '1').message).toBe('Rejected with a value of type object');
         expect(buildReport(undefined, 'web', '1')).toMatchObject({ message: 'Rejected with undefined', stack: null });
         expect(buildReport(null, 'web', '1').message).toBe('Rejected with null');
-        expect(buildReport('Failed', 'web', '1').message).toBe('Failed');
+        expect(buildReport('my private meeting note', 'web', '1').message).toBe('Rejected with a string');
         expect(buildReport(new Error(''), 'web', '1').message).toBe('Error');
-        expect(buildReport('   ', 'web', '1').message).toBe('Error');
+        expect(buildReport('   ', 'web', '1').message).toBe('Rejected with a string');
     });
 
     it('drops a report the API refuses with a 400, and sends the next', async () => {
@@ -257,13 +257,14 @@ describe('installErrorReporting', () => {
         target.dispatchEvent(Object.assign(new Event('error'), { error: new Error('thrown'), message: 'Uncaught Error: thrown' }));
         target.dispatchEvent(Object.assign(new Event('error'), { error: null, message: 'Script error.' }));
         target.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: new TypeError('rejected') }));
+        target.dispatchEvent(Object.assign(new Event('error'), { error: 'my note', message: 'Uncaught my note' }));
         await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(fake.clientErrors.map((r) => r.message)).toEqual(['Error: thrown', 'Script error.', 'TypeError: rejected']);
+        expect(fake.clientErrors.map((r) => r.message)).toEqual(['Error: thrown', 'Script error.', 'TypeError: rejected', 'Rejected with a string']);
 
         stop();
         target.dispatchEvent(Object.assign(new Event('error'), { error: new Error('after') }));
         await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(fake.clientErrors).toHaveLength(3);
+        expect(fake.clientErrors).toHaveLength(4);
     });
 });
 
@@ -283,6 +284,7 @@ describe('scrub', () => {
     it('replaces URLs on other origins, which may be what the user sent', () => {
         expect(scrubbed('Failed to fetch https://example.com/private/plan.pdf')).toBe('Failed to fetch [url]');
         expect(scrubbed('https://passel.link.evil.test/x')).toBe('[url]');
+        expect(scrubbed(`at f (https://alice:hunter2@passel.link/app.js:1:2)`)).toBe('at f ([url])');
         expect(scrub('http://localhost:5173/src/app.ts:3:1')).toBe('[url]');
         expect(scrubbed("Failed: https://example.com/plans/bob's-surprise(party)[1].pdf, sorry")).toBe('Failed: [url], sorry');
         expect(scrubbed("at x ('https://example.com/it's(mine)')")).toBe("at x ('[url])')");
@@ -298,6 +300,9 @@ describe('scrub', () => {
     it('drops a query after a relative path', () => {
         expect(scrubbed('GET /api/items?cursor=c42&limit=50 failed')).toBe('GET /api/items failed');
         expect(scrubbed('/callback#id_token=abc.def')).toBe('/callback');
+        expect(scrubbed('Failed GET /items?private-meeting#agenda')).toBe('Failed GET /items');
+        expect(scrubbed('at /x.js?private:1:2')).toBe('at /x.js:1:2');
+        expect(scrubbed('Really? Is it #1?')).toBe('Really? Is it #1?');
     });
 
     it('redacts tokens and secrets', () => {
@@ -306,7 +311,19 @@ describe('scrub', () => {
         expect(scrubbed('header Dev someone refused')).toBe('header Dev [token] refused');
         expect(scrubbed('token=abc123 password: hunter2')).toBe('token=[redacted] password: [redacted]');
         expect(scrubbed("{'api_key': 'k-1'}")).toBe("{'api_key': '[redacted]'}");
+        expect(scrubbed("password: 'correct horse battery staple' then")).toBe("password: '[redacted]' then");
+        expect(scrubbed('"password": "correct \\"horse\\" staple", x')).toBe('"…": "…", x');
+        expect(scrub('password = "correct horse battery staple"')).toBe('password = "…"');
+        expect(scrubbed("secret: 'never closed")).toBe("secret: '[redacted]' closed");
+        expect(scrubbed('Authorization: bearer abc.def')).toBe('Authorization: bearer [token]');
+        expect(scrubbed('BASIC dXNlcjpwYXNz')).toBe('BASIC [token]');
+        expect(scrubbed('the dev server stopped')).toBe('the dev server stopped');
         expect(scrubbed(`Item ${'x7Kp2mQ9vR4tL8wN3bZ6cHf'} not found`)).toBe('Item [id] not found');
+    });
+
+    it('drops quoted text across lines and past escaped quotes', () => {
+        expect(scrubbed('Could not parse "private\nmeeting agenda"')).toBe('Could not parse "…"');
+        expect(scrubbed('Could not parse "say \\"hi\\" to bob" now')).toBe('Could not parse "…" now');
     });
 
     it('keeps what says where the error was', () => {

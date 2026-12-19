@@ -46,20 +46,23 @@ export interface ScrubOptions {
 const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"`<>]+/gi;
 // What ends a URL in text rather than belongs to it: `(https://…/x.js:1:2)`, `'https://…'`, `https://…/a.`.
 const urlEnd = new Set(')]}\'.,;!');
-// A query or a fragment that holds a parameter, after a relative path or on its own: `/items?cursor=…`, `#token=…`.
-const relativeQuery = /[?#][\w.%~-]+=[^\s"'`()<>[\]{}]*/g;
+// A run of text that may hold a relative path with a query or a fragment (see scrubRelative). It matches whole runs
+// between delimiters, so it can't backtrack.
+const pathLike = /[^\s"'`()<>[\]{}]+/g;
 // A JSON Web Token: three base64url parts, the first of them a JSON object.
 const jwt = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
-// An Authorization header's value.
-const authorization = /\b(Bearer|Basic|Dev)(\s+)[^\s"',;)]+/g;
-// A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`.
+// An Authorization header's value. Bearer and Basic in any case, as schemes are; Dev as Passel's clients send it, so
+// that "dev server" in a message is left alone.
+const authorization = /\b(Dev|[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])(\s+)[^\s"',;)]+/g;
+// A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`. A quoted value is taken whole,
+// spaces and escaped quotes included; an unquoted one, or one whose quote never closes, up to a delimiter.
 const namedSecret =
-    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*["']?)(?!(?:Bearer|Basic|Dev)\b|\[)[^\s"'&,;)]+/gi;
+    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|["']?(?!(?:Bearer|Basic|Dev)\b|\[)[^\s"'&,;)]+)/gi;
 // A long opaque run with letters and digits, such as a token, a key or an item's id.
 const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
-// A double-quoted string. V8 quotes the text it couldn't parse (`"hello" is not valid JSON`), which may be what the
-// user sent; property names, which help, are in single quotes.
-const doubleQuoted = /"[^"\n]*"/g;
+// A double-quoted string, across lines and past escaped quotes. V8 quotes the text it couldn't parse (`"hello" is not
+// valid JSON`), which may be what the user sent; property names, which help, are in single quotes.
+const doubleQuoted = /"(?:[^"\\]|\\.)*"/g;
 /** How much of a message or a stack is scrubbed: a few times the limit, so that scrubbing a huge one stays quick. */
 const scrubbedLength = 8_000;
 
@@ -71,10 +74,13 @@ export function scrub(text: string, options: ScrubOptions = {}): string {
     const allowed = new Set(options.allowedOrigins ?? []);
     return text
         .replace(absoluteUrl, (url) => scrubUrl(url, allowed))
-        .replace(relativeQuery, '')
+        .replace(pathLike, scrubRelative)
         .replace(jwt, '[token]')
         .replace(authorization, '$1$2[token]')
-        .replace(namedSecret, '$1$2[redacted]')
+        .replace(namedSecret, (_, name: string, separator: string, value: string) => {
+            const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+            return `${name}${separator}${quote}[redacted]${quote}`;
+        })
         .replace(opaqueRun, (run) => (/[0-9]/.test(run) && /[A-Za-z]/.test(run) ? '[id]' : run))
         .replace(doubleQuoted, '"…"');
 }
@@ -92,7 +98,10 @@ function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
     const bare = url.slice(0, url.length - tail.length);
     let origin: string;
     try {
-        origin = new URL(bare).origin;
+        const parsed = new URL(bare);
+        // A user name or a password is a credential, and the origin doesn't show it.
+        if (parsed.username || parsed.password) return '[url]';
+        origin = parsed.origin;
     } catch {
         return '[url]';
     }
@@ -101,6 +110,19 @@ function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
     if (!kept) return '[url]';
     const end = bare.search(/[?#]/);
     return (end < 0 ? bare : bare.slice(0, end)) + tail;
+}
+
+/**
+ * Drops the query or the fragment of a relative path (`/items?private#agenda`), and one that holds a parameter on its
+ * own (`#access_token=…`), keeping a stack frame's `:line:column`. A `?` that ends a sentence is left alone.
+ */
+function scrubRelative(run: string): string {
+    const at = run.search(/[?#]/);
+    if (at < 0) return run;
+    const rest = run.slice(at + 1);
+    if (!run.slice(0, at).includes('/') && !rest.includes('=')) return run;
+    const position = positionStart(run);
+    return run.slice(0, at) + (position > at ? run.slice(position) : '');
 }
 
 /** Where a stack frame's `:line` or `:line:column` at the end of a URL starts, or the URL's length. Linear. */
@@ -128,10 +150,19 @@ export function truncate(text: string, max: number): string {
     return whole.slice(0, end);
 }
 
+/** The message of an `ErrorEvent` without an `error`, which the browser wrote (such as "Script error."). */
+class BrowserMessage {
+    readonly text: string;
+
+    constructor(text: string) {
+        this.text = text;
+    }
+}
+
 /**
  * Builds a report from anything thrown or rejected, scrubbed and cut to the contract's limits. The message is the
- * error's name and message, as a stack's first line has them; a value that isn't an error gives only its type, since
- * it may be anything at all.
+ * error's name and message, as a stack's first line has them; a value that isn't an error, a string included, gives
+ * only its type, since it may be anything at all, even what the user wrote.
  */
 export function buildReport(
     error: unknown,
@@ -160,7 +191,8 @@ function describe(error: unknown): string {
             const text = typeof error.message === 'string' ? error.message : '';
             return text ? `${name}: ${text}` : name;
         }
-        if (typeof error === 'string') return error;
+        if (error instanceof BrowserMessage) return error.text;
+        if (typeof error === 'string') return 'Rejected with a string';
         if (error === null) return 'Rejected with null';
         if (error === undefined) return 'Rejected with undefined';
         return `Rejected with a value of type ${typeof error}`;
@@ -308,7 +340,9 @@ export function installErrorReporting(target: ErrorEventTarget, reporter: Client
         try {
             const e = event as ErrorEvent;
             // Without `error`, as for a cross-origin script's "Script error.", only the message is known.
-            void reporter.report(e.error ?? (typeof e.message === 'string' && e.message ? e.message : 'Script error'));
+            void reporter.report(
+                e.error ?? new BrowserMessage(typeof e.message === 'string' && e.message ? e.message : 'Script error'),
+            );
         } catch {
             // Never throws into the app.
         }
