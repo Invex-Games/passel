@@ -48,7 +48,8 @@ export const maxFrames = 30;
 const readStackLength = 16_000;
 
 /** A function name as code writes it, V8's `async` and `new` and `Object.<anonymous>` included. */
-const functionName = /^[\w$.<>[\] -]{1,100}$/;
+// No spaces but after those two words, so a line of a message such as `my note@https://…` is not taken for a name.
+const functionName = /^(?:(?:async|new) )?[\w$.<>[\]/-]{1,100}$/;
 /** An error's name as code sets it: `TypeError`, `ApiError`. */
 const errorName = /^[A-Za-z_$][\w$]{0,63}$/;
 
@@ -158,7 +159,7 @@ export function buildReport(
 ): ClientErrorReport {
     let stack: string | null = null;
     try {
-        if (error instanceof Error && typeof error.stack === 'string') stack = stackFrames(error.stack, options);
+        if (error instanceof Error && typeof error.stack === 'string') stack = stackFrames(withoutHeader(error), options);
     } catch {
         // A getter that throws: no stack.
     }
@@ -168,6 +169,21 @@ export function buildReport(
         message: truncate(describe(error), maxMessageLength),
         stack: stack === null ? null : truncate(stack, maxStackLength),
     };
+}
+
+/**
+ * The stack without the message V8 puts before the frames, `Name: message`, which may run over several lines, some of
+ * them shaped like frames. Firefox's and Safari's stacks have no header, and are left as they are.
+ */
+function withoutHeader(error: Error): string {
+    const stack = error.stack!;
+    const header = error.message ? `${error.name}: ${error.message}` : String(error.name);
+    if (stack.startsWith(header)) return stack.slice(header.length);
+    // A message can't be found in the stack (a name or message changed after it was made): skip lines until one is a
+    // V8 frame, if the stack has any.
+    const lines = stack.split('\n');
+    const first = lines.findIndex((line) => line.trimStart().startsWith('at '));
+    return first > 0 ? lines.slice(first).join('\n') : stack;
 }
 
 function describe(error: unknown): string {

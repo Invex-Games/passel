@@ -98,6 +98,22 @@ describe('the stub API', () => {
         expect((await post(fake, body, 'application/json; charset=utf-8')).status).toBe(204);
     });
 
+    it('answers 400 for a body that fails while it is read', async () => {
+        const fake = new FakePassel();
+        const body = new ReadableStream({
+            pull(controller) {
+                controller.error(new Error('connection reset'));
+            },
+        });
+        const response = await fake.fetch(`${origin}/api/client-errors`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            duplex: 'half',
+        } as RequestInit);
+        expect(response.status).toBe(400);
+    });
+
     it('answers 429 with Retry-After past its limit', async () => {
         const fake = new FakePassel({ clientErrorsPerMinute: 1 });
         const body = JSON.stringify(accepted[0]![1]);
@@ -172,6 +188,17 @@ describe('the reporter', () => {
             expect(JSON.stringify(report)).not.toMatch(/secret|correct|horse|abc/);
         }
         expect(buildReport(parseError, 'web', '1').message).toBe('SyntaxError');
+    });
+
+    it('drops the whole V8 message before the frames, frame-shaped lines included', () => {
+        const message = `Could not save\nprivate meeting agenda@${site}/a.js:1:2\n    at secret plan (${site}/b.js:3:4)`;
+        const error = errorWith(new Error(message), `Error: ${message}\n    at save (${frame}:5:6)`);
+        expect(buildReport(error, 'web', '1', { allowedOrigins: [site] }).stack).toBe(`    at save (${frame}:5:6)`);
+
+        const renamed = errorWith(new Error('x'), `Error: private note@${site}/a.js:1:2\n    at save (${frame}:5:6)`);
+        renamed.name = 'ApiError';
+        renamed.message = 'changed';
+        expect(buildReport(renamed, 'web', '1', { allowedOrigins: [site] }).stack).toBe(`    at save (${frame}:5:6)`);
     });
 
     it('gives the error name only when it looks like one code set', () => {
@@ -348,6 +375,8 @@ describe('stackFrames', () => {
 
     it('replaces a function name that is not one code wrote', () => {
         expect(frames(`my "secret" note@${frame}:1:2`)).toBe(`    at ? (${frame}:1:2)`);
+        expect(frames(`private meeting agenda@${frame}:1:2`)).toBe(`    at ? (${frame}:1:2)`);
+        expect(frames(`Feed/<.load@${frame}:1:2`)).toBe(`    at Feed/<.load (${frame}:1:2)`);
     });
 
     it('drops every line that is not a frame', () => {

@@ -279,10 +279,15 @@ export class FakePassel {
         if (mediaType.toLowerCase() !== 'application/json' || charsets.some((c) => c.toLowerCase() !== 'utf-8'))
             return problem(415, 'Unsupported Media Type');
 
-        const bytes = new Uint8Array(await request.arrayBuffer());
+        const unreadable = () => problem(400, 'The request body could not be read.');
+        let bytes: Uint8Array;
+        try {
+            bytes = new Uint8Array(await request.arrayBuffer());
+        } catch {
+            return unreadable();
+        }
         if (bytes.length > 16 * 1024) return problem(413, 'Content Too Large');
 
-        const unreadable = () => problem(400, 'The request body could not be read.');
         let parsed: unknown;
         try {
             parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
