@@ -29,3 +29,7 @@ Decided by the owner on 19 December 2026, for the monitoring stack ([Monitoring]
 - **Alerts go to Telegram,** through the bot the server's other notifications already use. Grafana's contact point posts to one chat; UptimeRobot alerts by email.
 - **The server's probe checks the certificate,** and Grafana alerts when it has less than 14 days left. UptimeRobot's help puts certificate warnings on its paid plans, so the free plan can't be relied on for them.
 - **The backup's journal lines go to Loki,** with the probe's and the deploy gate's, and are kept for the same 14 days.
+
+## Addendum: 19 December 2026 (error reports)
+
+The clients send less than this record says. A report's `message` is only the error's type, such as `TypeError`, or a fixed phrase, never the error's own message text, and its `stack` is only scrubbed frames: function names, positions, and the app's own script files (a script on any other origin shows as `[url]`; `native` and `<anonymous>` locations stay as they are). The privacy policy says so.

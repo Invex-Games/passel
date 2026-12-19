@@ -137,7 +137,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 The web app, the extension and the Android app report their unhandled errors to `POST /api/client-errors` ([0011](../decisions/0011-monitoring.md)). The API logs each one at Error, so the monitoring stack alerts on it as it does on the API's own errors ([Monitoring](../monitoring.md)).
 
 ```json
-{ "client": "web", "appVersion": "1.4.0", "message": "TypeError: ...", "stack": "TypeError: ...\n    at ..." }
+{ "client": "web", "appVersion": "1.4.0", "message": "TypeError", "stack": "    at renderItem (https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:2045)" }
 ```
 
 - **Only these four properties.** Any other refuses the report with a 400, so nothing a client adds by mistake reaches the log. `client` is `web`, `extension` or `android`. `appVersion` is 1 to 32 letters, digits and `.` `+` `_` `-`, starting with a letter or digit. `message` is up to 500 characters and not blank. `stack` is up to 2,000 characters, or `null` or left out. The body is at most 16 KB.

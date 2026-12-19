@@ -64,10 +64,10 @@ The API writes its logs as JSON in Production, one line each (`Logging:Console:F
 
 A request that matched no route logs `(unmatched)`, and a method that isn't a standard one logs `OTHER`. `/api/health` isn't logged: the container's health check asks every 15 seconds. ASP.NET Core's own request lines, which hold the full URL, stay off. So the request line holds no query string, header, token, body, item content, user or client address ([0010](decisions/0010-privacy-and-deletion.md), [0011](decisions/0011-monitoring.md)). `RequestLogTests` checks that nothing the API logs at Information or above, in any category, holds a request's query string, its path as sent, its credential or its user. The deploy gate's lines name the CI runner's tailnet address, which is no user's.
 
-The clients' error reports (`POST /api/client-errors`, [the contract](api/README.md#client-error-reports)) are lines at Error in the category `Passel.Api.ClientErrors`. The message names the client and its version; `State` holds the client, the version, and the error's message and stack as the client sent them:
+The clients' error reports (`POST /api/client-errors`, [the contract](api/README.md#client-error-reports)) are lines at Error in the category `Passel.Api.ClientErrors`. The message names the client and its version; `State` holds the client, the version, and the report's message (the error's type, never its own message text) and stack as the client sent them:
 
 ```json
-{"EventId":1,"LogLevel":"Error","Category":"Passel.Api.ClientErrors","Message":"Client error in web 1.4.0","State":{"Client":"web","AppVersion":"1.4.0","ErrorMessage":"TypeError: x is undefined","Stack":"    at render (feed.js:1:2)","{OriginalFormat}":"Client error in {Client} {AppVersion}"}}
+{"EventId":1,"LogLevel":"Error","Category":"Passel.Api.ClientErrors","Message":"Client error in web 1.4.0","State":{"Client":"web","AppVersion":"1.4.0","ErrorMessage":"TypeError","Stack":"    at render (feed.js:1:2)","{OriginalFormat}":"Client error in {Client} {AppVersion}"}}
 ```
 
 A report has no other property, and the line holds no header, credential or client address: the endpoint rate limits by address in memory only. The fields' limits keep the largest report's line at about 15 KB, under the 16 KB at which Docker splits a line. The clients keep what the user sent out of the message and the stack.

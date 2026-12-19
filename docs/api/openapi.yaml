@@ -311,16 +311,14 @@ paths:
                 value:
                   client: web
                   appVersion: 1.4.0
-                  message: "TypeError: Cannot read properties of undefined (reading 'kind')"
-                  stack: |-
-                    TypeError: Cannot read properties of undefined (reading 'kind')
-                        at renderItem (https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:2045)
+                  message: TypeError
+                  stack: "    at renderItem (https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:2045)"
               android:
                 summary: From the Android app, without a stack
                 value:
                   client: android
                   appVersion: 1.4.0+12
-                  message: 'FormatException: Unexpected character (at character 1)'
+                  message: FormatException
                   stack: null
       responses:
         '204':

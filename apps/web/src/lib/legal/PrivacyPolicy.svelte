@@ -38,8 +38,9 @@
             Android this includes a push token, which lets us tell the app that something new has arrived.
         </li>
         <li>
-            <strong>Error reports.</strong> When one of the apps hits an error, it sends us the error message, where in
-            the code it happened and the app’s version. Never what you sent, and never your sign-in details.
+            <strong>Error reports.</strong> When one of the apps hits an error, it sends us the kind of error, such as
+            “TypeError”, where in the code it happened and the app’s version. Never the error’s own message, never what
+            you sent, and never your sign-in details.
         </li>
         <li>
             <strong>Server logs.</strong> Our server records the requests it handles, such as when each one came, the
