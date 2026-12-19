@@ -1,6 +1,6 @@
 {
   "client": "extension",
   "appVersion": "1.4.0",
-  "message": "Error: The event stream closed unexpectedly",
+  "message": "Error",
   "stack": null
 }
