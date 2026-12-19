@@ -42,6 +42,7 @@ Every build and test step is an Atom target, run the same way locally and in CI:
 | `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL |
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
+| `tests/Passel.Build.Tests/` | Unit tests of the build's helpers |
 | `packages/core/` | The web clients' core: the API client, the event stream and the feed store |
 | `packages/ui/` | The design tokens and the Material 3 Svelte components |
 | `apps/web/` | The SvelteKit web app |

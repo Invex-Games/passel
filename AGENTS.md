@@ -49,8 +49,8 @@ dotnet atom --help
 | `SetupDevEnvironment` | Installs the pinned Node, npm and Flutter where needed, restores npm and pub packages once they exist, and reports versions |
 | `BuildWeb` | Builds and type-checks the npm workspace (`npm run build` in the root): `svelte-check` on every Svelte package, and the web app's and the extension's production builds |
 | `TestWeb` | Runs the npm workspace's vitest tests (`npm test` in the root), including the check that the generated token files are up to date |
-| `BuildApi` | Builds `Passel.slnx`: the API, the AppHost and the API's tests |
-| `TestApi` | Runs the API's integration tests. They start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES`, which must be a superuser's: the schema tests create databases and roles |
+| `BuildApi` | Builds `Passel.slnx`: the API, the AppHost, the API's tests and the build's unit tests |
+| `TestApi` | Runs the tests in `Passel.slnx`: the build's unit tests, and the API's integration tests, which start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES`, which must be a superuser's: the schema tests create databases and roles |
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 | `BuildMobileRelease` | Builds the release APK, signed with the release key from .NET user secrets on `_atom`, and checks it with `apksigner verify` ([docs/android-releases.md](docs/android-releases.md)) |
@@ -114,11 +114,12 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `apps/extension/` | The WXT Chrome extension (Manifest V3) |
 | `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
-| `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/`) |
+| `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/` itself) |
 | `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL. `Database/` holds its schema setup: the `db-migrate` command, the startup check and `roles.sql` ([docs/database.md](docs/database.md)) |
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
+| `tests/Passel.Build.Tests/` | Unit tests of the build's pure helpers in `_atom/Helpers/`, whose source files they compile rather than reference `_atom` |
 | `deploy/` | The deploy: the two images' Dockerfiles (`images/`), the server's files and the deploy gate (`server/`), the site block for the server's Caddy (`caddy/`), and the gate's tests, the local end-to-end run and the backup's tests (`test/`) ([docs/deploying.md](docs/deploying.md), [docs/backups.md](docs/backups.md)) |
 | `docs/` | The docs site: `index.html` (Docsify, with no build step), `_sidebar.md` and the pages |
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
