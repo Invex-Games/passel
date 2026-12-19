@@ -48,7 +48,8 @@ const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"`<>]+/gi;
 const urlEnd = new Set(')]}\'.,;!');
 // A run of text that may hold a relative path with a query or a fragment (see scrubRelative). It matches whole runs
 // between delimiters, so it can't backtrack.
-const pathLike = /[^\s"'`()<>[\]{}]+/g;
+// Quotes, parentheses and brackets belong to the run, as they can be part of a query: those at its end are given back.
+const pathLike = /[^\s"`<>]+/g;
 // A JSON Web Token: three base64url parts, the first of them a JSON object.
 const jwt = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
 // An Authorization header's value. Bearer and Basic in any case, as schemes are; Dev as Passel's clients send it, so
@@ -57,13 +58,13 @@ const authorization = /\b(Dev|[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])(\s+
 // A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`. A quoted value is taken whole,
 // spaces and escaped quotes included; an unquoted one, or one whose quote never closes, up to a delimiter.
 const namedSecret =
-    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|["']?(?!(?:Bearer|Basic|Dev)\b|\[)[^\s"'&,;)]+)/gi;
+    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|["']?(?!(?:Bearer|Basic|Dev)\b)[^\s"'&,;)]+)/gi;
 // A long opaque run with letters and digits, such as a token, a key or an item's id.
 const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
 // A double-quoted string, across lines and past escaped quotes. V8 quotes the text it couldn't parse (`"hello" is not
 // valid JSON`), which may be what the user sent; property names, which help, are in single quotes.
 // One that never closes, as when the text was cut, is dropped to the end.
-const doubleQuoted = /"(?:[^"\\]|\\.)*(?:"|$)/g;
+const doubleQuoted = /"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)/g;
 /** The message a JSON parse error is reported with: the engine's own quotes the text it couldn't parse. */
 export const jsonParseMessage = 'The text is not valid JSON';
 /** How much of a message or a stack is scrubbed: a few times the limit, so that scrubbing a huge one stays quick. */
@@ -122,10 +123,13 @@ function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
 function scrubRelative(run: string): string {
     const at = run.search(/[?#]/);
     if (at < 0) return run;
-    const rest = run.slice(at + 1);
-    if (!run.slice(0, at).includes('/') && !rest.includes('=')) return run;
-    const position = positionStart(run);
-    return run.slice(0, at) + (position > at ? run.slice(position) : '');
+    if (!run.slice(0, at).includes('/') && !run.slice(at + 1).includes('=')) return run;
+    // The whole query goes, up to the punctuation that closes the run, such as a stack frame's `)`.
+    let end = run.length;
+    while (end > at + 1 && urlEnd.has(run[end - 1]!)) end--;
+    const core = run.slice(0, end);
+    const position = positionStart(core);
+    return run.slice(0, at) + (position > at ? core.slice(position) : '') + run.slice(end);
 }
 
 /** Where a stack frame's `:line` or `:line:column` at the end of a URL starts, or the URL's length. Linear. */

@@ -311,6 +311,11 @@ describe('scrub', () => {
         expect(scrubbed('Failed GET /items?private-meeting#agenda')).toBe('Failed GET /items');
         expect(scrubbed('at /x.js?private:1:2')).toBe('at /x.js:1:2');
         expect(scrubbed('Really? Is it #1?')).toBe('Really? Is it #1?');
+        expect(scrubbed('GET /items?note=private(meeting) failed')).toBe('GET /items) failed');
+        expect(scrubbed("/items?note=alice's-private-plan")).toBe('/items');
+        expect(scrubbed('see /items?note=[private]{x}.')).toBe('see /items}.');
+        expect(scrubbed('at f (/x.js?v=1:1:2)')).toBe('at f (/x.js:1:2)');
+        expect(scrubbed("(reading 'kind')")).toBe("(reading 'kind')");
     });
 
     it('redacts tokens and secrets', () => {
@@ -326,6 +331,8 @@ describe('scrub', () => {
         expect(scrubbed('Authorization: bearer abc.def')).toBe('Authorization: bearer [token]');
         expect(scrubbed('BASIC dXNlcjpwYXNz')).toBe('BASIC [token]');
         expect(scrubbed('the dev server stopped')).toBe('the dev server stopped');
+        expect(scrubbed('password=[hunter2] token=[private-value]')).toBe('password=[redacted] token=[redacted]');
+        expect(scrubbed('token=[redacted]')).toBe('token=[redacted]');
         expect(scrubbed(`Item ${'x7Kp2mQ9vR4tL8wN3bZ6cHf'} not found`)).toBe('Item [id] not found');
     });
 
@@ -362,6 +369,12 @@ describe('scrub', () => {
         firefox.stack = 'parse@feed.ts:1:1';
         expect(buildReport(firefox, 'web', '1').stack).toBe('parse@feed.ts:1:1');
         expect(scrubbed('cut short: "my secret note that never')).toBe('cut short: "…"');
+        expect(scrubbed('Could not parse "private meeting agenda\\')).toBe('Could not parse "…"');
+        const cut = new Error(`Could not parse "${'private meeting agenda '.repeat(500)}"`);
+        cut.stack = `Error: ${cut.message}\n    at f (x.js:1:1)`;
+        const cutReport = buildReport(cut, 'web', '1');
+        expect(cutReport.message).toBe('Error: Could not parse "…"');
+        expect(cutReport.stack).toBe('Error: Could not parse "…"');
         expect(scrubbed('Unexpected token \'m\', "my secret "... is not valid JSON')).toBe('Unexpected token \'m\', "…"... is not valid JSON');
     });
 });
