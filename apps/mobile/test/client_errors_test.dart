@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -252,6 +253,47 @@ my secret note (package:passel/a.dart:1:1)
       now = now.add(const Duration(seconds: 1));
       expect(await r.report(ArgumentError(), null), ReportOutcome.sent);
       expect(requests, hasLength(2));
+    });
+
+    test('keeps the longer pause of two 429s in flight together', () async {
+      reporter();
+      final delays = ['5', '60'];
+      final first = Completer<void>();
+      answer = (_) =>
+          http.Response('', 429, headers: {'retry-after': delays.removeAt(0)});
+      // The first answer, the shorter delay, arrives after the second
+      final client = MockClient((request) async {
+        requests.add(request);
+        final response = answer(request);
+        if (requests.length == 1) await first.future;
+        return response;
+      });
+      final overlapping = ClientErrorReporter(
+        client: client,
+        baseUri: Uri.parse('https://passel.link'),
+        appVersion: '1',
+        now: () => now,
+      );
+      final a = overlapping.report(StateError('x'), null);
+      await pumpEventQueue();
+      expect(
+        await overlapping.report(ArgumentError(), null),
+        ReportOutcome.refused,
+      );
+      first.complete();
+      expect(await a, ReportOutcome.refused);
+
+      now = now.add(const Duration(seconds: 30));
+      answer = (_) => http.Response('', 204);
+      expect(
+        await overlapping.report(const FormatException(), null),
+        ReportOutcome.paused,
+      );
+      now = now.add(const Duration(seconds: 30));
+      expect(
+        await overlapping.report(const FormatException(), null),
+        ReportOutcome.sent,
+      );
     });
 
     test('drops a report on a network failure and never throws', () async {

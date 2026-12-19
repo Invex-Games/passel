@@ -268,8 +268,11 @@ final class ClientErrorReporter {
 
     if (status >= 200 && status < 300) return ReportOutcome.sent;
     if (status == 429) {
+      // Reports in flight together may get different delays: keep the later end.
       final at = _now();
-      _pausedUntil = at.add(retryAfter(retryAfterHeader, at));
+      final until = at.add(retryAfter(retryAfterHeader, at));
+      final current = _pausedUntil;
+      if (current == null || until.isAfter(current)) _pausedUntil = until;
     }
     return ReportOutcome.refused;
   }
