@@ -104,10 +104,11 @@ test_images() {
 }
 
 # Pulls each image that Docker doesn't have yet. Docker Hub sometimes answers 429, so each pull is retried with a
-# backoff, within a bound that keeps the setup script well inside its 5 minutes. A failed pull isn't fatal:
-# Testcontainers pulls what is missing when the tests run
+# backoff. All the pulls share one deadline, $1 seconds from now (120 by default), and each attempt is cut off at what
+# is left of it, which keeps the setup script well inside its 5 minutes with time to stop Docker. A failed pull isn't
+# fatal: Testcontainers pulls what is missing when the tests run
 pull_images() {
-    local image delay ok=0
+    local image delay left ok=0 deadline=$((SECONDS + ${1:-120}))
     while IFS= read -r image; do
         [ -n "$image" ] || continue
         if docker image inspect "$image" >/dev/null 2>&1; then
@@ -116,11 +117,17 @@ pull_images() {
         fi
         delay=5
         for attempt in 1 2 3 4 5; do
-            if docker pull --quiet "$image" >/dev/null; then
+            left=$((deadline - SECONDS))
+            if [ "$left" -le 0 ]; then
+                echo "Out of time to pull $image" >&2
+                ok=1
+                break
+            fi
+            if timeout "$left" docker pull --quiet "$image" >/dev/null; then
                 log "Pulled $image"
                 break
             fi
-            if [ "$attempt" -eq 5 ]; then
+            if [ "$attempt" -eq 5 ] || [ $((deadline - SECONDS)) -le "$delay" ]; then
                 echo "Could not pull $image" >&2
                 ok=1
                 break
@@ -186,7 +193,7 @@ case "$mode" in
 
     --pull-images)
         start_docker
-        pull_images
+        pull_images 600
         ;;
 
     *)
