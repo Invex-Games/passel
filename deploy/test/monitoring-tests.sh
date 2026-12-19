@@ -245,8 +245,14 @@ probe_output+=$'\ncheck=certificate host=passel.link days_left=3'
 
 now=$(date +%s)
 mapfile -t probe_lines <<<"$probe_output"
-push_probe_lines "$((now - 60))000000000" "${probe_lines[@]}"
-push_probe_lines "${now}000000000" "${probe_lines[@]}"
+# A disk and a certificate that were bad a minute ago and are fine now: the rules read the latest value, not the
+# worst in the window, so neither may alert
+push_probe_lines "$((now - 60))000000000" "${probe_lines[@]}" \
+    "check=disk path=/pmt-recovered used_percent=97 available_kb=10" \
+    "check=certificate host=renewed.example days_left=2"
+push_probe_lines "${now}000000000" "${probe_lines[@]}" \
+    "check=disk path=/pmt-recovered used_percent=40 available_kb=900" \
+    "check=certificate host=renewed.example days_left=89"
 
 # Grafana evaluates every minute: the rules with no "for" fire, the unhealthy one is pending first
 states() {
@@ -277,6 +283,13 @@ for rule in "${want_active[@]}"; do
     check "the rule '$rule' goes off" grep -qE "^$rule=(pending|firing)$" <<<"$current"
 done
 check "the rule 'Passel monitoring silent' stays quiet" grep -qx "Passel monitoring silent=inactive" <<<"$current"
+instances=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r')
+check_jq "a disk that recovered doesn't alert" "$instances" \
+    '[.data.groups[].rules[].alerts[]? | select(.labels.path == "/pmt-recovered" and .state != "Normal")] | length == 0'
+check_jq "a renewed certificate doesn't alert" "$instances" \
+    '[.data.groups[].rules[].alerts[]? | select(.labels.host == "renewed.example" and .state != "Normal")] | length == 0'
+check_jq "the expiring certificate alerts by its host" "$instances" \
+    'any(.data.groups[].rules[].alerts[]?; .labels.host == "passel.link" and .state != "Normal")'
 health=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r' |
     jq -r '.data.groups[] | select(.name == "passel") | .rules[] | select(.health != "ok") | "\(.name): \(.lastError)"')
 check "every rule evaluates without an error" test -z "$health"

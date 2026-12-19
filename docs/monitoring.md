@@ -67,15 +67,15 @@ Before any line reaches Loki, from a container or the journal, Alloy replaces th
 
 ## The alerts
 
-Grafana evaluates every rule once a minute, on the last 10 minutes of logs, and sends what fires to the Telegram chat, at most every 5 minutes for a group and again every 4 hours while it lasts. The rules are in [`rules.yaml`](https://github.com/Invex-Games/passel/blob/main/deploy/monitoring/grafana/provisioning/alerting/rules.yaml), in the folder **Passel**.
+Grafana evaluates every rule once a minute and sends what fires to the Telegram chat, at most every 5 minutes for a group and again every 4 hours while it lasts. Each rule looks only at now: a count over the last few minutes, or the latest reading the probe made, so an alert clears as soon as what caused it does. The rules are in [`rules.yaml`](https://github.com/Invex-Games/passel/blob/main/deploy/monitoring/grafana/provisioning/alerting/rules.yaml), in the folder **Passel**.
 
 | Alert | Fires when | First look |
 |-|-|-|
 | **Passel container unhealthy** (critical) | The probe finds `api`, `web` or `postgres` missing, stopped or unhealthy twice in 3 minutes, for 2 minutes | `sudo passel-deploy-gate status`, then `sudo docker logs --tail 200 passel-api-1` |
 | **Passel API 5xx responses** (critical) | The API answered 5xx three or more times in 10 minutes, not counting requests the client gave up on | Explore: `{job="docker", project="passel", service="api"} \| json \| State_StatusCode >= 500` |
-| **Passel API error logged** (warning) | The API or `db-migrate` logged an `Error` or `Critical` line in the last 5 minutes | Explore: `{job="docker", project="passel", level=~"Error\|Critical"}` |
-| **Passel disk filling** (warning) | The file system that holds Docker's data (the database and the files) or the root is over 85% full for 10 minutes | `df -h`, `sudo docker system df` |
-| **Passel certificate expiring** (warning) | The certificate `passel.link` serves has less than 14 days left, for 10 minutes. Caddy renews at 30 days, so renewal has been failing for two weeks | The owner's Caddy's logs |
+| **Passel API error logged** (warning) | The API, or a `db-migrate` that ran long enough for Alloy to find its log, logged an `Error` or `Critical` line in the last 5 minutes. The gate removes `db-migrate` when it ends and Alloy looks for new logs every 10 seconds, so a quick failed migration may never reach Loki: it fails the Deploy job, and the gate journals `failed at db-migrate` | Explore: `{job="docker", project="passel", level=~"Error\|Critical"}` |
+| **Passel disk filling** (warning) | The probe's latest reading of the file system that holds Docker's data (the database and the files), or of the root, has been over 85% full for 10 minutes | `df -h`, `sudo docker system df` |
+| **Passel certificate expiring** (warning) | The probe's latest look at the certificate `passel.link` serves has found less than 14 days left, for 10 minutes. Caddy renews at 30 days, so renewal has been failing for two weeks | The owner's Caddy's logs |
 | **Passel monitoring silent** (critical) | No probe line for 10 minutes, or Loki can't be queried, for 5 minutes: the timer, Alloy or Loki has stopped, so the other alerts can't fire | `systemctl status passel-probe.timer`, `sudo passel-monitoring status` |
 | The backup missed a night or failed | Healthchecks.io, not Grafana ([Backups and restore](backups.md)) | `journalctl -u passel-backup` |
 | The site is down from outside | UptimeRobot (below) | The rows above |
@@ -158,6 +158,7 @@ After this change is merged, on the server:
 - every rule and the contact point are provisioned;
 - a container of the project `passel` reaches Loki with its level, and another project's doesn't;
 - a made-up SAS token's signature, in an Azure URL and in a JSON-escaped one, is redacted before Loki;
-- with the probe's lines and the API's lines pushed in, the 5xx, error, unhealthy and certificate rules go off, and the silence rule doesn't.
+- with the probe's lines and the API's lines pushed in, the 5xx, error, unhealthy and certificate rules go off, and the silence rule doesn't;
+- a disk that was over 85% and a certificate that had 2 days left a minute ago, and are fine now, don't go off: the rules read the latest reading.
 
 It can't show the journal, which a container on a developer's machine or a CI runner doesn't have, Telegram, or the tailnet: the owner's step 7 does.

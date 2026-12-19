@@ -1,7 +1,9 @@
 # Passel's alert rules (docs/monitoring.md#the-alerts), evaluated by Grafana every minute on the logs in Loki.
 # Templates use $labels as they are: Grafana expands no environment variables in alert rules.
 #
-# Each rule: A is a LogQL range query over the last 10 minutes, B its last value, C the threshold that fires.
+# Each rule: A is a LogQL instant query, so it sees only the current window: a count over it, or the latest reading.
+# B is its value and C the threshold that fires. Counts that drop to nothing give no data, which is OK but for the
+# silence rule.
 # The backup missing a night is Healthchecks.io's alert, not Grafana's (docs/backups.md).
 apiVersion: 1
 
@@ -32,7 +34,7 @@ groups:
             model:
               refId: A
               editorMode: code
-              queryType: range
+              queryType: instant
               expr: 'sum by (service) (count_over_time({job="journal", identifier="passel-probe"} | logfmt | check="container" | health!="healthy" [3m]))'
           - refId: B
             datasourceUid: __expr__
@@ -72,7 +74,7 @@ groups:
             model:
               refId: A
               editorMode: code
-              queryType: range
+              queryType: instant
               expr: 'sum(count_over_time({job="journal", identifier="passel-probe"} [10m]))'
           - refId: B
             datasourceUid: __expr__
@@ -112,7 +114,7 @@ groups:
             model:
               refId: A
               editorMode: code
-              queryType: range
+              queryType: instant
               expr: 'sum(count_over_time({job="docker", project="passel", service="api"} | json | Category="Passel.Api.Requests" | State_StatusCode >= 500 | State_Aborted!="true" [10m]))'
           - refId: B
             datasourceUid: __expr__
@@ -131,7 +133,9 @@ groups:
                 - evaluator:
                     type: gt
                     params: [2]
-      # Any Error or Critical line from the API or db-migrate
+      # Any Error or Critical line from the API or db-migrate. The gate runs db-migrate with run --rm, so a migration
+      # that fails before Alloy finds its log (it looks every 10 seconds) is missed here: the deploy fails instead,
+      # and the gate journals "failed at db-migrate"
       - uid: passel-api-errors
         title: Passel API error logged
         condition: C
@@ -152,7 +156,7 @@ groups:
             model:
               refId: A
               editorMode: code
-              queryType: range
+              queryType: instant
               expr: 'sum(count_over_time({job="docker", project="passel", level=~"Error|Critical"} [5m]))'
           - refId: B
             datasourceUid: __expr__
@@ -192,8 +196,8 @@ groups:
             model:
               refId: A
               editorMode: code
-              queryType: range
-              expr: 'max by (path) (max_over_time({job="journal", identifier="passel-probe"} | logfmt | check="disk" | unwrap used_percent | __error__="" [10m]))'
+              queryType: instant
+              expr: 'max by (path) (last_over_time({job="journal", identifier="passel-probe"} | logfmt check, path, used_percent | check="disk" | unwrap used_percent | __error__="" [10m]))'
           - refId: B
             datasourceUid: __expr__
             model:
@@ -233,8 +237,8 @@ groups:
             model:
               refId: A
               editorMode: code
-              queryType: range
-              expr: 'min by (host) (min_over_time({job="journal", identifier="passel-probe"} | logfmt | check="certificate" | unwrap days_left | __error__="" [10m]))'
+              queryType: instant
+              expr: 'min by (host) (last_over_time({job="journal", identifier="passel-probe"} | logfmt check, host, days_left | check="certificate" | unwrap days_left | __error__="" [10m]))'
           - refId: B
             datasourceUid: __expr__
             model:
