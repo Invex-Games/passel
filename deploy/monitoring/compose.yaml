@@ -70,6 +70,7 @@ services:
       - ./config.alloy:/etc/alloy/config.alloy:ro
       # Its positions in the files it reads. A path the image does not have, so the new volume is root's
       - alloy:/alloy
+      # passel-monitoring sets it from docker info's DockerRootDir
       - ${PASSEL_DOCKER_CONTAINERS:-/var/lib/docker/containers}:/var/lib/docker/containers:ro
       - /var/log/journal:/var/log/journal:ro
       - /run/log/journal:/run/log/journal:ro
@@ -111,7 +112,7 @@ services:
     tmpfs:
       - /tmp
     ports:
-      # Loopback only: never the public internet (decision 0011)
+      # Loopback only: never the public internet (decision 0011). passel-monitoring sets the port from monitoring.env
       - 127.0.0.1:${PASSEL_GRAFANA_PORT:-3300}:3000
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]

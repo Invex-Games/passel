@@ -32,8 +32,30 @@ die() {
     exit 1
 }
 
+# Where Docker keeps the containers' log files, from Docker itself: a snap's Docker or a moved data-root keeps them
+# elsewhere than /var/lib/docker, and Alloy would then ship nothing
+containers_dir() {
+    local root
+    root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) || root=
+    printf '%s/containers' "${root:-/var/lib/docker}"
+}
+
+# Grafana's port on the loopback address: PASSEL_GRAFANA_PORT in the env file, or 3300
+grafana_port() {
+    local port=
+    if [[ -f $ENV_FILE ]]; then
+        port=$(env_value PASSEL_GRAFANA_PORT)
+    fi
+    [[ -n $port ]] || port=${PASSEL_GRAFANA_PORT:-3300}
+    [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || die "PASSEL_GRAFANA_PORT must be a port number, not $port"
+    printf '%s' "$port"
+}
+
 compose() {
-    PASSEL_MONITORING_ENV=$ENV_FILE docker compose \
+    local port
+    port=$(grafana_port) || exit 1
+    PASSEL_MONITORING_ENV=$ENV_FILE PASSEL_DOCKER_CONTAINERS=$(containers_dir) PASSEL_GRAFANA_PORT=$port \
+        docker compose \
         --project-name "$PROJECT" \
         --project-directory "$ROOT" \
         --file "$ROOT/compose.yaml" \
@@ -60,6 +82,13 @@ check_env() {
         [[ -n $(env_value "$name") ]] || missing+=("$name")
     done
     [[ ${#missing[@]} -eq 0 ]] || die "fill in ${missing[*]} in $ENV_FILE (docs/monitoring.md)"
+
+    # On the server only: a developer's Docker Desktop keeps it inside its VM
+    if [[ $EUID -eq 0 ]]; then
+        local containers
+        containers=$(containers_dir)
+        [[ -d $containers ]] || die "Docker's containers directory $containers is missing, so Alloy would ship nothing"
+    fi
 
     # The env file is read raw, which Compose supports from 2.30
     local version
@@ -98,7 +127,9 @@ main() {
         reset-password)
             [[ $# -eq 1 ]] || die "$USAGE"
             check_env
-            # Read from the env file inside the container, so the password never reaches a command line
+            # Recreated first, so the container's environment holds the password now in the env file, which grafana
+            # cli reads from there rather than from this script's command line
+            compose up --detach --wait --wait-timeout 180 --force-recreate grafana
             compose exec -T grafana sh -c \
                 'grafana cli --homepath /usr/share/grafana admin reset-admin-password "$GF_SECURITY_ADMIN_PASSWORD"' \
                 >/dev/null

@@ -42,7 +42,7 @@ The stack changes only when the owner runs `sudo passel-monitoring up`:
 
 ### How lines get to Loki
 
-Alloy reads the json-file logs in `/var/lib/docker/containers` and the journal, read-only. Docker writes each line of a Passel container with its compose project and service, because `deploy/server/compose.yaml` and `deploy/monitoring/compose.yaml` set the json-file option `labels: com.docker.compose.project,com.docker.compose.service`. Alloy keeps the lines of the projects `passel` and `passel-monitoring` and drops the rest. PostgreSQL keeps its old logging options, since changing them would restart the database on the next deploy, so its lines aren't shipped.
+Alloy reads the json-file logs in Docker's `containers` directory (`/var/lib/docker/containers`, or wherever `docker info` says Docker keeps its data: `passel-monitoring` asks it) and the journal, read-only. Docker writes each line of a Passel container with its compose project and service, because `deploy/server/compose.yaml` and `deploy/monitoring/compose.yaml` set the json-file option `labels: com.docker.compose.project,com.docker.compose.service`. Alloy keeps the lines of the projects `passel` and `passel-monitoring` and drops the rest. PostgreSQL keeps its old logging options, since changing them would restart the database on the next deploy, so its lines aren't shipped.
 
 Each line in Loki has these labels:
 
@@ -120,8 +120,9 @@ After this change is merged, on the server:
    | `GF_SECURITY_ADMIN_PASSWORD` | `openssl rand -hex 24`, into the password manager. Grafana sets it only when it first creates its database; to change it later, edit the file and run `sudo passel-monitoring reset-password` |
    | `GF_SERVER_ROOT_URL` | The address from step 5, for the links in the alerts |
    | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | From step 2 |
+   | `PASSEL_GRAFANA_PORT` | 3300, unless something on the server already uses it |
 
-   Compose reads the file raw, so no value needs quoting or escaping. It needs Docker Compose 2.30 or later, which `passel-monitoring` checks.
+   Compose reads the file raw, so no value needs quoting or escaping. `passel-monitoring reset-password` recreates Grafana's container first, so it picks up a changed password. It needs Docker Compose 2.30 or later, which `passel-monitoring` checks.
 
 4. **Start it:** `sudo passel-monitoring up`. It refuses until every value is filled in, then waits for the containers and prints them.
 

@@ -152,6 +152,7 @@ sed -i \
     -e "s|^GF_SECURITY_ADMIN_PASSWORD=.*|GF_SECURITY_ADMIN_PASSWORD=$password|" \
     -e 's|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=0:not-a-token|' \
     -e 's|^TELEGRAM_CHAT_ID=.*|TELEGRAM_CHAT_ID=0|' \
+    -e "s|^PASSEL_GRAFANA_PORT=.*|PASSEL_GRAFANA_PORT=$PORT|" \
     "$work/monitoring.env"
 monitoring up || {
     not_ok "the stack starts"
@@ -265,6 +266,18 @@ health=$(grafana /api/prometheus/grafana/api/v1/rules | tr -d '\r' |
     jq -r '.data.groups[] | select(.name == "passel") | .rules[] | select(.health != "ok") | "\(.name): \(.lastError)"')
 check "every rule evaluates without an error" test -z "$health"
 [[ -z $health ]] || echo "$health" >&2
+
+# --- Changing the admin password ------------------------------------------------------------------------------------
+
+echo "--- reset-password"
+new_password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+sed -i "s|^GF_SECURITY_ADMIN_PASSWORD=.*|GF_SECURITY_ADMIN_PASSWORD=$new_password|" "$work/monitoring.env"
+if monitoring reset-password >"$work/out" 2>&1; then
+    password=$new_password
+    check_jq "reset-password sets the password now in monitoring.env" "$(grafana /api/user | tr -d '\r')" '.login == "admin"'
+else
+    not_ok "reset-password: $(tail -n 3 "$work/out")"
+fi
 
 echo "monitoring tests: $passed passed, $failed failed"
 [[ $failed -eq 0 ]]
