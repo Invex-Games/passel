@@ -204,6 +204,9 @@ sas_lines=$(
     printf 'passel-backup: Fatal: GET https://example.blob.core.windows.net/restic/keys/k?sv=2024-01-01&sp=rl&sig=%s%%3D failed %s\n' \
         "$fake_signature" "sas-$run_id"
     printf '{"LogLevel":"Warning","Message":"https://example.test/x?a=1\\u0026sig=%s2 sas-%s"}\n' "$fake_signature" "$run_id"
+    # A signature with JSON's escapes of + and / in it: none of it may come out
+    printf '{"LogLevel":"Warning","Message":"https://example.test/x?sig=Head\\u002B\\/%s\\u0026b=1 sas-%s"}\n' \
+        "$fake_signature" "$run_id"
 )
 
 run_logging() {
@@ -222,10 +225,12 @@ wait_for_lines "an API container's lines reach Loki, with their level" \
     "{job=\"docker\", project=\"passel\", service=\"api\", level=\"Error\"} |= \"test-error-$run_id\"" 1
 wait_for_lines "the 5xx lines parse" \
     '{job="docker", project="passel", service="api"} | json | Category="Passel.Api.Requests" | State_StatusCode >= 500 | State_Aborted!="true"' 4
-wait_for_lines "the lines with SAS tokens reach Loki" "{job=\"docker\", project=\"passel\"} |= \"sas-$run_id\"" 2
+wait_for_lines "the lines with SAS tokens reach Loki" "{job=\"docker\", project=\"passel\"} |= \"sas-$run_id\"" 3
 check "a SAS token's signature is redacted before Loki" test "$(count_lines "{job=\"docker\"} |= \"$fake_signature\"")" -eq 0
 check "an Azure URL's whole query string is redacted" test \
     "$(count_lines "{job=\"docker\"} |= \"sas-$run_id\" |= \"core.windows.net/restic/keys/k?REDACTED failed\"")" -eq 1
+check "a signature with JSON escapes in it is redacted up to the escaped &" test \
+    "$(count_lines "{job=\"docker\"} |= \"sas-$run_id\" |= "'`sig=REDACTED\u0026b=1`')" -eq 1
 check "another project's container is dropped" test "$(count_lines "{job=\"docker\"} |= \"$other_line\"")" -eq 0
 check "a project that is neither passel nor passel-monitoring is dropped" test "$(count_lines "{job=\"docker\", project=\"$PROJECT\"}")" -eq 0
 
