@@ -201,6 +201,15 @@ describe('the reporter', () => {
         expect(buildReport(renamed, 'web', '1', { allowedOrigins: [site] }).stack).toBe(`    at save (${frame}:5:6)`);
     });
 
+    it('reads a huge stack quickly whatever its header', () => {
+        const huge = errorWith(new Error('x'), `Error: other\n${'line\n'.repeat(2_000_000)}    at save (${frame}:5:6)`);
+        const firefox = errorWith(new Error('x'), `${'save@${frame}:1:2\n'.repeat(500_000)}`);
+        const started = performance.now();
+        expect(buildReport(huge, 'web', '1', { allowedOrigins: [site] }).stack).toBeNull();
+        expect(buildReport(firefox, 'web', '1', { allowedOrigins: [site] }).stack!.split('\n')).toHaveLength(30);
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
     it('gives the error name only when it looks like one code set', () => {
         const named = new Error('x');
         named.name = 'ApiError';

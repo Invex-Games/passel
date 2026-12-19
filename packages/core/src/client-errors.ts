@@ -180,8 +180,8 @@ function withoutHeader(error: Error): string {
     const header = error.message ? `${error.name}: ${error.message}` : String(error.name);
     if (stack.startsWith(header)) return stack.slice(header.length);
     // A message can't be found in the stack (a name or message changed after it was made): skip lines until one is a
-    // V8 frame, if the stack has any.
-    const lines = stack.split('\n');
+    // V8 frame, if the stack has any. Only as much as stackFrames reads, so that a huge stack stays quick.
+    const lines = stack.slice(0, readStackLength).split('\n');
     const first = lines.findIndex((line) => line.trimStart().startsWith('at '));
     return first > 0 ? lines.slice(first).join('\n') : stack;
 }
