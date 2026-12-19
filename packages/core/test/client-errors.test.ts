@@ -288,6 +288,13 @@ describe('scrub', () => {
         expect(scrubbed("at x ('https://example.com/it's(mine)')")).toBe("at x ('[url])')");
     });
 
+    it('scrubs long runs of punctuation and digits in linear time', () => {
+        const started = performance.now();
+        scrub(`https://example.com/${'!'.repeat(50_000)}x ${site}/a${':1'.repeat(50_000)}x`);
+        buildReport(new Error('!'.repeat(1_000_000)), 'web', '1');
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
     it('drops a query after a relative path', () => {
         expect(scrubbed('GET /api/items?cursor=c42&limit=50 failed')).toBe('GET /api/items failed');
         expect(scrubbed('/callback#id_token=abc.def')).toBe('/callback');

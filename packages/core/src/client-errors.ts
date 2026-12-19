@@ -45,7 +45,7 @@ export interface ScrubOptions {
 // parentheses can be part of a path, so they belong to the URL, but those at its end are given back (see scrubUrl).
 const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"`<>]+/gi;
 // What ends a URL in text rather than belongs to it: `(https://…/x.js:1:2)`, `'https://…'`, `https://…/a.`.
-const urlEnd = /[)\]}'.,;!]+$/;
+const urlEnd = new Set(')]}\'.,;!');
 // A query or a fragment that holds a parameter, after a relative path or on its own: `/items?cursor=…`, `#token=…`.
 const relativeQuery = /[?#][\w.%~-]+=[^\s"'`()<>[\]{}]*/g;
 // A JSON Web Token: three base64url parts, the first of them a JSON object.
@@ -60,8 +60,8 @@ const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
 // A double-quoted string. V8 quotes the text it couldn't parse (`"hello" is not valid JSON`), which may be what the
 // user sent; property names, which help, are in single quotes.
 const doubleQuoted = /"[^"\n]*"/g;
-// A stack frame's `:line:column` at the end of a URL, which is kept.
-const position = /(?::\d+){1,2}$/;
+/** How much of a message or a stack is scrubbed: a few times the limit, so that scrubbing a huge one stays quick. */
+const scrubbedLength = 8_000;
 
 /**
  * Removes from an error's message or stack what a report may not carry: queries and fragments of URLs, URLs on other
@@ -81,13 +81,14 @@ export function scrub(text: string, options: ScrubOptions = {}): string {
 
 /** A URL on an allowed origin without its query or fragment, or `[url]`, followed by the punctuation after it. */
 function scrubUrl(match: string, allowed: ReadonlySet<string>): string {
-    const after = urlEnd.exec(match)?.[0] ?? '';
-    return scrubBareUrl(match.slice(0, match.length - after.length), allowed) + after;
+    // Scanned from the end by hand: a `[…]+$` regex backtracks in quadratic time on a long run of them.
+    let end = match.length;
+    while (end > 0 && urlEnd.has(match[end - 1]!)) end--;
+    return scrubBareUrl(match.slice(0, end), allowed) + match.slice(end);
 }
 
 function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
-    const at = position.exec(url);
-    const tail = at?.[0] ?? '';
+    const tail = url.slice(positionStart(url));
     const bare = url.slice(0, url.length - tail.length);
     let origin: string;
     try {
@@ -100,6 +101,18 @@ function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
     if (!kept) return '[url]';
     const end = bare.search(/[?#]/);
     return (end < 0 ? bare : bare.slice(0, end)) + tail;
+}
+
+/** Where a stack frame's `:line` or `:line:column` at the end of a URL starts, or the URL's length. Linear. */
+function positionStart(url: string): number {
+    let start = url.length;
+    for (let part = 0; part < 2; part++) {
+        let i = start;
+        while (i > 0 && url.charCodeAt(i - 1) >= 48 && url.charCodeAt(i - 1) <= 57) i--;
+        if (i === start || i === 0 || url[i - 1] !== ':') break;
+        start = i - 1;
+    }
+    return start;
 }
 
 /**
@@ -134,9 +147,9 @@ export function buildReport(
         // A getter that throws: no stack.
     }
 
-    message = truncate(scrub(message, options).trim(), maxMessageLength);
+    message = truncate(scrub(message.slice(0, scrubbedLength), options).trim(), maxMessageLength);
     if (message.trim() === '') message = 'Error';
-    stack = stack === null ? null : truncate(scrub(stack, options), maxStackLength);
+    stack = stack === null ? null : truncate(scrub(stack.slice(0, scrubbedLength), options), maxStackLength);
     return { client, appVersion: toAppVersion(appVersion), message, stack };
 }
 
