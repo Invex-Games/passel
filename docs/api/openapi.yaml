@@ -311,9 +311,8 @@ paths:
                 value:
                   client: web
                   appVersion: 1.4.0
-                  message: "TypeError: Cannot read properties of undefined (reading 'kind')"
+                  message: TypeError
                   stack: |-
-                    TypeError: Cannot read properties of undefined (reading 'kind')
                         at renderItem (https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:2045)
               android:
                 summary: From the Android app, without a stack
