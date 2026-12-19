@@ -291,8 +291,9 @@ paths:
         The web app, the extension and the Android app report their unhandled errors here. The API
         logs each report at Error, so the monitoring stack alerts on it (decision 0011). It needs no
         credentials, because an error on the sign-in page has no session, and it ignores any it
-        gets. A client removes what the user sent, URL queries and tokens from the message and the
-        stack before it sends them, and cuts them to fit the limits: a report over a limit is
+        gets. A report carries only the error's type and its stack frames, never the error's own
+        message text, which may quote what the user sent. A frame outside the app's own code keeps
+        no location but `[url]`. A client cuts both to fit the limits: a report over a limit is
         refused, not shortened.
 
         Rate limited before the body is read, refused reports included: 10 a minute from one
@@ -627,14 +628,18 @@ components:
           maxLength: 32
         message:
           type: string
-          description: The error's message. Not empty or whitespace only.
+          description: |
+            The error's type, such as `TypeError`, or a fixed phrase when the error has none,
+            never the error's own message text. Not empty or whitespace only.
           minLength: 1
           maxLength: 500
         stack:
           type:
             - string
             - 'null'
-          description: Where in the code it happened, when the client knows.
+          description: |
+            The stack's frames only, one per line, when the client knows them: no message, and no
+            location outside the app's own code but `[url]`.
           maxLength: 2000
       additionalProperties: false
     ResyncEvent:
