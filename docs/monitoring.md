@@ -63,7 +63,7 @@ The API writes its logs as JSON in Production, one line each (`Logging:Console:F
 
 A request that matched no route logs `(unmatched)`, and a method that isn't a standard one logs `OTHER`. `/api/health` isn't logged: the container's health check asks every 15 seconds. ASP.NET Core's own request lines, which hold the full URL, stay off. So the request line holds no query string, header, token, body, item content, user or client address ([0010](decisions/0010-privacy-and-deletion.md), [0011](decisions/0011-monitoring.md)). `RequestLogTests` checks that nothing the API logs at Information or above, in any category, holds a request's query string, its path as sent, its credential or its user. The deploy gate's lines name the CI runner's tailnet address, which is no user's.
 
-Before any line reaches Loki, from a container or the journal, Alloy replaces the whole query string of any Azure Storage URL (`*.core.windows.net`) and any `sig=` parameter with `REDACTED`. The backup reaches Azure with a SAS token in the URL, so a restic error that printed that URL would otherwise keep the token in Loki for 14 days.
+Before any line reaches Loki, from a container or the journal, Alloy replaces the whole query string of any Azure Storage URL (`*.core.windows.net`) and the value of any `sig=` (in a query string or on its own, plain or JSON-escaped) with `REDACTED`. The backup reaches Azure with a SAS token in the URL, so a restic error that printed that URL would otherwise keep the token in Loki for 14 days.
 
 ## The alerts
 

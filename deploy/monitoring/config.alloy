@@ -105,7 +105,7 @@ loki.source.journal "host" {
 
 // Every line, from containers and the journal, before it reaches Loki. The backup reaches Azure with a SAS token in
 // the URL's query string: should restic or its Azure backend ever print such a URL, the token must not sit in Loki
-// for 14 days. Replaced: the whole query string of any Azure Storage URL, and any sig= parameter anywhere
+// for 14 days. Replaced: the whole query string of any Azure Storage URL, and any sig= value anywhere
 loki.process "redact" {
 	stage.replace {
 		expression = "(?i)\\.core\\.windows\\.net[^\\s?\"'<>]*\\?([^\\s\"'<>]+)"
@@ -113,9 +113,10 @@ loki.process "redact" {
 	}
 
 	stage.replace {
-		// & as it is, or as .NET's JSON writes it. The signature runs on through JSON's escapes of /, + and =
+		// After anything but a letter, digit or _ (?, &, a space, a quote, the start of the line), or after & as .NET's
+		// JSON writes it. The signature runs on through JSON's escapes of /, + and =
 		// (\/, \u002B), but not an escaped & or quote (\u0026, \u0022)
-		expression = "(?i)(?:[?&]|\\\\u0026)sig=((?:[^&\\s\"'<>\\\\]|\\\\/|\\\\u00(?:2[013-57-9a-f]|[013-9a-f][0-9a-f]))+)"
+		expression = "(?i)(?:^|\\\\u0026|[^a-z0-9_])sig=((?:[^&\\s\"'<>\\\\]|\\\\/|\\\\u00(?:2[013-57-9a-f]|[013-9a-f][0-9a-f]))+)"
 		replace    = "REDACTED"
 	}
 
