@@ -54,7 +54,7 @@ dotnet atom --help
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 | `BuildMobileRelease` | Builds the release APK, signed with the release key from .NET user secrets on `_atom`, and checks it with `apksigner verify` ([docs/android-releases.md](docs/android-releases.md)) |
-| `TestDeploy` | Tests the deploy gate (`deploy/test/gate-tests.sh`), lints the deploy scripts with shellcheck when it is installed (always in CI), and validates the compose file and both Caddyfiles. Needs bash and Docker |
+| `TestDeploy` | Tests the deploy gate (`deploy/test/gate-tests.sh`), lints the deploy scripts with shellcheck when it is installed (always in CI), validates both compose files and both Caddyfiles, and runs the monitoring stack and its alert rules on Docker (`deploy/test/monitoring-tests.sh`, about a minute). Needs bash, Docker, curl and jq |
 | `BuildImages` | Builds the API and web images from `deploy/images/`, without pushing. Needs Docker; the version is GitVersion's, so run it from a normal clone or give `--image-version` |
 | `PublishImages` | Builds the images and, with `--push-images true`, pushes them to `ghcr.io/invex-games` and hands their digests to `Deploy`. CI runs it on `main` only. Depends on every build and test target: `--skip` leaves them out |
 | `PublishApk` | Builds the signed release APK with `PublishImages`' version, verifies it, and with `--publish-apk true` attaches it to the GitHub Release `v<version>`. Only CI publishes, in the `production` environment |
@@ -120,7 +120,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
 | `tests/Passel.Build.Tests/` | Unit tests of the build's pure helpers in `_atom/Helpers/`, whose source files they compile rather than reference `_atom` |
-| `deploy/` | The deploy: the two images' Dockerfiles (`images/`), the server's files and the deploy gate (`server/`), the site block for the server's Caddy (`caddy/`), and the gate's tests, the local end-to-end run and the backup's tests (`test/`) ([docs/deploying.md](docs/deploying.md), [docs/backups.md](docs/backups.md)) |
+| `deploy/` | The deploy: the two images' Dockerfiles (`images/`), the server's files and the deploy gate (`server/`), the site block for the server's Caddy (`caddy/`), the monitoring's compose project (`monitoring/`), and the gate's tests, the local end-to-end run, the backup's tests and the monitoring's tests (`test/`) ([docs/deploying.md](docs/deploying.md), [docs/backups.md](docs/backups.md), [docs/monitoring.md](docs/monitoring.md)) |
 | `docs/` | The docs site: `index.html` (Docsify, with no build step), `_sidebar.md` and the pages |
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |

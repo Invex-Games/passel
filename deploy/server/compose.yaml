@@ -26,6 +26,15 @@ x-logging: &logging
     max-size: 10m
     max-file: "5"
 
+# The same, with the labels the monitoring's Alloy knows a container's lines by (docs/monitoring.md). PostgreSQL keeps
+# the plain one: a change to its logging options would recreate it, and restart the database, on the next deploy
+x-logging-shipped: &logging-shipped
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+    labels: com.docker.compose.project,com.docker.compose.service
+
 # PostgreSQL's image starts as root and steps down to its own user, so it keeps its capabilities, but gains no more
 x-no-new-privileges: &no-new-privileges
   security_opt:
@@ -87,7 +96,7 @@ services:
       - backend
     <<: *no-new-privileges
     labels: *labels
-    logging: *logging
+    logging: *logging-shipped
 
   # Applies the schema add-only and grants passel_api its privileges (docs/database.md)
   db-migrate:
@@ -109,7 +118,7 @@ services:
       - backend
     <<: *hardening
     labels: *labels
-    logging: *logging
+    logging: *logging-shipped
 
   api:
     image: *api-image
@@ -147,7 +156,7 @@ services:
           - passel-api
     <<: *hardening
     labels: *labels
-    logging: *logging
+    logging: *logging-shipped
 
   web:
     image: ${PASSEL_WEB_IMAGE:?release.env names the web image; deploy through passel-deploy-gate}
@@ -170,7 +179,7 @@ services:
           - passel-web
     <<: *hardening
     labels: *labels
-    logging: *logging
+    logging: *logging-shipped
 
 networks:
   # PostgreSQL and the services that reach it. Not internal: the API will fetch link previews and Google's keys

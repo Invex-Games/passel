@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# passel-monitoring: starts, upgrades and inspects Passel's monitoring stack (docs/monitoring.md). install.sh installs
+# it as /usr/local/bin/passel-monitoring; run it as root:
+#
+#   passel-monitoring up                 start the stack, or recreate it on the files install.sh put in place
+#   passel-monitoring status             the containers and their health
+#   passel-monitoring logs [<service>]   the last 200 lines of loki, alloy or grafana, or of all three
+#   passel-monitoring reset-password     set Grafana's admin password to the one in monitoring.env again
+#   passel-monitoring stop               stop the stack, keeping its data
+#
+# The stack is the compose project passel-monitoring in /opt/passel/monitoring, which the deploy gate never touches.
+# PASSEL_MONITORING_ROOT and PASSEL_MONITORING_ENV point it elsewhere, for tests, when not running as root.
+set -euo pipefail
+umask 077
+
+if [[ $EUID -eq 0 ]]; then
+    ROOT=/opt/passel/monitoring
+    ENV_FILE=/opt/passel/monitoring.env
+    PROJECT=passel-monitoring
+else
+    ROOT=${PASSEL_MONITORING_ROOT:-/opt/passel/monitoring}
+    ENV_FILE=${PASSEL_MONITORING_ENV:-/opt/passel/monitoring.env}
+    PROJECT=${PASSEL_MONITORING_PROJECT:-passel-monitoring}
+fi
+readonly ROOT ENV_FILE PROJECT
+
+readonly USAGE='usage: passel-monitoring up | status | logs [loki|alloy|grafana] | reset-password | stop'
+readonly REQUIRED=(GF_SECURITY_ADMIN_PASSWORD TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID)
+
+die() {
+    echo "passel-monitoring: $*" >&2
+    exit 1
+}
+
+compose() {
+    PASSEL_MONITORING_ENV=$ENV_FILE docker compose \
+        --project-name "$PROJECT" \
+        --project-directory "$ROOT" \
+        --file "$ROOT/compose.yaml" \
+        "$@"
+}
+
+# The value of NAME in the env file, as Compose reads it raw: everything after the first =
+env_value() {
+    sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
+}
+
+check_env() {
+    [[ -f $ROOT/compose.yaml ]] || die "$ROOT/compose.yaml is missing; run deploy/server/install.sh"
+    [[ -f $ENV_FILE ]] || die "$ENV_FILE is missing; run deploy/server/install.sh, then fill it in"
+
+    if [[ $EUID -eq 0 ]]; then
+        local owner mode
+        read -r owner mode < <(stat -c '%u %a' -- "$ENV_FILE")
+        [[ $owner == 0 && $mode == 600 ]] || die "$ENV_FILE must belong to root with mode 600"
+    fi
+
+    local name missing=()
+    for name in "${REQUIRED[@]}"; do
+        [[ -n $(env_value "$name") ]] || missing+=("$name")
+    done
+    [[ ${#missing[@]} -eq 0 ]] || die "fill in ${missing[*]} in $ENV_FILE (docs/monitoring.md)"
+
+    # The env file is read raw, which Compose supports from 2.30
+    local version
+    version=$(docker compose version --short 2>/dev/null) || die "the Docker Compose plugin is not installed"
+    version=${version#v}
+    local major=${version%%.*} rest=${version#*.}
+    local minor=${rest%%.*}
+    if ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || ((major < 2 || (major == 2 && minor < 30))); then
+        die "Docker Compose $version is too old: the monitoring needs 2.30 or later"
+    fi
+}
+
+main() {
+    case "${1:-}" in
+        up)
+            [[ $# -eq 1 ]] || die "$USAGE"
+            check_env
+            # Recreated every time: the containers read their configuration and Grafana its provisioning only when they
+            # start, and Compose can't tell that a mounted file changed
+            compose up --detach --wait --wait-timeout 180 --remove-orphans --force-recreate
+            compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+            ;;
+        status)
+            [[ $# -eq 1 ]] || die "$USAGE"
+            compose ps --all --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+            ;;
+        logs)
+            [[ $# -le 2 ]] || die "$USAGE"
+            if [[ $# -eq 2 ]]; then
+                [[ $2 =~ ^(loki|alloy|grafana)$ ]] || die "$USAGE"
+                compose logs --no-color --tail 200 "$2"
+            else
+                compose logs --no-color --tail 200
+            fi
+            ;;
+        reset-password)
+            [[ $# -eq 1 ]] || die "$USAGE"
+            check_env
+            # Read from the env file inside the container, so the password never reaches a command line
+            compose exec -T grafana sh -c \
+                'grafana cli --homepath /usr/share/grafana admin reset-admin-password "$GF_SECURITY_ADMIN_PASSWORD"' \
+                >/dev/null
+            echo "passel-monitoring: Grafana's admin password is the one in $ENV_FILE again"
+            ;;
+        stop)
+            [[ $# -eq 1 ]] || die "$USAGE"
+            compose stop
+            ;;
+        *)
+            die "$USAGE"
+            ;;
+    esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

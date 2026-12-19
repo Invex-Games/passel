@@ -1,0 +1,13 @@
+# Grafana's one data source: the Loki on the monitoring project's internal network (docs/monitoring.md)
+apiVersion: 1
+
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: true
+    editable: false
+    jsonData:
+      maxLines: 5000

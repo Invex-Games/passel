@@ -9,14 +9,18 @@
 # passel-edge network the server's Caddy shares with Passel, and /opt/passel/.env from env.example when there is none,
 # for the owner to fill in. It installs the backup as /usr/local/bin/passel-backup, with its systemd service and the
 # timer that runs it every night, which it enables, and /opt/passel/backup.env from backup.env.example when there is
-# none (docs/backups.md). It never changes an existing .env or backup.env, starts no container and deploys nothing.
-# Running it again changes only the files that changed.
+# none (docs/backups.md). It installs the monitoring (docs/monitoring.md): its compose project in /opt/passel/monitoring,
+# /usr/local/bin/passel-monitoring that starts it, and /usr/local/bin/passel-probe with the timer that runs it every
+# minute, which it enables, and /opt/passel/monitoring.env from monitoring.env.example when there is none. It never
+# changes an existing .env, backup.env or monitoring.env, starts no container and deploys nothing. Running it again
+# changes only the files that changed.
 set -euo pipefail
 umask 022
 
 readonly ROOT=/opt/passel
 readonly DEPLOY_USER=passel-deploy
 readonly NETWORK=passel-edge
+readonly MONITORING=$ROOT/monitoring
 
 die() {
     echo "install.sh: $*" >&2
@@ -28,12 +32,19 @@ die() {
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd -- "$source_dir/../.." && pwd -P)
 roles_sql=$repo/src/Passel.Api/Database/roles.sql
+monitoring_dir=$repo/deploy/monitoring
+monitoring_files=(compose.yaml loki.yaml config.alloy grafana/provisioning/datasources/loki.yaml
+    grafana/provisioning/alerting/contact-points.yaml grafana/provisioning/alerting/rules.yaml)
 
 for file in passel-deploy-gate sudoers compose.yaml db-roles.sh env.example passel-backup passel-backup.service \
-    passel-backup.timer backup.env.example; do
+    passel-backup.timer backup.env.example passel-monitoring passel-probe passel-probe.service passel-probe.timer \
+    monitoring.env.example; do
     [[ -f $source_dir/$file ]] || die "$source_dir/$file is missing; run it from a checkout of the repository"
 done
 [[ -f $roles_sql ]] || die "$roles_sql is missing; run it from a checkout of the repository"
+for file in "${monitoring_files[@]}"; do
+    [[ -f $monitoring_dir/$file ]] || die "$monitoring_dir/$file is missing; run it from a checkout of the repository"
+done
 
 id "$DEPLOY_USER" >/dev/null 2>&1 || die "the user $DEPLOY_USER does not exist"
 command -v docker >/dev/null || die "docker is not installed"
@@ -82,6 +93,38 @@ install -o root -g root -m 0644 "$source_dir/passel-backup.timer" /etc/systemd/s
 systemctl daemon-reload
 systemctl enable --now passel-backup.timer
 echo "Installed /usr/local/bin/passel-backup, and enabled passel-backup.timer"
+
+# The monitoring's compose project. Its containers read these files as their own users, so they are world-readable;
+# the secrets are in monitoring.env, outside it. Files the repository no longer has are removed, so Grafana provisions
+# exactly the rules that are in it
+install -d -o root -g root -m 0755 "$MONITORING"
+find "$MONITORING" -type f -print0 | while IFS= read -r -d '' installed; do
+    relative=${installed#"$MONITORING"/}
+    if ! printf '%s\n' "${monitoring_files[@]}" | grep -qxF -- "$relative"; then
+        rm -f -- "$installed"
+    fi
+done
+for file in "${monitoring_files[@]}"; do
+    install -D -o root -g root -m 0644 "$monitoring_dir/$file" "$MONITORING/$file"
+done
+find "$MONITORING" -type d -exec chmod 0755 {} +
+install -o root -g root -m 0644 "$source_dir/monitoring.env.example" "$ROOT/monitoring.env.example"
+echo "Installed the monitoring's compose project in $MONITORING"
+
+if [[ ! -f $ROOT/monitoring.env ]]; then
+    install -o root -g root -m 0600 "$source_dir/monitoring.env.example" "$ROOT/monitoring.env"
+    echo "Created $ROOT/monitoring.env from monitoring.env.example: fill it in, then run: passel-monitoring up"
+fi
+
+# The probe, every minute, and the command that starts the stack. The stack itself starts only with
+# "passel-monitoring up": install.sh starts no container
+install -o root -g root -m 0755 "$source_dir/passel-monitoring" /usr/local/bin/passel-monitoring
+install -o root -g root -m 0755 "$source_dir/passel-probe" /usr/local/bin/passel-probe
+install -o root -g root -m 0644 "$source_dir/passel-probe.service" /etc/systemd/system/passel-probe.service
+install -o root -g root -m 0644 "$source_dir/passel-probe.timer" /etc/systemd/system/passel-probe.timer
+systemctl daemon-reload
+systemctl enable --now passel-probe.timer
+echo "Installed /usr/local/bin/passel-monitoring and /usr/local/bin/passel-probe, and enabled passel-probe.timer"
 
 if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
     docker network create "$NETWORK" >/dev/null

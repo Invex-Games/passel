@@ -1,0 +1,141 @@
+# Passel's monitoring on the owner's server (docs/monitoring.md, decision 0011): Loki keeps the logs for 14 days, Alloy
+# ships them to it, and Grafana alerts on them. install.sh puts this directory in /opt/passel/monitoring, and
+# passel-monitoring runs it, always as:
+#
+#   docker compose --project-name passel-monitoring --project-directory /opt/passel/monitoring \
+#     --file /opt/passel/monitoring/compose.yaml ...
+#
+# It is its own compose project, apart from the gate's "passel" project: a deploy runs Compose on that project, for the
+# api and web services only, so it never recreates, stops or removes anything here. Only "passel-monitoring up"
+# changes these containers, after install.sh has put a new version of this file in place.
+#
+# Nothing here is published to the network but Grafana, on the server's loopback address only. The owner reaches it
+# over the tailnet with "tailscale serve" or through an SSH tunnel (docs/monitoring.md). Loki has no published port.
+#
+# Grafana's secrets are in /opt/passel/monitoring.env (monitoring.env.example lists them), root's with mode 600, read
+# raw: Compose expands nothing in it.
+
+name: passel-monitoring
+
+# These containers change only through passel-monitoring, never through a container updater
+x-labels: &labels
+  com.centurylinklabs.watchtower.enable: "false"
+  wud.watch: "false"
+  diun.enable: "false"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+    # Alloy keeps only the lines of Passel's two projects, and knows them by these labels
+    labels: com.docker.compose.project,com.docker.compose.service
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  loki:
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki.yaml:/etc/loki/loki.yaml:ro
+      - loki:/loki
+    # No health check: the image has no shell and no HTTP client. Grafana's data source, and the probe's silence
+    # alert, show when Loki is down
+    read_only: true
+    networks:
+      - logs
+    <<: *hardening
+    labels: *labels
+    logging: *logging
+
+  # Reads the containers' log files and the journal, read-only, as root: Docker's log files and the journal can be read
+  # by root only. It has no capabilities, no network but the internal one to Loki, and a read-only file system
+  alloy:
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    restart: unless-stopped
+    user: "0:0"
+    command:
+      - run
+      - --storage.path=/alloy
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      # Its positions in the files it reads. A path the image does not have, so the new volume is root's
+      - alloy:/alloy
+      - ${PASSEL_DOCKER_CONTAINERS:-/var/lib/docker/containers}:/var/lib/docker/containers:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      - loki
+    networks:
+      - logs
+    <<: *hardening
+    labels: *labels
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    restart: unless-stopped
+    env_file:
+      - path: ${PASSEL_MONITORING_ENV:-/opt/passel/monitoring.env}
+        format: raw
+    environment:
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_LOG_MODE: console
+      GF_LOG_LEVEL: warn
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      # Loopback only: never the public internet (decision 0011)
+      - 127.0.0.1:${PASSEL_GRAFANA_PORT:-3300}:3000
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+    depends_on:
+      - loki
+    networks:
+      # logs to query Loki; egress for the alert notifications, and the one the published port needs
+      - logs
+      - egress
+    <<: *hardening
+    labels: *labels
+    logging: *logging
+
+networks:
+  # Loki, Alloy and Grafana. Internal: nothing on it reaches, or is reached from, outside the server's Docker
+  logs:
+    internal: true
+  egress: {}
+
+volumes:
+  loki: {}
+  alloy: {}
+  grafana: {}

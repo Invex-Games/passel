@@ -107,9 +107,12 @@ registry=registry.test/invex-games
 
 run_gate() {
     : >"$FAKE_DOCKER_LOG"
+    local status=0
     env PATH="$bin:$PATH" PASSEL_GATE_TEST_ROOT="$root" PASSEL_GATE_TEST_REGISTRY="$registry" \
         SSH_CONNECTION="100.64.0.9 50000 100.64.0.1 22" SSH_ORIGINAL_COMMAND="$1" \
-        bash "$gate" >"$work/out" 2>"$work/err"
+        bash "$gate" >"$work/out" 2>"$work/err" || status=$?
+    cat "$FAKE_DOCKER_LOG" >>"$work/all-docker.log"
+    return "$status"
 }
 
 expect_exit() {
@@ -241,6 +244,21 @@ expect_no_docker "status of a release with an extra variable"
 # Every call is logged
 [[ $(grep -c "refused" "$root/deploy.log") -ge 8 ]] && ok || not_ok "refusals are logged"
 grep -q "request from 100.64.0.9: deploy 1.0.0" "$root/deploy.log" && ok || not_ok "requests are logged with the client"
+
+# The monitoring is its own compose project (docs/monitoring.md): every Compose call the gate made, in every run above,
+# named its own project, and none could stop or remove another project's containers
+compose_calls=$(grep '^compose ' "$work/all-docker.log" || true)
+[[ -n $compose_calls ]] && ok || not_ok "the gate made Compose calls"
+if grep -v -- '--project-name passel-gatetest ' <<<"$compose_calls" | grep -q .; then
+    not_ok "a Compose call named another project: $(grep -v -- '--project-name passel-gatetest ' <<<"$compose_calls" | head -n 1)"
+else
+    ok
+fi
+if grep -qE -- ' down( |$)|--remove-orphans|monitoring' "$work/all-docker.log"; then
+    not_ok "a docker call could touch the monitoring: $(grep -E -- ' down( |$)|--remove-orphans|monitoring' "$work/all-docker.log" | head -n 1)"
+else
+    ok
+fi
 
 # Outside test mode, as an ordinary user with no SSH request, it refuses and runs nothing
 if [[ $EUID -ne 0 ]]; then

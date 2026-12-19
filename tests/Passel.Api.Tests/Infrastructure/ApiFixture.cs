@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Logging;
+using Passel.Api.Logging;
 using Testcontainers.PostgreSql;
 
 [assembly: AssemblyFixture(typeof(Passel.Api.Tests.Infrastructure.ApiFixture))]
@@ -62,11 +64,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     private readonly string _connectionString;
     private readonly string _environment;
+    private readonly ILoggerProvider? _logs;
 
-    public ApiFactory(string connectionString, string environment)
+    /// <param name="logs">Also gets every log entry, the request log's included, when given.</param>
+    public ApiFactory(string connectionString, string environment, ILoggerProvider? logs = null)
     {
         _connectionString = connectionString;
         _environment = environment;
+        _logs = logs;
         UseKestrel(0);
     }
 
@@ -78,6 +83,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:passel", _connectionString);
         builder.UseSetting("Events:PingInterval", PingInterval.ToString());
         builder.UseSetting("Logging:LogLevel:Default", "Warning");
+
+        if (_logs is not null)
+        {
+            builder.UseSetting($"Logging:LogLevel:{RequestLogging.Category}", "Information");
+            builder.ConfigureLogging(logging => logging.AddProvider(_logs));
+        }
 
         // appsettings.json allows only production's host
         builder.UseSetting("AllowedHosts", "*");

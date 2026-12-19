@@ -14,6 +14,7 @@ The first deploy is the skeleton ([0016](decisions/0016-milestone-3-deploy.md)):
 | `/usr/local/bin/passel-deploy-gate` | The only command CI's deploy key can run | `deploy/server/passel-deploy-gate`, put there by `install.sh` |
 | The `passel-edge` Docker network | How the server's Caddy reaches the API (`passel-api:8080`) and the web app (`passel-web:8080`) | `install.sh` creates it; the owner's Caddy joins it |
 | `/usr/local/bin/passel-backup` and `passel-backup.timer` | The nightly backup to Azure Blob Storage, and the restore ([Backups and restore](backups.md)) | `deploy/server/`, put there and enabled by `install.sh` |
+| `/opt/passel/monitoring`, `passel-monitoring` and `passel-probe.timer` | Loki, Alloy and Grafana in a compose project of their own, which no deploy touches, and the probe that checks the containers, the disks and the certificate every minute ([Monitoring](monitoring.md)) | `deploy/monitoring/` and `deploy/server/`, put there by `install.sh`; started by the owner |
 | The `passel.link` site block | TLS, HSTS and the security headers, `/api/*` to the API and everything else to the web app | [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy), pasted into the owner's Caddyfile |
 
 The web app's container, not the owner's Caddy, serves the static files. Its Caddyfile sends `/privacy` and `/terms` to their prerendered pages (`try_files {path} {path}.html`), answers a missing asset with 404, and falls back to the app shell for every other path. So a release is two images, and a rollback restores both together, pages included.
@@ -28,7 +29,7 @@ The web app's container, not the owner's Caddy, serves the static files. Its Cad
 | `api` | The API image | The API in Production, as `passel_api`, with the `files` volume. Health check: `dotnet Passel.Api.dll healthcheck`, which asks `/api/health` |
 | `web` | The web image | The static site. Health check: `wget` on `/` |
 
-The API, `db-migrate` and the web app drop every capability, can't gain new ones and have read-only root file systems. PostgreSQL and `db-roles` keep the capabilities PostgreSQL's image needs to step down from root to its own user, but can't gain new ones. Every container carries labels that keep Watchtower, What's Up Docker and Diun away, so nothing changes outside a deploy. Logs rotate at 10 MB, five files each.
+The API, `db-migrate` and the web app drop every capability, can't gain new ones and have read-only root file systems. PostgreSQL and `db-roles` keep the capabilities PostgreSQL's image needs to step down from root to its own user, but can't gain new ones. Every container carries labels that keep Watchtower, What's Up Docker and Diun away, so nothing changes outside a deploy. Logs rotate at 10 MB, five files each. Every container but PostgreSQL's also writes its compose project and service into its log lines, by which the monitoring's Alloy knows them ([Monitoring](monitoring.md)).
 
 ### A deploy, step by step
 
@@ -59,7 +60,7 @@ In this order, once this change is merged: its Build run publishes the images an
    cd ~/passel && sudo bash deploy/server/install.sh
    ```
 
-   It checks that the `passel-deploy` user, Docker, Compose, sudo, flock, curl and systemd are there, installs `/usr/local/bin/passel-deploy-gate` (root's, mode 755) and `/etc/sudoers.d/passel-deploy` (after `visudo` checks it), creates `/opt/passel` (root only) with `compose.yaml`, `db-roles.sh`, `roles.sql` and `env.example`, creates the `passel-edge` network, and creates `/opt/passel/.env` from `env.example`, mode 600, if there is none. It also installs the backup and enables its nightly timer, and creates `/opt/passel/backup.env`, which [Backups and restore](backups.md#the-owners-one-time-setup) covers. It warns if `passel-deploy` is in the `docker` group: take it out, since that group is root on the server. The deploy key's `authorized_keys` line from [0014](decisions/0014-owner-only-steps.md) already names the gate, so the key works from now on, and can do nothing else.
+   It checks that the `passel-deploy` user, Docker, Compose, sudo, flock, curl and systemd are there, installs `/usr/local/bin/passel-deploy-gate` (root's, mode 755) and `/etc/sudoers.d/passel-deploy` (after `visudo` checks it), creates `/opt/passel` (root only) with `compose.yaml`, `db-roles.sh`, `roles.sql` and `env.example`, creates the `passel-edge` network, and creates `/opt/passel/.env` from `env.example`, mode 600, if there is none. It also installs the backup and enables its nightly timer, and creates `/opt/passel/backup.env`, which [Backups and restore](backups.md#the-owners-one-time-setup) covers. It installs the monitoring too, enables its probe timer and creates `/opt/passel/monitoring.env`, which [Monitoring](monitoring.md#the-owners-one-time-setup) covers. It starts no container. It warns if `passel-deploy` is in the `docker` group: take it out, since that group is root on the server. The deploy key's `authorized_keys` line from [0014](decisions/0014-owner-only-steps.md) already names the gate, so the key works from now on, and can do nothing else.
 
 3. **Fill in `/opt/passel/.env`** (`sudo nano /opt/passel/.env`). Every value is described in the file:
 
@@ -94,6 +95,8 @@ In this order, once this change is merged: its Build run publishes the images an
 
 6. **Backups.** Set them up as [Backups and restore](backups.md#the-owners-one-time-setup) says: until then the database has no off-site copy.
 
+7. **Monitoring.** Set it up as [Monitoring](monitoring.md#the-owners-one-time-setup) says: until then nothing alerts but the smoke test after a deploy.
+
 ## Deploying
 
 Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment, as does `PublishApk`, which publishes the Android APK ([Android releases](android-releases.md)). Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.
@@ -118,7 +121,7 @@ A rollback starts the previous release's two images on the current database, wit
 | Every request the gate received, refused or not | `journalctl -t passel-deploy-gate` |
 | What the gate did, as root | `sudo cat /opt/passel/deploy.log` |
 | Every release that went live | `sudo cat /opt/passel/releases.log` |
-| A service's logs | `sudo docker logs --tail 200 passel-api-1` (or `passel-web-1`, `passel-postgres-1`) |
+| A service's logs | `sudo docker logs --tail 200 passel-api-1` (or `passel-web-1`, `passel-postgres-1`), or the last 14 days in Grafana ([Monitoring](monitoring.md#where-to-look)) |
 
 Compose by hand, for anything else, always with both env files:
 

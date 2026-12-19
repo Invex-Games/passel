@@ -1,0 +1,12 @@
+# /etc/systemd/system/passel-probe.service, installed by install.sh (docs/monitoring.md). Started every minute by
+# passel-probe.timer; its lines go to the journal as passel-probe, where Alloy reads them.
+[Unit]
+Description=Passel's probe: the containers' health and the disks, for the monitoring's alerts
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/passel-probe
+SyslogIdentifier=passel-probe
+TimeoutStartSec=50s

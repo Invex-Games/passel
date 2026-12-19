@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# passel-probe: what the alert rules know about the server itself (docs/monitoring.md). install.sh installs it as
+# /usr/local/bin/passel-probe, and passel-probe.timer runs it as root every minute. It prints one logfmt line per
+# check to the journal (identifier passel-probe), Alloy ships them to Loki, and Grafana alerts on them:
+#
+#   check=container service=api health=healthy state=running
+#   check=disk path=/var/lib/docker used_percent=41 available_kb=51234567
+#   check=certificate host=passel.link days_left=63
+#
+# A container that is missing, stopped or unhealthy is a failed check; so is a file system above the disk rule's
+# threshold, and a certificate with less than 14 days left: UptimeRobot's free plan doesn't warn of that. When these
+# lines stop, the "monitoring silent" alert fires. It changes nothing and exits 0 unless it can't run at all.
+# PASSEL_PROBE_PROJECT names the compose project (passel) and PASSEL_PROBE_HOST the site (passel.link), for tests.
+set -euo pipefail
+
+readonly PROJECT=${PASSEL_PROBE_PROJECT:-passel}
+readonly HOST=${PASSEL_PROBE_HOST:-passel.link}
+readonly SERVICES=(api web postgres)
+
+# One container's state and health, by its compose labels rather than its name
+probe_container() {
+    local service=$1 id state health
+    id=$(docker ps --all --quiet --latest \
+        --filter "label=com.docker.compose.project=$PROJECT" \
+        --filter "label=com.docker.compose.service=$service" 2>/dev/null) || id=
+
+    if [[ -z $id ]]; then
+        printf 'check=container service=%s health=missing state=missing\n' "$service"
+        return
+    fi
+
+    read -r state health < <(docker inspect --format \
+        '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null ||
+        echo "unknown unknown")
+
+    # A container with no health check counts as healthy while it runs
+    if [[ $health == none && $state == running ]]; then
+        health=healthy
+    elif [[ $state != running ]]; then
+        health=$state
+    fi
+
+    printf 'check=container service=%s health=%s state=%s\n' "$service" "$health" "$state"
+}
+
+# The file systems that hold Docker's data (the database and the files are volumes there) and the root
+probe_disks() {
+    local docker_root paths=() path line device pcent avail
+    docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) || docker_root=
+    [[ -n $docker_root && -d $docker_root ]] && paths+=("$docker_root")
+    paths+=(/)
+
+    # One line per file system: a path on the same device as one already reported is skipped
+    local seen=
+    for path in "${paths[@]}"; do
+        device=$(stat --format %d -- "$path" 2>/dev/null) || continue
+        [[ " $seen " == *" $device "* ]] && continue
+        seen+=" $device"
+        line=$(df --output=pcent,avail -- "$path" 2>/dev/null | tail -n 1) || continue
+        read -r pcent avail <<<"$line"
+        printf 'check=disk path=%s used_percent=%s available_kb=%s\n' "$path" "${pcent%\%}" "$avail"
+    done
+}
+
+# The days left on the certificate the site serves, as the server's own Caddy serves it. A site that can't be reached
+# says so without days_left, so only UptimeRobot alerts on it
+probe_certificate() {
+    local end days
+    if ! command -v openssl >/dev/null; then
+        printf 'check=certificate host=%s error=no-openssl\n' "$HOST"
+        return
+    fi
+
+    end=$(timeout 10 openssl s_client -connect "$HOST:443" -servername "$HOST" </dev/null 2>/dev/null |
+        openssl x509 -noout -enddate 2>/dev/null) || end=
+    end=${end#notAfter=}
+
+    if [[ -z $end ]] || ! end=$(date --date "$end" +%s 2>/dev/null); then
+        printf 'check=certificate host=%s error=unreachable\n' "$HOST"
+        return
+    fi
+
+    days=$(((end - $(date +%s)) / 86400))
+    printf 'check=certificate host=%s days_left=%s\n' "$HOST" "$days"
+}
+
+main() {
+    command -v docker >/dev/null || {
+        echo "check=probe error=\"docker is not installed\""
+        exit 1
+    }
+
+    for service in "${SERVICES[@]}"; do
+        probe_container "$service"
+    done
+
+    probe_disks
+    probe_certificate
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
