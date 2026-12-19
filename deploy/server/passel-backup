@@ -1,0 +1,594 @@
+#!/usr/bin/env bash
+# passel-backup: Passel's nightly backup and its restore (docs/backups.md, decision 0009).
+#
+# install.sh installs it as /usr/local/bin/passel-backup, owned by root, with the systemd timer that runs
+# "passel-backup run" every night. Every command runs as root:
+#
+#   passel-backup run                          back up the database and the files, apply the retention, check the
+#                                              repository, and ping Healthchecks.io on start, success and failure
+#   passel-backup init                         create the restic repository, once, before the first run
+#   passel-backup snapshots                    list the snapshots
+#   passel-backup restore-scratch [--keep] [<snapshot>]
+#                                              restore a snapshot (the latest by default) into a throwaway PostgreSQL
+#                                              and a scratch directory, and compare it with what the backup recorded.
+#                                              Production is not touched. --keep leaves both for a look
+#   passel-backup restore-production [--yes] [--accept-differences] <snapshot>
+#                                              replace production's database and files with a snapshot's. If the
+#                                              restored data differs from what the backup recorded, it stops with the
+#                                              API and the web app stopped, unless --accept-differences is given
+#
+# Only one of these runs at a time (snapshots aside): each holds $STATE/.operation.lock while it runs, and a second
+# waits for it.
+#
+# One snapshot holds, under /passel:
+#
+#   db/passel.dump     pg_dump of the passel database, custom format, with every object's owner and privileges
+#                      (not the roles themselves: roles.sql and db-roles make those)
+#   db/tables.tsv      every table's row count, taken just after the dump
+#   db/files.sha256    every file's checksum, taken just before the files are read
+#   db/backup.txt      when, which release was running, and the PostgreSQL version
+#   files/             the API's files volume, as it was
+#
+# The settings and secrets are in /opt/passel/backup.env (backup.env.example), root's with mode 600, apart from the
+# server's .env: the restic password and the SAS token never pass through Docker Compose. restic runs in its official
+# image, pinned below, so the server needs nothing installed but Docker, curl and flock.
+#
+# Testing: with PASSEL_BACKUP_TEST_ROOT set, and only when not running as root, it uses that directory instead of
+# /opt/passel, the compose project PASSEL_BACKUP_TEST_PROJECT (passel-gatetest by default, as the gate's test mode),
+# mounts PASSEL_BACKUP_TEST_REPO_DIR, if set, at /repo in restic's container for a local repository, and skips the
+# root and file-mode checks (deploy/test/backup-tests.sh). Its directories then belong to the user running it rather
+# than root, so restic's container also gets DAC_OVERRIDE to write in them, and they are removed from a container.
+
+set -euo pipefail
+umask 077
+
+# restic by tag and digest (the multi-platform index), so the image can never change under the tag. Change both together
+readonly RESTIC_IMAGE=restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+# The scratch restore's PostgreSQL follows compose.yaml's postgres:18, by tag only: its minor releases come by hand
+# (docs/deploying.md), and a dump restores into any PostgreSQL 18. Production's dump and restore use the running
+# container's own pg_dump and pg_restore
+readonly POSTGRES_IMAGE=postgres:18
+readonly SNAPSHOT_HOST=passel
+readonly WAIT_TIMEOUT=300
+
+# 0009: 7 daily, 4 weekly and 3 monthly snapshots. Those policies count periods that have a snapshot, so after a gap
+# in the backups they would keep older ones: every snapshot older than MAX_AGE_DAYS is also forgotten, so a deleted
+# account's data leaves the backups within 90 days (0010)
+readonly RETENTION=(--keep-daily 7 --keep-weekly 4 --keep-monthly 3)
+readonly MAX_AGE_DAYS=90
+
+# Every table's row count, as "schema.table<TAB>count", one per line, in order
+readonly COUNTS_SQL="select format('%I.%I', schemaname, relname) || chr(9) ||
+  (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, relname), false, true, '')))[1]::text
+  from pg_stat_user_tables order by 1"
+
+# Objects in the passel schema, and the schema itself, that don't belong to passel_owner
+readonly OWNERS_SQL="select count(*) from (
+  select n.nspowner as owner from pg_namespace n where n.nspname = 'passel'
+  union all select c.relowner from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'passel'
+  union all select p.proowner from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'passel'
+) o where o.owner <> 'passel_owner'::regrole"
+
+if [[ -n "${PASSEL_BACKUP_TEST_ROOT:-}" && $EUID -ne 0 ]]; then
+    TEST_MODE=true
+    ROOT=$(cd -- "$PASSEL_BACKUP_TEST_ROOT" && pwd -P)
+    PROJECT=${PASSEL_BACKUP_TEST_PROJECT:-passel-gatetest}
+    TEST_REPO_DIR=${PASSEL_BACKUP_TEST_REPO_DIR:-}
+    STATE=$ROOT/backup-state
+    # Git Bash turns /paths in arguments into Windows paths; with that off, docker must be given native paths
+    export MSYS_NO_PATHCONV=1
+else
+    TEST_MODE=false
+    ROOT=/opt/passel
+    PROJECT=passel
+    TEST_REPO_DIR=
+    STATE=/var/lib/passel-backup
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
+fi
+
+readonly TEST_MODE ROOT PROJECT TEST_REPO_DIR STATE
+readonly CONFIG=$ROOT/backup.env
+readonly STAGE=$STATE/stage
+readonly RESTORE=$STATE/restore
+readonly CACHE=$STATE/cache
+
+say() {
+    printf 'passel-backup: %s\n' "$*"
+}
+
+fail() {
+    printf 'passel-backup: %s\n' "$*" >&2
+    exit 1
+}
+
+# A path as docker on this machine wants it: Git Bash's /c/... becomes C:/...
+host_path() {
+    if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+# Removes a directory the script made. In test mode it may hold files that restic's container wrote as root, or the
+# API's files, owned by its user with mode 700, which the user running the tests can't remove
+remove_dir() {
+    [[ -e $1 ]] || return 0
+    if [[ $TEST_MODE == true ]]; then
+        docker run --rm --volume "$(host_path "$(dirname -- "$1")"):/parent" --entrypoint rm "$RESTIC_IMAGE" \
+            -rf "/parent/$(basename -- "$1")"
+    else
+        rm -rf "$1"
+    fi
+}
+
+# Hides a SAS token's signature in what the backup logs and sends to Healthchecks.io
+redact() {
+    sed -u -E 's/(sig=)[^&[:space:]"]+/\1REDACTED/g'
+}
+
+random_hex() {
+    od -An -tx1 -N16 /dev/urandom | tr -d ' \n'
+}
+
+# --- Settings ------------------------------------------------------------------------------------------------------
+
+# Reads backup.env: NAME=value lines, the value taken as it is, up to the end of the line, with no quoting or
+# expansion, so a SAS token's & and % need nothing. Only the names below are accepted
+read_config() {
+    local line key value
+    RESTIC_REPOSITORY=
+    RESTIC_PASSWORD=
+    AZURE_ACCOUNT_NAME=
+    AZURE_ACCOUNT_SAS=
+    HEALTHCHECKS_PING_URL=
+
+    [[ -f $CONFIG ]] || fail "$CONFIG is missing; install.sh creates it from backup.env.example (docs/backups.md)"
+    if [[ $TEST_MODE != true ]]; then
+        [[ $(stat -c '%u %a' "$CONFIG") == "0 600" ]] ||
+            fail "$CONFIG must be root's with mode 600: chown root:root $CONFIG && chmod 600 $CONFIG"
+    fi
+
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        [[ -z ${line//[[:space:]]/} || $line =~ ^[[:space:]]*# ]] && continue
+        [[ $line == *=* ]] || fail "$CONFIG: not a NAME=value line: ${line%%=*}"
+        key=${line%%=*}
+        value=${line#*=}
+        case $key in
+            RESTIC_REPOSITORY | RESTIC_PASSWORD | AZURE_ACCOUNT_NAME | AZURE_ACCOUNT_SAS | HEALTHCHECKS_PING_URL)
+                printf -v "$key" '%s' "$value"
+                ;;
+            *)
+                fail "$CONFIG: unknown setting $key"
+                ;;
+        esac
+    done <"$CONFIG"
+
+    RESTIC_REPOSITORY=${RESTIC_REPOSITORY:-azure:restic:/}
+    AZURE_ACCOUNT_SAS=${AZURE_ACCOUNT_SAS#\?}
+
+    [[ -n $RESTIC_PASSWORD ]] || fail "$CONFIG: RESTIC_PASSWORD is empty"
+    if [[ $RESTIC_REPOSITORY == azure:* ]]; then
+        [[ -n $AZURE_ACCOUNT_NAME ]] || fail "$CONFIG: AZURE_ACCOUNT_NAME is empty"
+        [[ -n $AZURE_ACCOUNT_SAS ]] || fail "$CONFIG: AZURE_ACCOUNT_SAS is empty"
+    fi
+    if [[ -n $HEALTHCHECKS_PING_URL && $HEALTHCHECKS_PING_URL != https://* ]]; then
+        fail "$CONFIG: HEALTHCHECKS_PING_URL must start with https://"
+    fi
+    HEALTHCHECKS_PING_URL=${HEALTHCHECKS_PING_URL%/}
+
+    # restic reads these from its environment: docker passes them by name, never on a command line
+    export RESTIC_REPOSITORY RESTIC_PASSWORD AZURE_ACCOUNT_NAME AZURE_ACCOUNT_SAS
+}
+
+# --- restic, PostgreSQL and the files volume -----------------------------------------------------------------------
+
+# Runs restic in its container. Arguments before "--" are docker's (mounts, capabilities), the rest restic's. It runs
+# as root with no capabilities but those given: the backup adds DAC_READ_SEARCH to read the files volume, which
+# belongs to the API's user with mode 700
+restic_run() {
+    local docker_args=() mounts=()
+    while [[ $# -gt 0 && $1 != -- ]]; do
+        docker_args+=("$1")
+        shift
+    done
+    [[ ${1:-} == -- ]] && shift
+
+    mkdir -p "$CACHE"
+    mounts=(--volume "$(host_path "$CACHE"):/cache")
+    [[ -n $TEST_REPO_DIR ]] && mounts+=(--volume "$(host_path "$TEST_REPO_DIR"):/repo")
+    [[ $TEST_MODE == true ]] && docker_args+=(--cap-add DAC_OVERRIDE)
+
+    docker run --rm --hostname "$SNAPSHOT_HOST" \
+        --cap-drop ALL --security-opt no-new-privileges:true \
+        --env RESTIC_REPOSITORY --env RESTIC_PASSWORD --env AZURE_ACCOUNT_NAME --env AZURE_ACCOUNT_SAS \
+        --env RESTIC_CACHE_DIR=/cache \
+        "${mounts[@]}" "${docker_args[@]}" "$RESTIC_IMAGE" "$@"
+}
+
+# The running PostgreSQL container of the compose project
+postgres_container() {
+    local ids
+    ids=$(docker ps --quiet --filter "label=com.docker.compose.project=$PROJECT" \
+        --filter "label=com.docker.compose.service=postgres" --filter status=running)
+    [[ -n $ids && $(wc -l <<<"$ids") -eq 1 ]] || fail "the $PROJECT project's postgres container is not running"
+    printf '%s' "$ids"
+}
+
+files_volume() {
+    printf '%s_files' "$PROJECT"
+}
+
+# Takes the deploy gate's lock, so the database isn't swapped under a dump or a restore: shared for a backup's dump,
+# exclusive for a restore. Without flock (Git Bash, in tests) there is nothing to take
+take_gate_lock() {
+    local mode=$1
+    exec 8>>"$ROOT/.gate.lock"
+    command -v flock >/dev/null || return 0
+    if [[ $mode == shared ]]; then
+        flock --shared --wait 900 8 || fail "a deploy held the gate's lock for 15 minutes"
+    else
+        flock --wait 900 8 || fail "a deploy held the gate's lock for 15 minutes"
+    fi
+}
+
+release_gate_lock() {
+    exec 8>&-
+}
+
+# Holds this script's own lock for the whole command: backups and restores share the staging and restore
+# directories, and a restore must not replace the files while a backup is reading them
+take_operation_lock() {
+    exec 7>>"$STATE/.operation.lock"
+    command -v flock >/dev/null || return 0
+    if ! flock --nonblock 7; then
+        say "waiting for another passel-backup to finish"
+        flock --wait 10800 7 || fail "another passel-backup held its lock for 3 hours"
+    fi
+}
+
+compose() {
+    docker compose \
+        --project-name "$PROJECT" \
+        --project-directory "$(host_path "$ROOT")" \
+        --file "$(host_path "$ROOT/compose.yaml")" \
+        --env-file "$(host_path "$ROOT/.env")" \
+        --env-file "$(host_path "$ROOT/release.env")" \
+        "$@"
+}
+
+# --- Healthchecks.io -----------------------------------------------------------------------------------------------
+
+# Pings the check: "start", "" (success) or "fail", with stdin as the body Healthchecks.io shows. A ping that fails
+# is reported, never fatal: Healthchecks.io alerts when a ping is late anyway
+ping_check() {
+    local url=$HEALTHCHECKS_PING_URL
+    if [[ -z $url ]]; then
+        cat >/dev/null
+        return 0
+    fi
+    [[ -n $1 ]] && url=$url/$1
+    curl --silent --show-error --fail --max-time 15 --retry 5 --retry-connrefused \
+        --output /dev/null --data-binary @- "$url" || say "warning: the ${1:-success} ping to Healthchecks.io failed"
+}
+
+# --- run -----------------------------------------------------------------------------------------------------------
+
+backup() {
+    local postgres volume release=none
+    volume=$(files_volume)
+    docker volume inspect "$volume" >/dev/null 2>&1 || fail "the volume $volume does not exist"
+
+    remove_dir "$STAGE"
+    mkdir -p "$STAGE"
+
+    # The dump, then the counts, under the gate's lock so a deploy doesn't recreate PostgreSQL halfway. pg_dump reads
+    # one consistent snapshot; the counts come just after, so rows written in between can make them differ a little.
+    # The container and the release are looked up once the lock is held: a deploy may have replaced them meanwhile
+    take_gate_lock shared
+    postgres=$(postgres_container)
+    [[ -f $ROOT/release.env ]] && release=$(sed -n 's/^PASSEL_VERSION=//p' "$ROOT/release.env")
+    say "dumping the database"
+    docker exec "$postgres" pg_dump --username postgres --dbname passel --format custom >"$STAGE/passel.dump.partial"
+    mv "$STAGE/passel.dump.partial" "$STAGE/passel.dump"
+    docker exec "$postgres" psql --no-psqlrc --username postgres --dbname passel --tuples-only --no-align \
+        --set ON_ERROR_STOP=1 --command "$COUNTS_SQL" >"$STAGE/tables.tsv"
+    {
+        echo "time: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "release: $release"
+        echo "postgres: $(docker exec "$postgres" postgres --version)"
+        echo "restic: $RESTIC_IMAGE"
+    } >"$STAGE/backup.txt"
+    release_gate_lock
+
+    say "listing the files"
+    restic_run --cap-add DAC_READ_SEARCH --entrypoint sh \
+        --volume "$volume:/passel/files:ro" --volume "$(host_path "$STAGE"):/passel/db" -- \
+        -c 'cd /passel/files && find . -type f -exec sha256sum {} + | sort -k 2 >/passel/db/files.sha256'
+
+    say "backing up with restic"
+    restic_run --cap-add DAC_READ_SEARCH \
+        --volume "$volume:/passel/files:ro" --volume "$(host_path "$STAGE"):/passel/db:ro" -- \
+        backup --host "$SNAPSHOT_HOST" --tag nightly --no-scan /passel
+
+    say "applying the retention: ${RETENTION[*]}, and nothing older than $MAX_AGE_DAYS days"
+    restic_run -- forget --host "$SNAPSHOT_HOST" "${RETENTION[@]}"
+    forget_old_snapshots
+    restic_run -- prune
+
+    say "checking the repository"
+    restic_run -- check
+
+    remove_dir "$STAGE"
+    say "the backup succeeded"
+}
+
+# Forgets every snapshot taken more than MAX_AGE_DAYS days ago, whatever the retention policies would keep
+forget_old_snapshots() {
+    local cutoff old
+    # A snapshot dated on the cutoff day is at most MAX_AGE_DAYS days old
+    cutoff=$(date -u -d "$((MAX_AGE_DAYS - 1)) days ago" +%Y-%m-%d)
+    old=$(restic_run --env TZ=UTC -- snapshots --host "$SNAPSHOT_HOST" |
+        awk -v cutoff="$cutoff" '$1 ~ /^[0-9a-f]{8}$/ && $2 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $2 < cutoff { print $1 }')
+    if [[ -n $old ]]; then
+        say "forgetting $(wc -w <<<"$old") snapshots from before $cutoff"
+        # shellcheck disable=SC2086 # one snapshot id a word
+        restic_run -- forget $old
+    fi
+}
+
+run() {
+    local log status
+    read_config
+    mkdir -p "$STATE"
+    log=$STATE/last-run.log
+
+    [[ -n $HEALTHCHECKS_PING_URL ]] || say "warning: HEALTHCHECKS_PING_URL is empty, so nothing alerts when the backup fails or stops"
+    ping_check start </dev/null
+
+    # The backup's own output goes to the journal and to a log whose end the failure ping carries
+    set +e
+    (
+        set -e
+        backup
+    ) 2>&1 | redact | tee "$log"
+    status=${PIPESTATUS[0]}
+    set -e
+
+    if [[ $status -eq 0 ]]; then
+        tail -n 20 "$log" | ping_check ""
+    else
+        remove_dir "$STAGE"
+        tail -c 10000 "$log" | ping_check fail
+        fail "the backup failed (exit $status)"
+    fi
+}
+
+# --- restore -------------------------------------------------------------------------------------------------------
+
+check_snapshot() {
+    [[ $1 =~ ^([0-9a-f]{8,64}|latest)$ ]] || fail "not a snapshot id: $1 (see: passel-backup snapshots)"
+}
+
+# Restores a snapshot into $RESTORE/passel: db/ and files/. restic checks every file it writes against the snapshot
+restore_snapshot() {
+    local snapshot=$1
+    remove_dir "$RESTORE"
+    mkdir -p "$RESTORE"
+    say "restoring snapshot $snapshot"
+    restic_run --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+        --volume "$(host_path "$RESTORE"):/restore" -- \
+        restore "$snapshot" --host "$SNAPSHOT_HOST" --target /restore --verify
+    [[ -f $RESTORE/passel/db/passel.dump ]] || fail "snapshot $snapshot holds no database dump"
+    mkdir -p "$RESTORE/passel/files"
+    cat "$RESTORE/passel/db/backup.txt" 2>/dev/null || true
+}
+
+# Compares a database's row counts with the backup's tables.tsv. Prints each table; returns 1 when any differs
+compare_counts() {
+    local container=$1 differ=0
+    docker exec "$container" psql --no-psqlrc --username postgres --dbname passel --tuples-only --no-align \
+        --set ON_ERROR_STOP=1 --command "$COUNTS_SQL" >"$RESTORE/tables.restored.tsv"
+    printf '%-60s %12s %12s\n' table "at backup" restored
+    while IFS=$'\t' read -r table backed restored; do
+        printf '%-60s %12s %12s%s\n' "$table" "${backed:--}" "${restored:--}" \
+            "$([[ $backed == "$restored" ]] || echo '   DIFFERS')"
+        [[ $backed == "$restored" ]] || differ=1
+    done < <(join -t $'\t' -a 1 -a 2 -e '' -o 0,1.2,2.2 \
+        <(sort "$RESTORE/passel/db/tables.tsv") <(sort "$RESTORE/tables.restored.tsv"))
+    return "$differ"
+}
+
+check_owners() {
+    local container=$1 others
+    others=$(docker exec "$container" psql --no-psqlrc --username postgres --dbname passel --tuples-only --no-align \
+        --set ON_ERROR_STOP=1 --command "$OWNERS_SQL")
+    if [[ $others != 0 ]]; then
+        say "$others objects in the passel schema don't belong to passel_owner"
+        return 1
+    fi
+    say "the passel schema and everything in it belong to passel_owner"
+}
+
+# Compares the files in a directory or volume, given as a docker --volume source, with the backup's files.sha256
+compare_files() {
+    local source=$1
+    restic_run --cap-add DAC_READ_SEARCH --entrypoint sh \
+        --volume "$source:/files:ro" --volume "$(host_path "$RESTORE/passel/db"):/db:ro" -- \
+        -c 'cd /files && find . -type f -exec sha256sum {} + | sort -k 2 >/tmp/now &&
+            if cmp -s /tmp/now /db/files.sha256; then echo "passel-backup: all $(wc -l </tmp/now) files match"
+            else echo "passel-backup: the files differ from the backup:"; diff /db/files.sha256 /tmp/now | head -n 20; exit 1; fi'
+}
+
+restore_scratch() {
+    local keep=false snapshot=latest container problems=0
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --keep) keep=true ;;
+            *) snapshot=$1 ;;
+        esac
+        shift
+    done
+    check_snapshot "$snapshot"
+    read_config
+    restore_snapshot "$snapshot"
+
+    container=passel-restore-scratch
+    docker rm --force --volumes "$container" >/dev/null 2>&1 || true
+    say "starting a scratch PostgreSQL, $container"
+    docker run --detach --name "$container" --env POSTGRES_PASSWORD="$(random_hex)" \
+        --label passel.scratch=true "$POSTGRES_IMAGE" >/dev/null
+    [[ $keep == true ]] || trap 'docker rm --force --volumes passel-restore-scratch >/dev/null 2>&1 || true' EXIT
+
+    # Over TCP: the image's first-start server listens only on its socket, so this waits for the real one
+    local waited=0
+    until docker exec "$container" pg_isready --quiet --host 127.0.0.1 --username postgres; do
+        ((waited += 1)) && [[ $waited -lt 120 ]] || fail "the scratch PostgreSQL didn't start"
+        sleep 1
+    done
+
+    # The roles the dump's objects belong to, without logins, and a database for them
+    docker exec "$container" psql --no-psqlrc --quiet --username postgres --dbname postgres --set ON_ERROR_STOP=1 \
+        --command "create role passel_owner" --command "create role passel_api" \
+        --command "create database passel owner passel_owner"
+    say "restoring the database"
+    docker exec --interactive "$container" pg_restore --username postgres --dbname passel --exit-on-error \
+        <"$RESTORE/passel/db/passel.dump"
+
+    compare_counts "$container" || problems=$((problems + 1))
+    check_owners "$container" || problems=$((problems + 1))
+    compare_files "$(host_path "$RESTORE/passel/files")" || problems=$((problems + 1))
+
+    if [[ $keep == true ]]; then
+        say "kept: the database in the container $container (docker exec -it $container psql -U postgres passel)"
+        say "kept: the files in $RESTORE/passel/files. Remove both with: docker rm -f -v $container && rm -rf $RESTORE"
+    else
+        remove_dir "$RESTORE"
+    fi
+
+    if [[ $problems -gt 0 ]]; then
+        fail "the restore differs from what the backup recorded in $problems of 3 checks; rows or files written during the backup explain small differences"
+    fi
+    say "the scratch restore matches the backup"
+}
+
+restore_production() {
+    local yes=false accept=false snapshot='' postgres volume answer stamp problems=0
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --yes) yes=true ;;
+            --accept-differences) accept=true ;;
+            *) snapshot=$1 ;;
+        esac
+        shift
+    done
+    [[ -n $snapshot ]] || fail "name the snapshot to restore, or latest (see: passel-backup snapshots)"
+    check_snapshot "$snapshot"
+    read_config
+    [[ -f $ROOT/release.env ]] || fail "no release is deployed; deploy one first, then restore into it"
+
+    if [[ $yes != true ]]; then
+        [[ -t 0 ]] || fail "without a terminal, give --yes"
+        echo "This replaces production's database and files with snapshot $snapshot. The API and the web app stop"
+        echo "until it is done, and everything written since that snapshot is lost."
+        read -r -p "Type the word replace to go on: " answer
+        [[ $answer == replace ]] || fail "not restored"
+    fi
+
+    take_gate_lock exclusive
+    restore_snapshot "$snapshot"
+    postgres=$(postgres_container)
+    volume=$(files_volume)
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+
+    say "stopping the API and the web app"
+    compose stop api web
+
+    # What there is now, in case the snapshot turns out to be the wrong one. Best effort: the database may be the
+    # reason for the restore
+    if docker exec "$postgres" pg_dump --username postgres --dbname passel --format custom \
+        >"$STATE/before-restore-$stamp.dump" 2>/dev/null; then
+        say "saved the database as it was in $STATE/before-restore-$stamp.dump"
+    else
+        rm -f "$STATE/before-restore-$stamp.dump"
+        say "warning: couldn't dump the database as it was"
+    fi
+
+    say "replacing the database"
+    docker exec "$postgres" dropdb --username postgres --maintenance-db postgres --force --if-exists passel
+    docker exec "$postgres" createdb --username postgres --maintenance-db postgres passel
+    # db-roles makes passel_owner the database's owner again and sets both passwords from .env
+    compose run --rm --no-deps -T db-roles
+    docker exec --interactive "$postgres" pg_restore --username postgres --dbname passel --exit-on-error \
+        <"$RESTORE/passel/db/passel.dump"
+    # Checked before db-migrate, which may add tables a newer release has and the snapshot hasn't
+    compare_counts "$postgres" || problems=$((problems + 1))
+    check_owners "$postgres" || problems=$((problems + 1))
+    # The running release's schema, in case the snapshot is from an older one, and passel_api's privileges
+    compose run --rm --no-deps -T db-migrate
+
+    say "replacing the files"
+    restic_run --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE --entrypoint sh \
+        --volume "$volume:/files" --volume "$(host_path "$RESTORE/passel/files"):/from:ro" -- \
+        -c 'find /files -mindepth 1 -delete && cp -a /from/. /files/ && chown -R 1654:1654 /files && chmod 700 /files'
+    compare_files "$volume" || problems=$((problems + 1))
+
+    # A check that failed, or found a difference, stops the restore here, with the API and the web app stopped and the
+    # restored snapshot kept, unless the differences were accepted up front
+    if [[ $problems -gt 0 && $accept != true ]]; then
+        say "the restored data differs from what the backup recorded, or a check failed, in $problems of 3 checks (above)."
+        say "The API and the web app are stopped, and the restored snapshot is in $RESTORE. Rows or files written"
+        say "during the backup explain small differences: to accept them, run this restore again with"
+        say "--accept-differences. The database as it was before is in $STATE/before-restore-$stamp.dump, if saved."
+        fail "not started"
+    fi
+    [[ $problems -eq 0 ]] || say "warning: accepted differences in $problems of 3 checks"
+
+    say "starting the API and the web app"
+    compose up --detach --wait --wait-timeout "$WAIT_TIMEOUT" --no-deps api web
+    remove_dir "$RESTORE"
+
+    say "production now holds snapshot $snapshot"
+}
+
+# --- Main ----------------------------------------------------------------------------------------------------------
+
+readonly USAGE='usage: passel-backup run | init | snapshots | restore-scratch [--keep] [<snapshot>] | restore-production [--yes] [--accept-differences] <snapshot>'
+
+main() {
+    if [[ $TEST_MODE != true && $EUID -ne 0 ]]; then
+        fail "run it as root: sudo passel-backup ${1:-run}"
+    fi
+    mkdir -p "$STATE"
+    [[ ${1:-} == snapshots ]] || take_operation_lock
+
+    case "${1:-}" in
+        run)
+            [[ $# -eq 1 ]] || fail "$USAGE"
+            run
+            ;;
+        init)
+            [[ $# -eq 1 ]] || fail "$USAGE"
+            read_config
+            restic_run -- init
+            ;;
+        snapshots)
+            [[ $# -eq 1 ]] || fail "$USAGE"
+            read_config
+            restic_run -- snapshots --host "$SNAPSHOT_HOST"
+            ;;
+        restore-scratch)
+            shift
+            restore_scratch "$@"
+            ;;
+        restore-production)
+            shift
+            restore_production "$@"
+            ;;
+        *)
+            fail "$USAGE"
+            ;;
+    esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
