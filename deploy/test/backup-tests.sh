@@ -16,7 +16,8 @@
 #      passel-gatetest: back up, change the data and the files, restore, and check they are back, the API is healthy,
 #      and passel_api can read the restored tables.
 #
-# It removes what it started at the end, but not the local stack.
+# It removes what it started at the end, but not the local stack. The TestDeploy target runs it, locally and in CI,
+# where the local stack isn't running, so step 6 is skipped.
 set -euo pipefail
 
 export MSYS_NO_PATHCONV=1
