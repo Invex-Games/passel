@@ -189,7 +189,7 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
   3. Copy the **Blob SAS token**, which starts `sp=` or `si=`.
   - Revoking it later means deleting or changing the `restic` policy. Set a reminder to renew it before it expires, or backups stop: renewing means moving the policy's expiry a year on. The token names the policy, so it doesn't change.
 - [ ] **The restic password:** generate a long random one in the password manager, at least 32 characters. Without it the backups can't be read, so it needs the offline copy too.
-- [ ] **Into the password manager,** for milestone 3, which puts them in the server's root-only secrets and never in GitHub:
+- [ ] **Into the password manager,** for milestone 3, which puts them in the server's root-only `/opt/passel/backup.env` and never in GitHub ([Backups and restore](../backups.md#the-owners-one-time-setup)):
 
   | restic variable | Value |
   |-|-|
