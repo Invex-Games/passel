@@ -4,6 +4,7 @@
 - [The database schema](/database.md)
 - [Deploying Passel](/deploying.md)
 - [Backups and restore](/backups.md)
+- [Monitoring](/monitoring.md)
 - [Android releases](/android-releases.md)
 - [The API contract](/api/README.md)
   - [Fixtures](/api/fixtures/README.md)

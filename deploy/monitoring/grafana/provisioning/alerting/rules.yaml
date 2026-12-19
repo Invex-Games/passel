@@ -1,0 +1,258 @@
+# Passel's alert rules (docs/monitoring.md#the-alerts), evaluated by Grafana every minute on the logs in Loki.
+# Templates use $labels as they are: Grafana expands no environment variables in alert rules.
+#
+# Each rule: A is a LogQL instant query, so it sees only the current window: a count over it, or the latest reading.
+# B is its value and C the threshold that fires. Counts that drop to nothing give no data, which is OK but for the
+# silence rule.
+# The backup missing a night is Healthchecks.io's alert, not Grafana's (docs/backups.md).
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: passel
+    folder: Passel
+    interval: 1m
+    rules:
+      # The probe asks Docker every minute; two failed answers in three minutes alert. Covers a stopped or missing container too
+      - uid: passel-api-unhealthy
+        title: Passel container unhealthy
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Passel container {{ $labels.service }} is not healthy'
+          description: 'passel-probe found the {{ $labels.service }} container missing, stopped or unhealthy at least twice in 3 minutes. On the server: sudo passel-deploy-gate status, then sudo docker logs --tail 200 passel-{{ $labels.service }}-1'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum by (service) (count_over_time({job="journal", identifier="passel-probe"} | logfmt | check="container" | health!="healthy" [3m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1]
+      # No probe line for 10 minutes: the probe timer, Alloy or Loki has stopped. Also fires when Loki cannot be queried
+      - uid: passel-probe-silent
+        title: Passel monitoring silent
+        condition: C
+        for: 5m
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No passel-probe lines in Loki for 10 minutes'
+          description: 'The probe timer, Alloy or Loki has stopped, so the other alerts cannot fire. On the server: systemctl status passel-probe.timer, then sudo passel-monitoring status'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({job="journal", identifier="passel-probe"} [10m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+      # Three or more 5xx answers in 10 minutes, not counting requests the client gave up on
+      - uid: passel-http-5xx
+        title: Passel API 5xx responses
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The API answered 5xx at least 3 times in 10 minutes'
+          description: 'In Grafana, Explore: {job="docker", project="passel", service="api"} | json | State_StatusCode >= 500'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({job="docker", project="passel", service="api"} | json | Category="Passel.Api.Requests" | State_StatusCode >= 500 | State_Aborted!="true" [10m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2]
+      # Any Error or Critical line from the API or db-migrate. The gate runs db-migrate with run --rm, so a migration
+      # that fails before Alloy finds its log (it looks every 10 seconds) is missed here: the deploy fails instead,
+      # and the gate journals "failed at db-migrate"
+      - uid: passel-api-errors
+        title: Passel API error logged
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The API logged an error'
+          description: 'In Grafana, Explore: {job="docker", project="passel", level=~"Error|Critical"}'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({job="docker", project="passel", level=~"Error|Critical"} [5m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+      # The file systems that hold Docker (the database and the files) and the root, above 85% for 10 minutes
+      - uid: passel-disk-filling
+        title: Passel disk filling
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.path }} is more than 85% full'
+          description: 'On the server: df -h {{ $labels.path }}; sudo docker system df'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'max by (path) (last_over_time({job="journal", identifier="passel-probe"} | logfmt check, path, used_percent | check="disk" | unwrap used_percent | __error__="" [10m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [85]
+      # The certificate passel.link serves has less than 14 days left: Caddy renews at 30, so renewal is failing.
+      # UptimeRobot's help puts certificate warnings on its paid plans only
+      - uid: passel-certificate-expiring
+        title: Passel certificate expiring
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The certificate of {{ $labels.host }} expires in less than 14 days'
+          description: 'Caddy renews 30 days ahead, so renewal has failed for two weeks. On the server: the logs of the Caddy container that serves passel.link'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'min by (host) (last_over_time({job="journal", identifier="passel-probe"} | logfmt check, host, days_left | check="certificate" | unwrap days_left | __error__="" [10m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [14]

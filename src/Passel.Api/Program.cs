@@ -10,6 +10,7 @@ using Passel.Api.Events;
 using Passel.Api.Health;
 using Passel.Api.Ids;
 using Passel.Api.Items;
+using Passel.Api.Logging;
 using Passel.Api.Json;
 using Passel.Api.Users;
 
@@ -86,6 +87,8 @@ var app = builder.Build();
 if (app.Environment.IsDevelopment() && command is null)
     await app.Services.GetRequiredService<IDocumentStore>().Storage.ApplyAllConfiguredChangesToDatabaseAsync();
 
+// First, so it logs the status the client got, after the exception handler has turned a throw into a 500
+app.UseRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseAuthentication();

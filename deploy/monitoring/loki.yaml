@@ -1,0 +1,55 @@
+# Loki for Passel's monitoring (docs/monitoring.md): one process, its index and chunks on the loki volume.
+#
+# Retention is 14 days, the period the privacy policy states for server logs and error reports (decision 0011). The
+# compactor deletes what is older: without retention_enabled, retention_period would do nothing.
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9095
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: 2026-12-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: 14d
+  # Nothing older than retention is accepted either, so a restarted Alloy can't bring old lines back
+  reject_old_samples: true
+  reject_old_samples_max_age: 14d
+  allow_structured_metadata: true
+  volume_enabled: true
+
+ruler:
+  # Grafana evaluates the alert rules; Loki's own ruler has nothing to do
+  enable_api: false
+
+analytics:
+  reporting_enabled: false

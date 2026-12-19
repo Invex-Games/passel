@@ -1,0 +1,24 @@
+# Where Grafana's alerts go (docs/monitoring.md): a Telegram chat, from the bot token and chat id in
+# /opt/passel/monitoring.env. Grafana expands $NAME from its environment in provisioning files, so a literal $ is $$.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: owner
+    receivers:
+      - uid: passel-owner-telegram
+        type: telegram
+        disableResolveMessage: false
+        settings:
+          bottoken: "$TELEGRAM_BOT_TOKEN"
+          # Quoted, so a group's negative id and a token's colon reach Grafana as written
+          chatid: "$TELEGRAM_CHAT_ID"
+          parse_mode: None
+
+policies:
+  - orgId: 1
+    receiver: owner
+    group_by: ["grafana_folder", "alertname"]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

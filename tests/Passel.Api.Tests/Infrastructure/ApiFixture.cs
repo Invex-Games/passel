@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Logging;
 using Testcontainers.PostgreSql;
 
 [assembly: AssemblyFixture(typeof(Passel.Api.Tests.Infrastructure.ApiFixture))]
@@ -62,11 +63,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     private readonly string _connectionString;
     private readonly string _environment;
+    private readonly ILoggerProvider? _logs;
 
-    public ApiFactory(string connectionString, string environment)
+    /// <param name="logs">Also gets every log entry, the request log's included, when given.</param>
+    public ApiFactory(string connectionString, string environment, ILoggerProvider? logs = null)
     {
         _connectionString = connectionString;
         _environment = environment;
+        _logs = logs;
         UseKestrel(0);
     }
 
@@ -77,7 +81,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         // Settings, not app configuration, because Program reads them before it builds the app
         builder.UseSetting("ConnectionStrings:passel", _connectionString);
         builder.UseSetting("Events:PingInterval", PingInterval.ToString());
-        builder.UseSetting("Logging:LogLevel:Default", "Warning");
+        // Quiet, but for a test that captures the logs: it sees everything at Information, as Production logs it
+        builder.UseSetting("Logging:LogLevel:Default", _logs is null ? "Warning" : "Information");
+
+        if (_logs is not null)
+            builder.ConfigureLogging(logging => logging.AddProvider(_logs));
 
         // appsettings.json allows only production's host
         builder.UseSetting("AllowedHosts", "*");

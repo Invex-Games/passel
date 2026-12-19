@@ -163,8 +163,8 @@ internal interface IDeploy : IImages, ISmokeTestHelper
 
     Target TestDeploy =>
         t => t
-            .DescribedAs("Tests the deploy gate's checks and runs, lints the scripts, and validates the compose file " +
-                         "and the Caddyfiles")
+            .DescribedAs("Tests the deploy gate's checks and runs, lints the scripts, validates the compose files and " +
+                         "the Caddyfiles, and runs the monitoring stack")
             .Executes(async cancellationToken =>
             {
                 await Run(Bash, ["deploy/test/gate-tests.sh"], cancellationToken: cancellationToken);
@@ -174,10 +174,13 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     "deploy/server/passel-deploy-gate",
                     "deploy/server/install.sh",
                     "deploy/server/db-roles.sh",
+                    "deploy/server/passel-monitoring",
+                    "deploy/server/passel-probe",
                     "deploy/test/gate-tests.sh",
                     "deploy/test/local-stack.sh",
                     "deploy/test/ssh-deploy.sh",
                     "deploy/test/fake-docker",
+                    "deploy/test/monitoring-tests.sh",
                 ];
 
                 if (FindOnPath("shellcheck") is not null)
@@ -201,6 +204,12 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     },
                     cancellationToken: cancellationToken);
 
+                // The monitoring's compose file, with the example env file in place of the server's
+                await Run("docker",
+                    ["compose", "--file", "deploy/monitoring/compose.yaml", "config", "--quiet"],
+                    environment: new() { ["PASSEL_MONITORING_ENV"] = "../server/monitoring.env.example" },
+                    cancellationToken: cancellationToken);
+
                 // Both Caddyfiles, with the Caddy the web image is built on
                 var deploy = Path.Combine(RepositoryRoot, "deploy");
 
@@ -212,6 +221,9 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     ],
                     environment: new() { ["MSYS_NO_PATHCONV"] = "1" },
                     cancellationToken: cancellationToken);
+
+                // The monitoring stack, run on this Docker: its configurations, its provisioning and its alert rules
+                await Run(Bash, ["deploy/test/monitoring-tests.sh"], cancellationToken: cancellationToken);
             });
 
     /// <summary>

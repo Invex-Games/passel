@@ -1,0 +1,132 @@
+// Alloy for Passel's monitoring (docs/monitoring.md): ships two kinds of log line to Loki, and nothing else.
+//
+//   job="docker"   the containers of the compose projects "passel" and "passel-monitoring", read from Docker's
+//                  json-file logs. Every other container on the server is dropped here, before Loki.
+//   job="journal"  the journal lines of passel-probe, passel-backup and passel-deploy-gate. Every other unit's lines
+//                  are dropped here.
+//
+// Labels stay few: job, project, service and level for containers; job and identifier for the journal. Everything
+// else is in the line, which the alert rules parse with | json or | logfmt.
+
+// --- Containers -------------------------------------------------------------------------------------------------
+
+local.file_match "containers" {
+	path_targets = [{"__path__" = "/var/lib/docker/containers/*/*-json.log", "job" = "docker"}]
+	sync_period  = "10s"
+}
+
+loki.source.file "containers" {
+	targets       = local.file_match.containers.targets
+	forward_to    = [loki.process.containers.receiver]
+	tail_from_end = false
+}
+
+loki.process "containers" {
+	// Docker's json-file line: the line itself, its stream, its time, and the labels the logging options name
+	stage.json {
+		expressions = {
+			output  = "log",
+			stream  = "stream",
+			time    = "time",
+			project = "attrs.\"com.docker.compose.project\"",
+			service = "attrs.\"com.docker.compose.service\"",
+		}
+	}
+
+	stage.labels {
+		values = {
+			project = "",
+			service = "",
+			stream  = "",
+		}
+	}
+
+	// Only Passel's own containers: the server runs other stacks, whose logs aren't Passel's to keep
+	stage.match {
+		selector = "{project!~\"passel|passel-monitoring\"}"
+		action   = "drop"
+	}
+
+	stage.timestamp {
+		source = "time"
+		format = "RFC3339Nano"
+	}
+
+	stage.output {
+		source = "output"
+	}
+
+	// The API's JSON console lines carry their level; the rules match on it
+	stage.match {
+		selector = "{project=\"passel\", service=~\"api|db-migrate\"}"
+
+		stage.json {
+			expressions = {level = "LogLevel"}
+		}
+
+		stage.labels {
+			values = {level = ""}
+		}
+	}
+
+	stage.label_drop {
+		values = ["filename"]
+	}
+
+	forward_to = [loki.process.redact.receiver]
+}
+
+// --- The journal ------------------------------------------------------------------------------------------------
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal_syslog_identifier"]
+		target_label  = "identifier"
+	}
+
+	// Passel's host side only: sshd, sudo and the rest of the server stay out
+	rule {
+		source_labels = ["identifier"]
+		regex         = "passel-(probe|backup|deploy-gate)"
+		action        = "keep"
+	}
+}
+
+loki.source.journal "host" {
+	max_age       = "12h"
+	relabel_rules = loki.relabel.journal.rules
+	labels        = {job = "journal"}
+	forward_to    = [loki.process.redact.receiver]
+}
+
+// --- Redaction ------------------------------------------------------------------------------------------------
+
+// Every line, from containers and the journal, before it reaches Loki. The backup reaches Azure with a SAS token in
+// the URL's query string: should restic or its Azure backend ever print such a URL, the token must not sit in Loki
+// for 14 days. Replaced: the whole query string of any Azure Storage URL, and any sig= value anywhere
+loki.process "redact" {
+	stage.replace {
+		expression = "(?i)\\.core\\.windows\\.net[^\\s?\"'<>]*\\?([^\\s\"'<>]+)"
+		replace    = "REDACTED"
+	}
+
+	stage.replace {
+		// After anything but a letter, digit or _ (?, &, a space, a quote, the start of the line), or after & as .NET's
+		// JSON writes it. The signature runs on through JSON's escapes of /, + and =
+		// (\/, \u002B), but not an escaped & or quote (\u0026, \u0022)
+		expression = "(?i)(?:^|\\\\u0026|[^a-z0-9_])sig=((?:[^&\\s\"'<>\\\\]|\\\\/|\\\\u00(?:2[013-57-9a-f]|[013-9a-f][0-9a-f]))+)"
+		replace    = "REDACTED"
+	}
+
+	forward_to = [loki.write.loki.receiver]
+}
+
+// --- Loki -------------------------------------------------------------------------------------------------------
+
+loki.write "loki" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

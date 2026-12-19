@@ -1,0 +1,10 @@
+# /etc/systemd/system/passel-probe.timer, installed and enabled by install.sh (docs/monitoring.md). Every minute.
+[Unit]
+Description=Passel's probe, every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
