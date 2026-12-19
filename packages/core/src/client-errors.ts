@@ -1,7 +1,7 @@
 // Reports a client's unhandled errors to `POST /api/client-errors` (docs/api/README.md#client-errors). A report holds
-// the client, its version, and the error's message and stack, scrubbed of URLs' queries, of URLs on other sites and of
-// anything that looks like a token, because the API logs them as they are ([0010], [0011]). The reporter sends
-// without credentials, never retries, and caps itself, so a crash loop can't flood the endpoint. It never throws.
+// the client, its version, the error's type and its stack frames, and nothing of the error's own message, which may
+// quote what the user sent, because the API logs a report as it is ([0010], [0011]). The reporter sends without
+// credentials, never retries, and caps itself, so a crash loop can't flood the endpoint. It never throws.
 
 /** The clients that report, as the contract names them. */
 export type ClientKind = 'web' | 'extension' | 'android';
@@ -33,124 +33,97 @@ export function toAppVersion(version: string | undefined | null): string {
     return appVersionPattern.test(cut) ? cut : fallbackAppVersion;
 }
 
-export interface ScrubOptions {
+export interface ReportOptions {
     /**
-     * The origins whose URLs are kept, without their query or fragment: the app's own, where its scripts are. A URL on
-     * any other origin may be something the user sent, so it becomes `[url]`. Origins are compared exactly.
+     * The origins whose script URLs a stack frame keeps, without their query or fragment: the app's own. A frame on any
+     * other origin shows `[url]`. Origins are compared exactly.
      */
     readonly allowedOrigins?: readonly string[];
 }
 
-// A URL with a scheme, up to the next space, backtick or angle bracket. Quotes, brackets and parentheses can be part
-// of a path, so they belong to the URL, but those at its end are given back (see scrubUrl).
-const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s`<>]+/gi;
-// A scheme-relative URL, `//host/path`, which no stack frame has: always `[url]`. Not one inside a URL (`https://`)
-// or a path (`a//b`).
-const schemeRelativeUrl = /(?<![\w:/\\])\/\/[^\s`<>/][^\s`<>]*/g;
-// What ends a URL in text rather than belongs to it: `(https://…/x.js:1:2)`, `"https://…"`, `https://…/a.`.
-const urlEnd = new Set(')]}\'".,;!');
-// A run of text that may hold a relative path with a query or a fragment (see scrubRelative). It matches whole runs
-// between delimiters, so it can't backtrack.
-// Quotes, parentheses and brackets belong to the run, as they can be part of a query: those at its end are given back.
-const pathLike = /[^\s"`<>]+/g;
-// A JSON Web Token: three base64url parts, the first of them a JSON object.
-const jwt = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
-// An Authorization header's value. Bearer and Basic in any case, as schemes are; Dev as Passel's clients send it, so
-// that "dev server" in a message is left alone.
-const authorization = /\b(Dev|[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])(\s+)[^\s"',;)]+/g;
-// A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`, also as the last part of a longer
-// name (`client_secret`, `code_verifier`), which `\b` would miss since `_` is a word character. A quoted value is taken whole,
-// spaces, escaped quotes and escaped line breaks included, and one whose quote never closes to the end; an unquoted
-// one up to a delimiter.
-const namedSecret =
-    /(?<![A-Za-z0-9])((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce|verifier|credentials?)(["']?\s*[:=]\s*)("(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$)|(?!(?:Bearer|Basic|Dev)\b)[^\s"'&,;)]+)/gi;
-// A long opaque run with letters and digits, such as a token, a key or an item's id.
-const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
-// A double-quoted string, across lines and past escaped quotes. V8 quotes the text it couldn't parse (`"hello" is not
-// valid JSON`), which may be what the user sent; property names, which help, are in single quotes.
-// One that never closes, as when the text was cut, is dropped to the end.
-const doubleQuoted = /"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)/g;
-/** The message a JSON parse error is reported with: the engine's own quotes the text it couldn't parse. */
-export const jsonParseMessage = 'The text is not valid JSON';
-/** How much of a message or a stack is scrubbed: a few times the limit, so that scrubbing a huge one stays quick. */
-const scrubbedLength = 8_000;
+/** The most stack frames a report carries. */
+export const maxFrames = 30;
+
+/** How much of a stack is read: a few times the limit, so that a huge one stays quick. */
+const readStackLength = 16_000;
+
+/** A function name as code writes it, V8's `async` and `new` and `Object.<anonymous>` included. */
+const functionName = /^[\w$.<>[\] -]{1,100}$/;
+/** An error's name as code sets it: `TypeError`, `ApiError`. */
+const errorName = /^[A-Za-z_$][\w$]{0,63}$/;
 
 /**
- * Removes from an error's message or stack what a report may not carry: queries and fragments of URLs, URLs on other
- * origins, tokens and secrets, long opaque values, and double-quoted text. What is left says where the error was.
+ * The frames of a stack, one per line as `    at fn (url:line:column)`, and nothing else: no message, and no
+ * text but function names, script URLs and positions. V8's `at fn (url:1:2)` and `at url:1:2` and Firefox's and
+ * Safari's `fn@url:1:2` are read; any other line, such as the message V8 puts first, is dropped. At most 30 whole frames, and
+ * no more than fit the contract's 2,000 characters. A script URL keeps
+ * only its origin and path, and only on an allowed origin; any other is `[url]`. Null when no line is a frame.
  */
-export function scrub(text: string, options: ScrubOptions = {}): string {
+export function stackFrames(stack: string, options: ReportOptions = {}): string | null {
     const allowed = new Set(options.allowedOrigins ?? []);
-    return text
-        .replace(absoluteUrl, (url) => scrubUrl(url, allowed))
-        .replace(schemeRelativeUrl, (url) => '[url]' + url.slice(urlEndStart(url)))
-        .replace(pathLike, scrubRelative)
-        .replace(jwt, '[token]')
-        .replace(authorization, '$1$2[token]')
-        .replace(namedSecret, (_, name: string, separator: string, value: string) => {
-            const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
-            return `${name}${separator}${quote}[redacted]${quote}`;
-        })
-        .replace(opaqueRun, (run) => (/[0-9]/.test(run) && /[A-Za-z]/.test(run) ? '[id]' : run))
-        .replace(doubleQuoted, '"…"');
-}
-
-/** A URL on an allowed origin without its query or fragment, or `[url]`, followed by the punctuation after it. */
-function scrubUrl(match: string, allowed: ReadonlySet<string>): string {
-    const end = urlEndStart(match);
-    return scrubBareUrl(match.slice(0, end), allowed) + match.slice(end);
-}
-
-/** Where the punctuation that ends a URL in text starts. A scan from the end: a `[…]+$` regex is quadratic. */
-function urlEndStart(match: string): number {
-    let end = match.length;
-    while (end > 0 && urlEnd.has(match[end - 1]!)) end--;
-    return end;
-}
-
-function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
-    const tail = url.slice(positionStart(url));
-    const bare = url.slice(0, url.length - tail.length);
-    let origin: string;
-    try {
-        const parsed = new URL(bare);
-        // A user name or a password is a credential, and the origin doesn't show it. A double quote is in no script's
-        // URL, so one inside may be quoted text running on.
-        if (parsed.username || parsed.password || bare.includes('"')) return '[url]';
-        origin = parsed.origin;
-    } catch {
-        return '[url]';
+    const frames: string[] = [];
+    // Whole frames only, as many as fit the contract's limit, rather than one cut short.
+    let length = 0;
+    for (const raw of stack.slice(0, readStackLength).split('\n')) {
+        if (frames.length >= maxFrames) break;
+        const frame = parseFrame(raw.trim());
+        if (frame === null) continue;
+        const location = scrubLocation(frame.location, allowed);
+        const line = truncate(frame.name ? `    at ${frame.name} (${location})` : `    at ${location}`, maxStackLength);
+        length += line.length + (frames.length > 0 ? 1 : 0);
+        if (length > maxStackLength) break;
+        frames.push(line);
     }
+    return frames.length > 0 ? frames.join('\n') : null;
+}
+
+function parseFrame(line: string): { name: string; location: string } | null {
+    if (line.startsWith('at ')) {
+        const rest = line.slice(3);
+        // The first ` (`: a name has none, and an `eval` frame's location holds more.
+        const open = rest.indexOf(' (');
+        if (open >= 0 && rest.endsWith(')')) return { name: cleanName(rest.slice(0, open)), location: rest.slice(open + 2, -1) };
+        return { name: '', location: rest };
+    }
+    const at = line.indexOf('@');
+    if (at < 0) return null;
+    return { name: cleanName(line.slice(0, at)), location: line.slice(at + 1) };
+}
+
+function cleanName(name: string): string {
+    const trimmed = name.trim();
+    if (trimmed === '') return '';
+    return functionName.test(trimmed) ? trimmed : '?';
+}
+
+/** A frame's `url:line:column`, as origin and path on an allowed origin, or `[url]`; `native` and the like as they are. */
+function scrubLocation(location: string, allowed: ReadonlySet<string>): string {
+    if (location === 'native' || location === '<anonymous>' || location === '[native code]') return location;
+    const start = positionStart(location);
+    const position = location.slice(start);
+    const bare = location.slice(0, start);
+    let url: URL;
+    try {
+        url = new URL(bare);
+    } catch {
+        return '[url]' + position;
+    }
+    if (url.username || url.password) return '[url]' + position;
     // `new URL(...).origin` is "null" for schemes such as chrome-extension: in some engines, so compare by prefix too.
+    const origin = url.origin;
     const kept = [...allowed].some((o) => o !== 'null' && (origin === o || bare === o || bare.startsWith(`${o}/`)));
-    if (!kept) return '[url]';
-    const end = bare.search(/[?#]/);
-    return (end < 0 ? bare : bare.slice(0, end)) + tail;
+    if (!kept) return '[url]' + position;
+    const cut = bare.search(/[?#]/);
+    return (cut < 0 ? bare : bare.slice(0, cut)) + position;
 }
 
-/**
- * Drops the query or the fragment of a relative path (`/items?private#agenda`), and one that holds a parameter on its
- * own (`#access_token=…`), keeping a stack frame's `:line:column`. A `?` that ends a sentence is left alone.
- */
-function scrubRelative(run: string): string {
-    const at = run.search(/[?#]/);
-    if (at < 0) return run;
-    if (!run.slice(0, at).includes('/') && !run.slice(at + 1).includes('=')) return run;
-    // The whole query goes, up to the punctuation that closes the run, such as a stack frame's `)`.
-    let end = run.length;
-    while (end > at + 1 && urlEnd.has(run[end - 1]!)) end--;
-    const core = run.slice(0, end);
-    const position = positionStart(core);
-    return run.slice(0, at) + (position > at ? core.slice(position) : '') + run.slice(end);
-}
-
-/** Where a stack frame's `:line` or `:line:column` at the end of a URL starts, or the URL's length. Linear. */
-function positionStart(url: string): number {
-    let start = url.length;
+/** Where a frame's `:line` or `:line:column` at the end of a location starts, or its length. Linear. */
+function positionStart(location: string): number {
+    let start = location.length;
     for (let part = 0; part < 2; part++) {
         let i = start;
-        while (i > 0 && url.charCodeAt(i - 1) >= 48 && url.charCodeAt(i - 1) <= 57) i--;
-        if (i === start || i === 0 || url[i - 1] !== ':') break;
+        while (i > 0 && location.charCodeAt(i - 1) >= 48 && location.charCodeAt(i - 1) <= 57) i--;
+        if (i === start || i === 0 || location[i - 1] !== ':') break;
         start = i - 1;
     }
     return start;
@@ -161,7 +134,7 @@ function positionStart(url: string): number {
  * surrogate: the API can't read one.
  */
 export function truncate(text: string, max: number): string {
-    const whole = text.toWellFormed();
+    const whole = typeof text.toWellFormed === 'function' ? text.toWellFormed() : text;
     if (whole.length <= max) return whole;
     let end = max;
     const last = whole.charCodeAt(end - 1);
@@ -169,71 +142,38 @@ export function truncate(text: string, max: number): string {
     return whole.slice(0, end);
 }
 
-/** The message of an `ErrorEvent` without an `error`, which the browser wrote (such as "Script error."). */
-class BrowserMessage {
-    readonly text: string;
-
-    constructor(text: string) {
-        this.text = text;
-    }
-}
+/** An `ErrorEvent` without an `error`, as for a cross-origin script's "Script error.". */
+class ScriptError {}
 
 /**
- * Builds a report from anything thrown or rejected, scrubbed and cut to the contract's limits. The message is the
- * error's name and message, as a stack's first line has them; a value that isn't an error, a string included, gives
- * only its type, since it may be anything at all, even what the user wrote.
+ * Builds a report from anything thrown or rejected. The message is only the error's type, such as `TypeError`, and
+ * the stack only its frames: an error's own message, and anything else a value holds, may quote what the user sent,
+ * and no scrubbing of free text can be sure to catch it ([0010]). A value that isn't an error gives only its type.
  */
 export function buildReport(
     error: unknown,
     client: ClientKind,
     appVersion: string,
-    options: ScrubOptions = {},
+    options: ReportOptions = {},
 ): ClientErrorReport {
-    let message = describe(error);
     let stack: string | null = null;
     try {
-        if (error instanceof Error && typeof error.stack === 'string' && error.stack.trim() !== '') stack = error.stack;
+        if (error instanceof Error && typeof error.stack === 'string') stack = stackFrames(error.stack, options);
     } catch {
         // A getter that throws: no stack.
     }
-
-    // A JSON parse error quotes what it couldn't parse, which may be what the user sent, in ways no pattern can be sure
-    // to catch (embedded quotes, a snippet cut short). So it is reported with a message of its own, and a stack that
-    // starts with the engine's message (V8's does) starts with that one instead.
-    if (isJsonParseError(error)) {
-        const generic = `SyntaxError: ${jsonParseMessage}`;
-        if (stack !== null) stack = stack.startsWith(message) ? generic + stack.slice(message.length) : stripFirstLine(stack, message);
-        message = generic;
-    }
-
-    message = truncate(scrub(message.slice(0, scrubbedLength), options).trim(), maxMessageLength);
-    if (message.trim() === '') message = 'Error';
-    stack = stack === null ? null : truncate(scrub(stack.slice(0, scrubbedLength), options), maxStackLength);
-    return { client, appVersion: toAppVersion(appVersion), message, stack };
-}
-
-function isJsonParseError(error: unknown): boolean {
-    try {
-        return error instanceof SyntaxError && typeof error.message === 'string' && /JSON/i.test(error.message);
-    } catch {
-        return false;
-    }
-}
-
-/** A stack that doesn't start with the message (Firefox's and Safari's are frames only) loses nothing. */
-function stripFirstLine(stack: string, message: string): string {
-    const firstLine = stack.split('\n', 1)[0]!;
-    return firstLine.includes(message.slice(message.indexOf(': ') + 2)) ? stack.slice(firstLine.length + 1) : stack;
+    return {
+        client,
+        appVersion: toAppVersion(appVersion),
+        message: truncate(describe(error), maxMessageLength),
+        stack: stack === null ? null : truncate(stack, maxStackLength),
+    };
 }
 
 function describe(error: unknown): string {
     try {
-        if (error instanceof Error) {
-            const name = typeof error.name === 'string' && error.name ? error.name : 'Error';
-            const text = typeof error.message === 'string' ? error.message : '';
-            return text ? `${name}: ${text}` : name;
-        }
-        if (error instanceof BrowserMessage) return error.text;
+        if (error instanceof Error) return typeof error.name === 'string' && errorName.test(error.name) ? error.name : 'Error';
+        if (error instanceof ScriptError) return 'Script error';
         if (typeof error === 'string') return 'Rejected with a string';
         if (error === null) return 'Rejected with null';
         if (error === undefined) return 'Rejected with undefined';
@@ -246,7 +186,7 @@ function describe(error: unknown): string {
 /** A clock in ms, for tests. */
 export type Clock = () => number;
 
-export interface ClientErrorReporterOptions extends ScrubOptions {
+export interface ClientErrorReporterOptions extends ReportOptions {
     readonly client: ClientKind;
     /** The app's version; cut or replaced to fit the contract (see `toAppVersion`). */
     readonly appVersion: string;
@@ -381,10 +321,8 @@ export function installErrorReporting(target: ErrorEventTarget, reporter: Client
     const onError = (event: Event) => {
         try {
             const e = event as ErrorEvent;
-            // Without `error`, as for a cross-origin script's "Script error.", only the message is known.
-            void reporter.report(
-                e.error ?? new BrowserMessage(typeof e.message === 'string' && e.message ? e.message : 'Script error'),
-            );
+            // Without `error`, as for a cross-origin script's "Script error.", nothing is known but that it happened.
+            void reporter.report(e.error ?? new ScriptError());
         } catch {
             // Never throws into the app.
         }

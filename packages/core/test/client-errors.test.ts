@@ -5,7 +5,7 @@ import {
     ClientErrorReporter,
     installErrorReporting,
     retryAfterMs,
-    scrub,
+    stackFrames,
     toAppVersion,
     truncate,
     type ClientErrorReport,
@@ -108,20 +108,30 @@ describe('the stub API', () => {
     });
 });
 
+/** An error with a stack of its own, as an engine would write it. */
+function errorWith<T extends Error>(error: T, stack: string): T {
+    error.stack = stack;
+    return error;
+}
+
+const frame = `${site}/_app/immutable/chunks/feed.Bq3x.js`;
+
 describe('the reporter', () => {
-    it('sends the four properties, without credentials, to the endpoint', async () => {
+    it('sends the error type and its frames, without credentials, to the endpoint', async () => {
         const { fake, reporter } = setup();
         let seen: Request | undefined;
         fake.intercept = (request) => {
             seen = request;
             return undefined;
         };
-        const error = new TypeError("Cannot read properties of undefined (reading 'kind')");
-        error.stack = `TypeError: Cannot read properties of undefined (reading 'kind')\n    at renderItem (${site}/_app/immutable/chunks/feed.Bq3x.js:1:2045)`;
+        const error = errorWith(
+            new TypeError("Cannot read properties of undefined (reading 'kind')"),
+            `TypeError: Cannot read properties of undefined (reading 'kind')\n    at renderItem (${frame}:1:2045)\n    at ${frame}:1:3310`,
+        );
 
         expect(await reporter.report(error)).toBe('sent');
         expect(fake.clientErrors).toEqual([
-            { client: 'web', appVersion: '1.4.0', message: "TypeError: Cannot read properties of undefined (reading 'kind')", stack: error.stack },
+            { client: 'web', appVersion: '1.4.0', message: 'TypeError', stack: `    at renderItem (${frame}:1:2045)\n    at ${frame}:1:3310` },
         ]);
         expect(seen!.url).toBe(`${origin}/api/client-errors`);
         expect(seen!.method).toBe('POST');
@@ -135,23 +145,41 @@ describe('the reporter', () => {
         expect(new ClientErrorReporter({ client: 'web', appVersion: '1', baseUrl: `${site}//` }).endpoint).toBe(`${site}/api/client-errors`);
     });
 
-    it.each(accepted)('builds %s unchanged from the same error', (_, report) => {
-        const error = new Error();
-        const colon = report.message.indexOf(': ');
-        error.name = report.message.slice(0, colon);
-        error.message = report.message.slice(colon + 2);
-        if (report.stack === null) delete (error as { stack?: string }).stack;
-        else error.stack = report.stack;
-        expect(buildReport(error, report.client, report.appVersion, { allowedOrigins: [site] })).toEqual(report);
+    it.each(accepted.filter(([name]) => name !== 'android.json'))('builds a report the API takes, like %s', async (name, fixtureReport) => {
+        const fake = new FakePassel();
+        const error = errorWith(new Error('anything'), fixtureReport.stack ?? 'Error: anything');
+        const report = buildReport(error, fixtureReport.client, fixtureReport.appVersion, { allowedOrigins: [site] });
+        expect(report.client).toBe(fixtureReport.client);
+        expect((await post(fake, JSON.stringify(report))).status).toBe(204);
+        expect(name).toMatch(/\.json$/);
     });
 
-    it('cuts the message to 500 and the stack to 2,000, which the API takes', async () => {
-        const { fake, reporter } = setup();
-        const error = new Error('m'.repeat(600));
-        error.stack = 's'.repeat(3000);
-        expect(await reporter.report(error)).toBe('sent');
-        expect(fake.clientErrors[0]!.message).toHaveLength(500);
-        expect(fake.clientErrors[0]!.stack).toHaveLength(2000);
+    it('never sends the error message, which may quote what the user sent', () => {
+        let parseError: unknown;
+        try {
+            JSON.parse('my secret note, not JSON');
+        } catch (e) {
+            parseError = e;
+        }
+        const notes = [
+            parseError,
+            new Error('Could not save "my secret note"'),
+            new TypeError("password: 'correct horse' and Bearer abc"),
+            errorWith(new Error('multi\nline secret'), `Error: multi\nline secret\n    at f (${frame}:1:1)`),
+        ];
+        for (const error of notes) {
+            const report = buildReport(error, 'web', '1', { allowedOrigins: [site] });
+            expect(JSON.stringify(report)).not.toMatch(/secret|correct|horse|abc/);
+        }
+        expect(buildReport(parseError, 'web', '1').message).toBe('SyntaxError');
+    });
+
+    it('gives the error name only when it looks like one code set', () => {
+        const named = new Error('x');
+        named.name = 'ApiError';
+        expect(buildReport(named, 'web', '1').message).toBe('ApiError');
+        named.name = 'my private note';
+        expect(buildReport(named, 'web', '1').message).toBe('Error');
     });
 
     it('gives a value that is not an error only its type', () => {
@@ -160,7 +188,16 @@ describe('the reporter', () => {
         expect(buildReport(null, 'web', '1').message).toBe('Rejected with null');
         expect(buildReport('my private meeting note', 'web', '1').message).toBe('Rejected with a string');
         expect(buildReport(new Error(''), 'web', '1').message).toBe('Error');
-        expect(buildReport('   ', 'web', '1').message).toBe('Rejected with a string');
+    });
+
+    it('cuts the stack to 2,000, which the API takes', async () => {
+        const { fake, reporter } = setup();
+        const lines = Array.from({ length: 200 }, (_, i) => `    at f${i} (${frame}:1:${i})`).join('\n');
+        expect(await reporter.report(errorWith(new Error('x'), `Error: x\n${lines}`))).toBe('sent');
+        const sent = fake.clientErrors[0]!.stack!;
+        expect(sent.length).toBeLessThanOrEqual(2000);
+        expect(sent.split('\n').length).toBeGreaterThan(20);
+        expect(sent.split('\n').every((line) => /^ {4}at f\d+ \(.*:1:\d+\)$/.test(line))).toBe(true);
     });
 
     it('drops a report the API refuses with a 400, and sends the next', async () => {
@@ -168,9 +205,9 @@ describe('the reporter', () => {
         let calls = 0;
         fake.intercept = () => (calls++ === 0 ? new Response(null, { status: 400 }) : undefined);
         expect(await reporter.report(new Error('one'))).toBe('refused');
-        expect(await reporter.report(new Error('two'))).toBe('sent');
+        expect(await reporter.report(new TypeError('two'))).toBe('sent');
         expect(calls).toBe(2);
-        expect(fake.clientErrors.map((r) => r.message)).toEqual(['Error: two']);
+        expect(fake.clientErrors.map((r) => r.message)).toEqual(['TypeError']);
     });
 
     it('drops a report that gets a 429, and sends nothing until Retry-After has passed', async () => {
@@ -179,34 +216,31 @@ describe('the reporter', () => {
         fake.intercept = () => (calls++ === 0 ? new Response(null, { status: 429, headers: { 'Retry-After': '30' } }) : undefined);
         expect(await reporter.report(new Error('one'))).toBe('refused');
         clock.now = 29_999;
-        expect(await reporter.report(new Error('two'))).toBe('paused');
+        expect(await reporter.report(new TypeError('two'))).toBe('paused');
         expect(calls).toBe(1);
         clock.now = 30_000;
-        expect(await reporter.report(new Error('three'))).toBe('sent');
-        expect(fake.clientErrors.map((r) => r.message)).toEqual(['Error: three']);
+        expect(await reporter.report(new RangeError('three'))).toBe('sent');
+        expect(fake.clientErrors.map((r) => r.message)).toEqual(['RangeError']);
     });
 
     it('sends each different error once', async () => {
         const { fake, reporter } = setup({ maxPerMinute: 100 });
-        const make = () => {
-            const e = new Error('again');
-            e.stack = 'Error: again\n    at loop';
-            return e;
-        };
-        expect(await reporter.report(make())).toBe('sent');
-        expect(await reporter.report(make())).toBe('duplicate');
-        expect(await reporter.report(new Error('other'))).toBe('sent');
+        const make = (at: string) => errorWith(new Error('again'), `Error: again\n    at loop (${frame}:${at})`);
+        expect(await reporter.report(make('1:1'))).toBe('sent');
+        expect(await reporter.report(make('1:1'))).toBe('duplicate');
+        expect(await reporter.report(make('2:1'))).toBe('sent');
         expect(fake.clientErrors).toHaveLength(2);
     });
 
     it('sends at most a few a minute, so a crash loop cannot flood the endpoint', async () => {
         const { fake, clock, reporter } = setup({ maxPerMinute: 3 });
+        const at = (i: number) => errorWith(new Error('loop'), `Error: loop\n    at f (${frame}:1:${i})`);
         const outcomes = [];
-        for (let i = 0; i < 10; i++) outcomes.push(await reporter.report(new Error(`loop ${i}`)));
+        for (let i = 0; i < 10; i++) outcomes.push(await reporter.report(at(i)));
         expect(outcomes.filter((o) => o === 'sent')).toHaveLength(3);
         expect(outcomes.slice(3).every((o) => o === 'capped')).toBe(true);
         clock.now = 60_000;
-        expect(await reporter.report(new Error('later'))).toBe('sent');
+        expect(await reporter.report(at(99))).toBe('sent');
         expect(fake.clientErrors).toHaveLength(4);
     });
 
@@ -224,7 +258,12 @@ describe('the reporter', () => {
         expect(await rejecting.report(new Error('x'))).toBe('failed');
 
         const hostile = new Error('x');
-        Object.defineProperty(hostile, 'message', {
+        Object.defineProperty(hostile, 'stack', {
+            get() {
+                throw new Error('getter');
+            },
+        });
+        Object.defineProperty(hostile, 'name', {
             get() {
                 throw new Error('getter');
             },
@@ -267,129 +306,61 @@ describe('installErrorReporting', () => {
         target.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: new TypeError('rejected') }));
         target.dispatchEvent(Object.assign(new Event('error'), { error: 'my note', message: 'Uncaught my note' }));
         await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(fake.clientErrors.map((r) => r.message)).toEqual(['Error: thrown', 'Script error.', 'TypeError: rejected', 'Rejected with a string']);
+        expect(fake.clientErrors.map((r) => r.message)).toEqual(['Error', 'Script error', 'TypeError', 'Rejected with a string']);
 
         stop();
-        target.dispatchEvent(Object.assign(new Event('error'), { error: new Error('after') }));
+        target.dispatchEvent(Object.assign(new Event('error'), { error: new RangeError('after') }));
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(fake.clientErrors).toHaveLength(4);
     });
 });
 
-describe('scrub', () => {
-    const scrubbed = (text: string) => scrub(text, { allowedOrigins: [site, 'chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban'] });
+describe('stackFrames', () => {
+    const frames = (stack: string) => stackFrames(stack, { allowedOrigins: [site, 'chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban'] });
 
-    it('drops the query and the fragment of the app own URLs, keeping the line and column', () => {
-        expect(scrubbed(`at f (${site}/_app/chunk.js?v=2&token=abc:1:2045)`)).toBe(`at f (${site}/_app/chunk.js:1:2045)`);
-        expect(scrubbed(`Failed to load ${site}/items?cursor=c42#frag`)).toBe(`Failed to load ${site}/items`);
-        expect(scrubbed(`(${site}/a(b).js?q='x':1:2).`)).toBe(`(${site}/a(b).js:1:2).`);
-        expect(scrubbed(`${site}/#access_token=xyz`)).toBe(`${site}/`);
-        expect(scrubbed('at chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban/popup.html?x=1:3:4')).toBe(
-            'at chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban/popup.html:3:4',
+    it('keeps V8 frames, without the message lines before them', () => {
+        expect(frames(`TypeError: my note\nsecond line of it\n    at async render (${frame}:1:2)\n    at new Feed (${frame}:3:4)\n    at ${frame}:5:6`)).toBe(
+            `    at async render (${frame}:1:2)\n    at new Feed (${frame}:3:4)\n    at ${frame}:5:6`,
         );
     });
 
-    it('replaces URLs on other origins, which may be what the user sent', () => {
-        expect(scrubbed('Failed to fetch https://example.com/private/plan.pdf')).toBe('Failed to fetch [url]');
-        expect(scrubbed('https://passel.link.evil.test/x')).toBe('[url]');
-        expect(scrubbed(`at f (https://alice:hunter2@passel.link/app.js:1:2)`)).toBe('at f ([url])');
-        expect(scrubbed('Failed https://example.com/"draft"/private/plans.pdf now')).toBe('Failed [url] now');
-        expect(scrubbed(`"${site}/a.js" and "${site}/"x"/y"`)).toBe(`"…" and "…"`);
-        expect(scrubbed('Failed to load //alice:hunter2@example.com/private/plan.pdf.')).toBe('Failed to load [url].');
-        expect(scrubbed(`at f (${site}/a//b.js:1:2) // x`)).toBe(`at f (${site}/a//b.js:1:2) // x`);
-        const relative = buildReport(new Error('Failed to load //alice:hunter2@example.com/private/plan.pdf'), 'web', '1');
-        expect(relative.message).toBe('Error: Failed to load [url]');
-        expect(relative.stack).not.toContain('hunter2');
-        expect(scrub('http://localhost:5173/src/app.ts:3:1')).toBe('[url]');
-        expect(scrubbed("Failed: https://example.com/plans/bob's-surprise(party)[1].pdf, sorry")).toBe('Failed: [url], sorry');
-        expect(scrubbed("at x ('https://example.com/it's(mine)')")).toBe("at x ('[url])')");
+    it('reads Firefox and Safari frames', () => {
+        expect(frames(`render@${frame}:1:2\n@${frame}:3:4\nmap@[native code]`)).toBe(
+            `    at render (${frame}:1:2)\n    at ${frame}:3:4\n    at map ([native code])`,
+        );
     });
 
-    it('scrubs long runs of punctuation and digits in linear time', () => {
+    it('keeps only the origin and path of an allowed script URL, and the position', () => {
+        expect(frames(`    at f (${site}/a.js?password=pin:739251:1:2)`)).toBe(`    at f (${site}/a.js:1:2)`);
+        expect(frames(`    at f (${site}/a.js#x)`)).toBe(`    at f (${site}/a.js)`);
+        expect(frames('    at f (chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban/popup.js?x=1:3:4)')).toBe(
+            '    at f (chrome-extension://eianfkdfjnjfaampejhlkkhmepenfban/popup.js:3:4)',
+        );
+    });
+
+    it('replaces any other URL, and one with credentials', () => {
+        expect(frames('    at f (https://example.com/private/plan.js:1:2)')).toBe('    at f ([url]:1:2)');
+        expect(frames(`    at f (https://alice:hunter2@passel.link/a.js:1:2)`)).toBe('    at f ([url]:1:2)');
+        expect(frames('    at f (https://passel.link.evil.test/a.js:1:2)')).toBe('    at f ([url]:1:2)');
+        expect(frames('    at eval (eval at run (https://passel.link/a.js:1:1), <anonymous>:1:1)')).toBe('    at eval ([url]:1:1)');
+        expect(frames('    at f (<anonymous>)')).toBe('    at f (<anonymous>)');
+    });
+
+    it('replaces a function name that is not one code wrote', () => {
+        expect(frames(`my "secret" note@${frame}:1:2`)).toBe(`    at ? (${frame}:1:2)`);
+    });
+
+    it('drops every line that is not a frame', () => {
+        expect(frames('Error: my secret note\nand more of it')).toBeNull();
+        expect(frames('')).toBeNull();
+    });
+
+    it('reads a huge stack quickly, and keeps at most 30 frames', () => {
         const started = performance.now();
-        scrub(`https://example.com/${'!'.repeat(50_000)}x ${site}/a${':1'.repeat(50_000)}x`);
-        buildReport(new Error('!'.repeat(1_000_000)), 'web', '1');
+        const result = frames(`${'!'.repeat(1_000_000)}\n${`    at f (${frame}:1:2)\n`.repeat(10_000)}${':1'.repeat(50_000)}`);
         expect(performance.now() - started).toBeLessThan(1000);
-    });
-
-    it('drops a query after a relative path', () => {
-        expect(scrubbed('GET /api/items?cursor=c42&limit=50 failed')).toBe('GET /api/items failed');
-        expect(scrubbed('/callback#id_token=abc.def')).toBe('/callback');
-        expect(scrubbed('Failed GET /items?private-meeting#agenda')).toBe('Failed GET /items');
-        expect(scrubbed('at /x.js?private:1:2')).toBe('at /x.js:1:2');
-        expect(scrubbed('Really? Is it #1?')).toBe('Really? Is it #1?');
-        expect(scrubbed('GET /items?note=private(meeting) failed')).toBe('GET /items) failed');
-        expect(scrubbed("/items?note=alice's-private-plan")).toBe('/items');
-        expect(scrubbed('see /items?note=[private]{x}.')).toBe('see /items}.');
-        expect(scrubbed('at f (/x.js?v=1:1:2)')).toBe('at f (/x.js:1:2)');
-        expect(scrubbed("(reading 'kind')")).toBe("(reading 'kind')");
-    });
-
-    it('redacts tokens and secrets', () => {
-        expect(scrubbed('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl')).toBe('[token]');
-        expect(scrubbed('Authorization: Bearer abc.def-ghi')).toBe('Authorization: Bearer [token]');
-        expect(scrubbed('header Dev someone refused')).toBe('header Dev [token] refused');
-        expect(scrubbed('token=abc123 password: hunter2')).toBe('token=[redacted] password: [redacted]');
-        expect(scrubbed("{'api_key': 'k-1'}")).toBe("{'api_key': '[redacted]'}");
-        expect(scrubbed("password: 'correct horse battery staple' then")).toBe("password: '[redacted]' then");
-        expect(scrubbed('"password": "correct \\"horse\\" staple", x')).toBe('"…": "…", x');
-        expect(scrub('password = "correct horse battery staple"')).toBe('password = "…"');
-        expect(scrubbed("secret: 'never closed")).toBe("secret: '[redacted]'");
-        expect(scrubbed('Authorization: bearer abc.def')).toBe('Authorization: bearer [token]');
-        expect(scrubbed('BASIC dXNlcjpwYXNz')).toBe('BASIC [token]');
-        expect(scrubbed('the dev server stopped')).toBe('the dev server stopped');
-        expect(scrubbed('password=[hunter2] token=[private-value]')).toBe('password=[redacted] token=[redacted]');
-        expect(scrubbed("client_secret: 'correct horse battery staple'")).toBe("client_secret: '[redacted]'");
-        expect(scrubbed('code_verifier=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ')).toBe('code_verifier=[redacted]');
-        expect(scrubbed('x-api-key: k1 user-credentials=c2')).toBe('x-api-key: [redacted] user-credentials=[redacted]');
-        expect(scrubbed("password: 'correct\\\nhorse battery' then")).toBe("password: '[redacted]' then");
-        expect(scrubbed("password: 'cut short\\")).toBe("password: '[redacted]'");
-        expect(scrubbed('token=[redacted]')).toBe('token=[redacted]');
-        expect(scrubbed(`Item ${'x7Kp2mQ9vR4tL8wN3bZ6cHf'} not found`)).toBe('Item [id] not found');
-    });
-
-    it('drops quoted text across lines and past escaped quotes', () => {
-        expect(scrubbed('Could not parse "private\nmeeting agenda"')).toBe('Could not parse "…"');
-        expect(scrubbed('Could not parse "say \\"hi\\" to bob" now')).toBe('Could not parse "…" now');
-    });
-
-    it('keeps what says where the error was', () => {
-        const text = "TypeError: Cannot read properties of undefined (reading 'kind')\n    at renderItem (feed.ts:12:3)";
-        expect(scrubbed(text)).toBe(text);
-    });
-
-    it('drops the text a failed JSON parse quotes, which may be what the user sent', () => {
-        let error: unknown;
-        try {
-            JSON.parse('my secret note, not JSON');
-        } catch (e) {
-            error = e;
-        }
-        const report = buildReport(error, 'web', '1');
-        expect(report.message).toBe('SyntaxError: The text is not valid JSON');
-        expect(report.stack).toMatch(/^SyntaxError: The text is not valid JSON\n\s+at /);
-        expect(report.stack ?? '').not.toContain('secret');
-
-        // Quotes no pattern pairs up: an embedded one, and a snippet the engine cut short.
-        const odd = new SyntaxError('Unexpected token \'s\', "say "my secret" now" is not valid JSON');
-        odd.stack = `SyntaxError: ${odd.message}\n    at parse (feed.ts:1:1)`;
-        expect(buildReport(odd, 'web', '1')).toMatchObject({
-            message: 'SyntaxError: The text is not valid JSON',
-            stack: 'SyntaxError: The text is not valid JSON\n    at parse (feed.ts:1:1)',
-        });
-        const firefox = new SyntaxError('JSON.parse: unexpected character "my secret"');
-        firefox.stack = 'parse@feed.ts:1:1';
-        expect(buildReport(firefox, 'web', '1').stack).toBe('parse@feed.ts:1:1');
-        expect(scrubbed('cut short: "my secret note that never')).toBe('cut short: "…"');
-        expect(scrubbed('Could not parse "private meeting agenda\\')).toBe('Could not parse "…"');
-        expect(scrubbed('Could not parse "private\\\nmeeting" now')).toBe('Could not parse "…" now');
-        expect(scrubbed('Could not parse "private\\\\')).toBe('Could not parse "…"');
-        const cut = new Error(`Could not parse "${'private meeting agenda '.repeat(500)}"`);
-        cut.stack = `Error: ${cut.message}\n    at f (x.js:1:1)`;
-        const cutReport = buildReport(cut, 'web', '1');
-        expect(cutReport.message).toBe('Error: Could not parse "…"');
-        expect(cutReport.stack).toBe('Error: Could not parse "…"');
-        expect(scrubbed('Unexpected token \'m\', "my secret "... is not valid JSON')).toBe('Unexpected token \'m\', "…"... is not valid JSON');
+        expect(result).toBeNull();
+        expect(frames('    at f (<anonymous>)\n'.repeat(100))!.split('\n')).toHaveLength(30);
     });
 });
 

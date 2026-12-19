@@ -34,8 +34,8 @@ describe('startErrorReporting', () => {
             {
                 client: 'extension',
                 appVersion: '1.4.0',
-                message: 'Error: The event stream closed unexpectedly',
-                stack: `Error: The event stream closed unexpectedly\n    at read (${origin}/chunks/popup.js:2:3)`,
+                message: 'Error',
+                stack: `    at read (${origin}/chunks/popup.js:2:3)`,
             },
         ]);
     });

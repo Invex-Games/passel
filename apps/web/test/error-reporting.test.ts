@@ -37,10 +37,10 @@ describe('startErrorReporting', () => {
             {
                 client: 'web',
                 appVersion: '1.4.0',
-                message: 'Error: boom',
-                stack: `Error: boom\n    at f (${origin}/_app/immutable/chunks/feed.js:1:20)\n    at g ([url])`,
+                message: 'Error',
+                stack: `    at f (${origin}/_app/immutable/chunks/feed.js:1:20)\n    at g ([url]:1:1)`,
             },
-            expect.objectContaining({ client: 'web', message: 'TypeError: rejected' }),
+            expect.objectContaining({ client: 'web', message: 'TypeError' }),
         ]);
     });
 });

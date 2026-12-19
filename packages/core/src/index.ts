@@ -6,11 +6,11 @@ export {
     ClientErrorReporter,
     fallbackAppVersion,
     installErrorReporting,
-    jsonParseMessage,
     maxMessageLength,
     maxStackLength,
     retryAfterMs,
-    scrub,
+    maxFrames,
+    stackFrames,
     toAppVersion,
     truncate,
     type ClientErrorReport,
@@ -18,7 +18,7 @@ export {
     type ClientKind,
     type ErrorEventTarget,
     type ReportOutcome,
-    type ScrubOptions,
+    type ReportOptions,
 } from './client-errors.ts';
 export {
     EventStream,
