@@ -50,12 +50,19 @@ public sealed class RequestLogTests(ApiFixture fixture)
         // Not the health check, which the container asks every 15 seconds
         Assert.DoesNotContain(requests, r => r.Rendered.Contains("/api/health", StringComparison.Ordinal));
 
-        // In nothing the API logged, of any category: not the query, the path as sent, the credential or the user
+        // In nothing the API logged at Information or above, of any category, Production's levels included: not the
+        // query, the path as sent, the credential or the user
+        Assert.Contains(logs.All, e => e.Category != RequestLogging.Category && e.Level >= LogLevel.Information);
+
         foreach (var entry in logs.All)
         {
             Assert.DoesNotContain(QuerySecret, entry.Rendered, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(PathSecret, entry.Rendered, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(user, entry.Rendered, StringComparison.OrdinalIgnoreCase);
+
+            // But for the line that creates a development user, which only Development's own sign-in can reach
+            if (!entry.Rendered.StartsWith("Created development user ", StringComparison.Ordinal))
+                Assert.DoesNotContain(user, entry.Rendered, StringComparison.OrdinalIgnoreCase);
+
             Assert.DoesNotContain("Dev " + user, entry.Rendered, StringComparison.OrdinalIgnoreCase);
         }
 

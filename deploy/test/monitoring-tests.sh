@@ -151,7 +151,7 @@ echo "--- starting the stack"
 sed -i \
     -e "s|^GF_SECURITY_ADMIN_PASSWORD=.*|GF_SECURITY_ADMIN_PASSWORD=$password|" \
     -e 's|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=0:not-a-token|' \
-    -e 's|^TELEGRAM_CHAT_ID=.*|TELEGRAM_CHAT_ID=0|' \
+    -e 's|^TELEGRAM_CHAT_ID=.*|TELEGRAM_CHAT_ID=-1001234567890|' \
     -e "s|^PASSEL_GRAFANA_PORT=.*|PASSEL_GRAFANA_PORT=$PORT|" \
     "$work/monitoring.env"
 monitoring up || {
@@ -184,13 +184,14 @@ check_jq "templates keep their \$labels" "$rules" \
     'any(.[]; .annotations.summary == "Passel container {{ $labels.service }} is not healthy")'
 check_jq "the Telegram contact point is provisioned, with the chat from monitoring.env" \
     "$(grafana /api/v1/provisioning/contact-points | tr -d '\r')" \
-    'any(.[]; .type == "telegram" and (.settings.chatid | tostring) == "0")'
+    'any(.[]; .type == "telegram" and (.settings.chatid | tostring) == "-1001234567890")'
 
 # --- Alloy and the containers ---------------------------------------------------------------------------------------
 
 echo "--- shipping containers' logs"
+# A request line exactly as the API writes it in Production, but for the status
 request() {
-    printf '{"EventId":1,"LogLevel":"Information","Category":"Passel.Api.Requests","Message":"GET /api/items responded %s","State":{"Method":"GET","Route":"/api/items","StatusCode":%s,"DurationMs":3,"Aborted":false}}' "$1" "$1"
+    printf '{"EventId":1330097018,"LogLevel":"Information","Category":"Passel.Api.Requests","Message":"GET /api/items responded %s in 3 ms (aborted: False)","State":{"Method":"GET","Route":"/api/items","StatusCode":%s,"DurationMs":3,"Aborted":false,"{OriginalFormat}":"{Method} {Route} responded {StatusCode} in {DurationMs} ms (aborted: {Aborted})"}}' "$1" "$1"
 }
 api_lines=$(
     for status in 200 500 502 503 500; do request "$status"; echo; done
@@ -251,6 +252,8 @@ for _ in $(seq 1 50); do
     for rule in "${want_active[@]}"; do
         grep -qE "^$rule=(pending|firing)$" <<<"$current" || done_waiting=false
     done
+    # It may have gone pending on an evaluation before the probe's lines arrived: wait for the next
+    grep -qx "Passel monitoring silent=inactive" <<<"$current" || done_waiting=false
     [[ $done_waiting == true ]] && break
     sleep 5
 done

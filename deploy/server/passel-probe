@@ -8,7 +8,7 @@
 #   check=certificate host=passel.link days_left=63
 #
 # A container that is missing, stopped or unhealthy is a failed check; so is a file system above the disk rule's
-# threshold, and a certificate with less than 14 days left: UptimeRobot's free plan doesn't warn of that. When these
+# threshold, and a certificate with less than 14 days left: UptimeRobot's free plan may not warn of that. When these
 # lines stop, the "monitoring silent" alert fires. It changes nothing and exits 0 unless it can't run at all.
 # PASSEL_PROBE_PROJECT names the compose project (passel) and PASSEL_PROBE_HOST the site (passel.link), for tests.
 set -euo pipefail

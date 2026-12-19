@@ -58,10 +58,10 @@ Each line in Loki has these labels:
 The API writes its logs as JSON in Production, one line each (`Logging:Console:FormatterName` in `appsettings.json`), and in readable text in Development. It writes one line per request, in the category `Passel.Api.Requests`, with the method, the route's template (`/api/items/{id}`, never the path as sent), the status, the duration, and whether the client gave up:
 
 ```json
-{"EventId":1330097018,"LogLevel":"Information","Category":"Passel.Api.Requests","Message":"GET /api/items/{id} responded 404 in 13 ms (aborted: False)","State":{"Method":"GET","Route":"/api/items/{id}","StatusCode":404,"DurationMs":13,"Aborted":false,"{OriginalFormat}":"..."}}
+{"EventId":1330097018,"LogLevel":"Information","Category":"Passel.Api.Requests","Message":"GET /api/me responded 200 in 126 ms (aborted: False)","State":{"Method":"GET","Route":"/api/me","StatusCode":200,"DurationMs":126,"Aborted":false,"{OriginalFormat}":"{Method} {Route} responded {StatusCode} in {DurationMs} ms (aborted: {Aborted})"}}
 ```
 
-A request that matched no route logs `(unmatched)`, and a method that isn't a standard one logs `OTHER`. `/api/health` isn't logged: the container's health check asks every 15 seconds. ASP.NET Core's own request lines, which hold the full URL, stay off. So no line holds a query string, a header, a token, a body, an item's content, the user or the client's address ([0010](decisions/0010-privacy-and-deletion.md), [0011](decisions/0011-monitoring.md)), and `RequestLogTests` checks it. The deploy gate's lines name the CI runner's tailnet address, which is no user's.
+A request that matched no route logs `(unmatched)`, and a method that isn't a standard one logs `OTHER`. `/api/health` isn't logged: the container's health check asks every 15 seconds. ASP.NET Core's own request lines, which hold the full URL, stay off. So the request line holds no query string, header, token, body, item content, user or client address ([0010](decisions/0010-privacy-and-deletion.md), [0011](decisions/0011-monitoring.md)). `RequestLogTests` checks that nothing the API logs at Information or above, in any category, holds a request's query string, its path as sent, its credential or its user. The deploy gate's lines name the CI runner's tailnet address, which is no user's.
 
 ## The alerts
 
@@ -78,7 +78,7 @@ Grafana evaluates every rule once a minute, on the last 10 minutes of logs, and 
 | The backup missed a night or failed | Healthchecks.io, not Grafana ([Backups and restore](backups.md)) | `journalctl -u passel-backup` |
 | The site is down from outside | UptimeRobot (below) | The rows above |
 
-When the whole server is down, Grafana is too: UptimeRobot is what says so. The certificate check is the probe's rather than UptimeRobot's, because UptimeRobot's free plan has no certificate warnings, though [0011](decisions/0011-monitoring.md) expected them there.
+When the whole server is down, Grafana is too: UptimeRobot is what says so. The certificate check is the probe's rather than UptimeRobot's: [0011](decisions/0011-monitoring.md) expected UptimeRobot to warn, but its help pages, in December 2026, put certificate monitoring on the paid plans only (its pricing page is less clear). Both can run: if the owner's account turns out to offer certificate warnings, turn them on too.
 
 ## Where to look
 
@@ -135,14 +135,14 @@ After this change is merged, on the server:
    | `passel.link` | HTTP(s) | `https://passel.link/` | Up when it answers 2xx or 3xx | 5 minutes |
    | `passel.link API` | Keyword | `https://passel.link/api/health` | Keyword `"status":"healthy"` **exists**; alert when it doesn't | 5 minutes |
 
-   The health endpoint also reports the running version, which changes with every deploy, so the keyword is the status rather than the version: the deploy's smoke test checks the version. The free plan checks every 5 minutes, which is what [0011](decisions/0011-monitoring.md) asks for, but has no certificate warnings, so the probe's alert covers those.
+   The health endpoint also reports the running version, which changes with every deploy, so the keyword is the status rather than the version: the deploy's smoke test checks the version. The free plan checks every 5 minutes, which is what [0011](decisions/0011-monitoring.md) asks for. Look at the monitor's settings for certificate expiry warnings: UptimeRobot's help says they need a paid plan, and the probe's alert covers them either way.
 
 7. **Check it end to end** once the deploy has run: in Grafana, Explore, `{job="docker", project="passel", service="api"}` shows the API's lines, and `{job="journal", identifier="passel-probe"}` a line a minute. Then stop the web app for five minutes (`sudo docker stop passel-web-1`): **Passel container unhealthy** should reach the chat. Then deploy again or `sudo docker start passel-web-1`.
 
 ## Security
 
 - **Nothing is published** but Grafana, on the loopback address. Loki and Alloy are on an internal Docker network that reaches nothing outside the server's Docker. Grafana is also on a network with a way out, for Telegram. Grafana has sign-up, anonymous access, the news feed, plugin preinstalls and update checks off.
-- **Alloy runs as root,** because Docker's log files and the journal are root's, but with no capabilities, no way to gain any and a read-only root file system, and its mounts are read-only. It reads every container's log files and their `config.v2.json`, which holds the environment the container was started with, Passel's database passwords included. It has no Docker socket, so it can't start, stop or inspect anything.
+- **Alloy runs as root,** because Docker's log files and the journal are root's, but with no capabilities, no way to gain any and a read-only root file system, and its mounts are read-only. It can read every container's log files and `config.v2.json` on the server, the other stacks' included, and a `config.v2.json` holds the environment its container was started with: Passel's database passwords, and whatever secrets the other stacks pass that way. It ships only Passel's lines. It has no Docker socket, so it can't start, stop or inspect anything.
 - **Loki and Grafana** run as their images' own users, with no capabilities and read-only root file systems.
 - **The secrets** are only in `/opt/passel/monitoring.env`, root's with mode 600, which only the Grafana container gets.
 

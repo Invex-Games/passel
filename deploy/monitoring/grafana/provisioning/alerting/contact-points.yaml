@@ -10,8 +10,9 @@ contactPoints:
         type: telegram
         disableResolveMessage: false
         settings:
-          bottoken: $TELEGRAM_BOT_TOKEN
-          chatid: $TELEGRAM_CHAT_ID
+          bottoken: "$TELEGRAM_BOT_TOKEN"
+          # Quoted, so a group's negative id and a token's colon reach Grafana as written
+          chatid: "$TELEGRAM_CHAT_ID"
           parse_mode: None
 
 policies:

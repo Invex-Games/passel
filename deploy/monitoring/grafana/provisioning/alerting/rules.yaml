@@ -212,7 +212,7 @@ groups:
                     type: gt
                     params: [85]
       # The certificate passel.link serves has less than 14 days left: Caddy renews at 30, so renewal is failing.
-      # UptimeRobot's free plan has no certificate warnings
+      # UptimeRobot's help puts certificate warnings on its paid plans only
       - uid: passel-certificate-expiring
         title: Passel certificate expiring
         condition: C
