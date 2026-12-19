@@ -111,22 +111,34 @@ for dir in "${missing[@]}"; do
     case ":$path_line:" in *":$dir:"*) ;; *) path_line="${path_line:+$path_line:}$dir" ;; esac
 done
 
-if [ -z "$path_line" ]; then
+if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
+    # Claude Code cloud sessions set no CLAUDE_ENV_FILE and read no profile, and the image's own Node comes before
+    # /usr/local/bin on their PATH. ~/.local/bin comes before it, so the tools are linked there, every time, so that a
+    # snapshot from an older setup ends up the same as a fresh one. docs/cloud-sessions.md has the measurements
+    bin_dir="$HOME/.local/bin"
+    mkdir -p "$bin_dir"
+    link_dirs=()
+    sdk_ok "$dotnet_home/dotnet" && link_dirs+=("$dotnet_home")
+    for dir in "${path_dirs[@]}"; do
+        [ "$dir" != "$bin_dir" ] && [ "$dir" != "$dotnet_home" ] && link_dirs+=("$dir")
+    done
+    for dir in "${link_dirs[@]}"; do
+        for tool in dotnet node npm npx flutter dart; do
+            if [ -x "$dir/$tool" ]; then ln -sfn "$dir/$tool" "$bin_dir/$tool"; fi
+        done
+    done
+    # With no DOTNET_ROOT, an apphost (the API, Aspire's resources) looks for .NET in /etc/dotnet/install_location
+    if sdk_ok "$dotnet_home/dotnet" && [ -w /etc ]; then
+        mkdir -p /etc/dotnet
+        [ "$(cat /etc/dotnet/install_location 2>/dev/null)" = "$dotnet_home" ] ||
+            echo "$dotnet_home" >/etc/dotnet/install_location
+    fi
+    log "Claude Code cloud: the tools are linked into $bin_dir"
+elif [ -z "$path_line" ]; then
     log "Every tool is already on the PATH"
 elif [ -n "${GITHUB_PATH:-}" ]; then
     # SetupDevEnvironment has already added its tools; actions/setup-dotnet provides .NET
     log "GitHub Actions: tools are on \$GITHUB_PATH"
-elif [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ -w /usr/local/bin ]; then
-    log "Claude Code cloud: linking the tools into /usr/local/bin"
-    for dir in "${missing[@]}"; do
-        for tool in dotnet node npm npx flutter dart; do
-            [ -x "$dir/$tool" ] && ln -sf "$dir/$tool" "/usr/local/bin/$tool"
-        done
-    done
-    if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$dotnet_dir" ]; then
-        grep -qxF "export DOTNET_ROOT=\"$dotnet_dir\"" "$CLAUDE_ENV_FILE" 2>/dev/null ||
-            echo "export DOTNET_ROOT=\"$dotnet_dir\"" >>"$CLAUDE_ENV_FILE"
-    fi
 elif [ -n "${CLAUDE_ENV_FILE:-}" ]; then
     log "Claude Code: adding the tools to \$CLAUDE_ENV_FILE"
     line="export PATH=\"$path_line:\$PATH\""

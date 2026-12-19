@@ -8,8 +8,9 @@ One bootstrap sets up any machine. It installs the .NET SDK that `global.json` n
 
 | Host | Command |
 |-|-|
-| Linux, macOS, dev container, cloud session | `bash eng/bootstrap.sh` |
+| Linux, macOS, dev container | `bash eng/bootstrap.sh` |
 | Windows (PowerShell 5.1 or 7) | `powershell -NoProfile -ExecutionPolicy Bypass -File eng/bootstrap.ps1` |
+| Claude Code cloud session | Nothing: the environment's setup script and a `SessionStart` hook run the bootstrap and start Docker ([docs/cloud-sessions.md](docs/cloud-sessions.md)) |
 
 `SetupDevEnvironment` uses a Node, npm or Flutter already on the `PATH` only when it is exactly the pinned version. Otherwise it installs its own copy into the tools directory, and never changes a global install. It ends with a report of every tool's version, and fails if one is wrong.
 
@@ -54,7 +55,7 @@ dotnet atom --help
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
 | `BuildMobileRelease` | Builds the release APK, signed with the release key from .NET user secrets on `_atom`, and checks it with `apksigner verify` ([docs/android-releases.md](docs/android-releases.md)) |
-| `TestDeploy` | Tests the deploy gate (`deploy/test/gate-tests.sh`), lints the deploy scripts with shellcheck when it is installed (always in CI), validates both compose files and both Caddyfiles, runs the monitoring stack and its alert rules on Docker (`deploy/test/monitoring-tests.sh`, about a minute), tests the log trim on made-up logs and on Docker (`deploy/test/log-trim-tests.sh`), and tests the backup against a throwaway PostgreSQL and a local restic repository (`deploy/test/backup-tests.sh`). Needs bash, Docker, curl and jq |
+| `TestDeploy` | Tests the deploy gate (`deploy/test/gate-tests.sh`), lints the deploy scripts and `eng/*.sh` with shellcheck when it is installed (always in CI), validates both compose files and both Caddyfiles, runs the monitoring stack and its alert rules on Docker (`deploy/test/monitoring-tests.sh`, about a minute), tests the log trim on made-up logs and on Docker (`deploy/test/log-trim-tests.sh`), and tests the backup against a throwaway PostgreSQL and a local restic repository (`deploy/test/backup-tests.sh`). Needs bash, Docker, curl and jq |
 | `BuildImages` | Builds the API and web images from `deploy/images/`, without pushing. Needs Docker; the version is GitVersion's, so run it from a normal clone or give `--image-version` |
 | `PublishImages` | Builds the images and, with `--push-images true`, pushes them to `ghcr.io/invex-games` and hands their digests to `Deploy`. CI runs it on `main` only. Depends on every build and test target: `--skip` leaves them out |
 | `PublishApk` | Builds the signed release APK with `PublishImages`' version, verifies it, and with `--publish-apk true` attaches it to the GitHub Release `v<version>`. Only CI publishes, in the `production` environment |
@@ -104,7 +105,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 |-|-|
 | `_atom/` | The Atom build project: targets in `Targets/`, shared helpers in `Helpers/`, the workflows in `IBuild.cs` and `Ci.cs` |
 | `.github/workflows/` | The GitHub workflows, generated from `_atom/` |
-| `eng/` | The bootstraps, and the Vite configuration that serves the docs site (`npm run docs`) |
+| `eng/` | The bootstraps, the cloud sessions' setup script (`cloud-setup.sh`), and the Vite configuration that serves the docs site (`npm run docs`) |
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |

@@ -1,6 +1,7 @@
 - [Passel](/)
 - [Running Passel locally](/running-locally.md)
 - [The end-to-end check](/end-to-end-check.md)
+- [Claude Code cloud sessions](/cloud-sessions.md)
 - [The database schema](/database.md)
 - [Deploying Passel](/deploying.md)
 - [Backups and restore](/backups.md)
