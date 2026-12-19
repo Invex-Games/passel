@@ -64,13 +64,20 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private readonly string _connectionString;
     private readonly string _environment;
     private readonly ILoggerProvider? _logs;
+    private readonly IReadOnlyDictionary<string, string>? _settings;
 
     /// <param name="logs">Also gets every log entry, the request log's included, when given.</param>
-    public ApiFactory(string connectionString, string environment, ILoggerProvider? logs = null)
+    /// <param name="settings">More settings, applied last, such as the client error endpoint's limits.</param>
+    public ApiFactory(
+        string connectionString,
+        string environment,
+        ILoggerProvider? logs = null,
+        IReadOnlyDictionary<string, string>? settings = null)
     {
         _connectionString = connectionString;
         _environment = environment;
         _logs = logs;
+        _settings = settings;
         UseKestrel(0);
     }
 
@@ -92,6 +99,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
         // Outside Development the alphabet is a secret; any valid one does here
         builder.UseSetting("Ids:Alphabet", "byYM6I1L4wosteTuPHmzrg9J78QdBUx5Gv3fiklEShjDVncXANqa2ZW0OCpFRK");
+
+        foreach (var (key, value) in _settings ?? new Dictionary<string, string>())
+            builder.UseSetting(key, value);
     }
 
     /// <summary>A client signed in as development user <paramref name="user" />, or not signed in when null.</summary>

@@ -1,0 +1,6 @@
+{
+  "client": "web",
+  "appVersion": "1.4.0",
+  "message": "TypeError: Cannot read properties of undefined (reading 'kind')",
+  "stack": "TypeError: Cannot read properties of undefined (reading 'kind')\n    at renderItem (https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:2045)\n    at https://passel.link/_app/immutable/chunks/feed.Bq3x.js:1:3310"
+}

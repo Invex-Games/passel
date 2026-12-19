@@ -2,7 +2,7 @@
 
 [`openapi.yaml`](openapi.yaml) is the HTTP contract that the API, the web app, the extension and the Android app are built against. This page covers what OpenAPI expresses badly: authentication, the conventions every endpoint shares, ordering and paging, and the live event stream. Where the two disagree, fix whichever is wrong in the same pull request.
 
-**Scope: milestone 2's thin slice.** Sign in as a development user, read the current user, send a note or a link, read the feed, delete an item, and see changes live. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
+**Scope: milestone 2's thin slice.** Sign in as a development user, read the current user, send a note or a link, read the feed, delete an item, and see changes live. Milestone 3's monitoring adds the anonymous [error reports](#client-error-reports). Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
 
 ## Endpoints
 
@@ -15,6 +15,7 @@
 | `GET /api/items/{id}` | One item |
 | `DELETE /api/items/{id}` | Deletes an item |
 | `GET /api/events` | The live event stream |
+| `POST /api/client-errors` | Reports a client's unhandled error. Needs no credentials |
 
 ## Where the API lives
 
@@ -124,11 +125,27 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 400 | A request that breaks a rule, or an invalid `cursor` or `limit` |
 | 401 | No credentials, or credentials the API doesn't accept. The body may be empty |
 | 404 | A malformed id, a missing item, or another user's item |
-| 413 | A request body over 1 MB |
+| 413 | A request body over 1 MB, or over 16 KB for an error report |
 | 415 | A request body that isn't `application/json` |
+| 429 | Too many error reports: wait the seconds in `Retry-After` |
 | 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
 
 **Retrying a send.** `POST /api/items` isn't idempotent yet ([Later](#later)): a send that fails with a 5xx, or with no response at all, may still have been stored. Clients don't retry it on their own. They show the send as failed and let the user send it again. If it was stored after all, it arrives as `item-created`, or with the next `resync`, and the user can delete the copy. A `DELETE` is safe to retry, because a 404 counts as success.
+
+## Client error reports
+
+The web app, the extension and the Android app report their unhandled errors to `POST /api/client-errors` ([0011](../decisions/0011-monitoring.md)). The API logs each one at Error, so the monitoring stack alerts on it as it does on the API's own errors ([Monitoring](../monitoring.md)).
+
+```json
+{ "client": "web", "appVersion": "1.4.0", "message": "TypeError: ...", "stack": "TypeError: ...\n    at ..." }
+```
+
+- **Only these four properties.** Any other refuses the report with a 400, so nothing a client adds by mistake reaches the log. `client` is `web`, `extension` or `android`. `appVersion` is 1 to 32 letters, digits and `.` `+` `_` `-`, starting with a letter or digit. `message` is up to 500 characters and not blank. `stack` is up to 2,000 characters, or `null` or left out. The body is at most 16 KB.
+- **Clients cut the message and the stack to fit** before they send. A report that breaks a limit is refused, not shortened. The limits keep the API's log line for a report under the 16 KB at which Docker splits a line.
+- **Never what the user sent, a URL's query, or a token.** The API logs the message and the stack as they are, and Loki keeps them 14 days. A client removes anything of the user's from them first ([0010](../decisions/0010-privacy-and-deletion.md)), as the privacy policy promises.
+- **No credentials.** An error on the sign-in page has no session, and a report doesn't say who sent it. A client sends no `Authorization` header; one sent anyway is ignored.
+- **Rate limited:** 10 reports a minute from one address (an IPv6 address counts as its /64), and 60 a minute from all of them. Past either, the API answers **429** with `Retry-After` in seconds, before it reads the body, and refused reports count. Clients drop a report that gets a 429 rather than queue it, and don't retry a 400. The address is a key in memory only: neither it nor any header is logged. Behind Caddy it is the last `X-Forwarded-For` hop, which Caddy sets.
+- **It answers 204,** with no body.
 
 ## Ordering and paging
 
@@ -240,6 +257,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 | Push tokens | An FCM token per Android device, set and removed under `/api/devices/{id}/push`, never returned or logged. A push goes to the sender's other devices only ([0012](../decisions/0012-fcm-authentication.md)) |
 | Account export | From the web app: the user's items as JSON, and their files as a zip ([0010](../decisions/0010-privacy-and-deletion.md)) |
 | Account deletion | `DELETE /api/me`, immediate, covering the account, items, files, devices and push tokens. Backups keep data for up to 90 days ([0010](../decisions/0010-privacy-and-deletion.md)) |
-| Limits | Per-user rate limits (**429** with `Retry-After`), item and storage quotas, and caps on open event streams |
+| Limits | Per-user rate limits beyond the error reports' (**429** with `Retry-After`), item and storage quotas, and caps on open event streams |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

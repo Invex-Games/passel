@@ -1,0 +1,6 @@
+{
+  "client": "android",
+  "appVersion": "1.4.0+12",
+  "message": "FormatException: Unexpected character (at character 1)",
+  "stack": "#0      _ChunkedJsonParser.fail (dart:convert-patch/convert_patch.dart:1463:5)\n#1      FeedRepository.load (package:passel/feed/feed_repository.dart:58:24)"
+}

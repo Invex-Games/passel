@@ -175,6 +175,48 @@ groups:
                 - evaluator:
                     type: gt
                     params: [0]
+      # Ten or more client error reports in 10 minutes, by client. Each report is an Error line, so the rule above
+      # already warns on the first; this one says a release is failing widely or a client is caught in a loop. The
+      # endpoint takes at most 10 a minute from one address, so a single device can still set it off
+      - uid: passel-client-errors-spike
+        title: Passel client errors spike
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The {{ $labels.State_Client }} client reported 10 or more errors in 10 minutes'
+          description: 'In Grafana, Explore: {job="docker", project="passel", service="api", level="Error"} | json | Category="Passel.Api.ClientErrors"'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum by (State_Client) (count_over_time({job="docker", project="passel", service="api", level="Error"} | json | Category="Passel.Api.ClientErrors" [10m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [9]
       # The file systems that hold Docker (the database and the files) and the root, above 85% for 10 minutes
       - uid: passel-disk-filling
         title: Passel disk filling

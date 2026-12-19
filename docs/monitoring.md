@@ -63,6 +63,14 @@ The API writes its logs as JSON in Production, one line each (`Logging:Console:F
 
 A request that matched no route logs `(unmatched)`, and a method that isn't a standard one logs `OTHER`. `/api/health` isn't logged: the container's health check asks every 15 seconds. ASP.NET Core's own request lines, which hold the full URL, stay off. So the request line holds no query string, header, token, body, item content, user or client address ([0010](decisions/0010-privacy-and-deletion.md), [0011](decisions/0011-monitoring.md)). `RequestLogTests` checks that nothing the API logs at Information or above, in any category, holds a request's query string, its path as sent, its credential or its user. The deploy gate's lines name the CI runner's tailnet address, which is no user's.
 
+The clients' error reports (`POST /api/client-errors`, [the contract](api/README.md#client-error-reports)) are lines at Error in the category `Passel.Api.ClientErrors`. The message names the client and its version; `State` holds the client, the version, and the error's message and stack as the client sent them:
+
+```json
+{"EventId":1,"LogLevel":"Error","Category":"Passel.Api.ClientErrors","Message":"Client error in web 1.4.0","State":{"Client":"web","AppVersion":"1.4.0","ErrorMessage":"TypeError: x is undefined","Stack":"    at render (feed.js:1:2)","{OriginalFormat}":"Client error in {Client} {AppVersion}"}}
+```
+
+A report has no other property, and the line holds no header, credential or client address: the endpoint rate limits by address in memory only. The fields' limits keep the largest report's line at about 15 KB, under the 16 KB at which Docker splits a line. The clients keep what the user sent out of the message and the stack.
+
 Before any line reaches Loki, from a container or the journal, Alloy replaces the whole query string of any Azure Storage URL (`*.core.windows.net`) and the value of any `sig=` (in a query string or on its own, plain or JSON-escaped) with `REDACTED`. The backup reaches Azure with a SAS token in the URL, so a restic error that printed that URL would otherwise keep the token in Loki for 14 days.
 
 ## The alerts
@@ -73,7 +81,8 @@ Grafana evaluates every rule once a minute and sends what fires to the Telegram 
 |-|-|-|
 | **Passel container unhealthy** (critical) | The probe finds `api`, `web` or `postgres` missing, stopped or unhealthy twice in 3 minutes, for 2 minutes | `sudo passel-deploy-gate status`, then `sudo docker logs --tail 200 passel-api-1` |
 | **Passel API 5xx responses** (critical) | The API answered 5xx three or more times in 10 minutes, not counting requests the client gave up on | Explore: `{job="docker", project="passel", service="api"} \| json \| State_StatusCode >= 500` |
-| **Passel API error logged** (warning) | The API, or a `db-migrate` that ran long enough for Alloy to find its log, logged an `Error` or `Critical` line in the last 5 minutes. The gate removes `db-migrate` when it ends and Alloy looks for new logs every 10 seconds, so a quick failed migration may never reach Loki: it fails the Deploy job, and the gate journals `failed at db-migrate` | Explore: `{job="docker", project="passel", level=~"Error\|Critical"}` |
+| **Passel API error logged** (warning) | The API, a client's error report, or a `db-migrate` that ran long enough for Alloy to find its log, logged an `Error` or `Critical` line in the last 5 minutes. The gate removes `db-migrate` when it ends and Alloy looks for new logs every 10 seconds, so a quick failed migration may never reach Loki: it fails the Deploy job, and the gate journals `failed at db-migrate` | Explore: `{job="docker", project="passel", level=~"Error\|Critical"}` |
+| **Passel client errors spike** (critical) | One client (`web`, `extension` or `android`) reported 10 or more errors in 10 minutes. Each report is also an Error line, so **Passel API error logged** warns on the first: this one says a release is failing widely, or a client is caught in a loop. The endpoint takes 10 a minute from one address and 60 in all, so one device can set it off, and the reports are anonymous: anyone can send them | Explore: `{job="docker", project="passel", service="api", level="Error"} \| json \| Category="Passel.Api.ClientErrors"` |
 | **Passel disk filling** (warning) | The probe's latest reading of the file system that holds Docker's data (the database and the files), or of the root, has been over 85% full for 10 minutes | `df -h`, `sudo docker system df` |
 | **Passel certificate expiring** (warning) | The probe's latest look at the certificate `passel.link` serves has found less than 14 days left, for 10 minutes. Caddy renews at 30 days, so renewal has been failing for two weeks | The owner's Caddy's logs |
 | **Passel monitoring silent** (critical) | No probe line for 10 minutes, or Loki can't be queried, for 5 minutes: the timer, Alloy or Loki has stopped, so the other alerts can't fire | `systemctl status passel-probe.timer`, `sudo passel-monitoring status` |
@@ -95,6 +104,7 @@ Sign in as `admin` with the password from `monitoring.env`.
 |-|-|
 | The alerts and their state | Grafana, Alerting, Alert rules, folder Passel |
 | The API's lines | Explore, Loki: `{job="docker", project="passel", service="api"}` |
+| The clients' error reports | Explore: `{job="docker", project="passel", service="api", level="Error"} \| json \| Category="Passel.Api.ClientErrors"` |
 | The requests, slowest first | Explore: `{job="docker", project="passel", service="api"} \| json \| Category="Passel.Api.Requests" \| State_DurationMs > 1000` |
 | The probe's last checks | Explore: `{job="journal", identifier="passel-probe"}` |
 | The backup's runs | Explore: `{job="journal", identifier="passel-backup"}` |
@@ -158,7 +168,9 @@ After this change is merged, on the server:
 - every rule and the contact point are provisioned;
 - a container of the project `passel` reaches Loki with its level, and another project's doesn't;
 - a made-up SAS token's signature, in an Azure URL and in a JSON-escaped one, is redacted before Loki;
+- the largest client error report the API takes reaches Loki as one line, with its level, and parses;
 - with the probe's lines and the API's lines pushed in, the 5xx, error, unhealthy and certificate rules go off, and the silence rule doesn't;
+- ten client errors from one client set off the spike rule for that client, and three from another don't;
 - a disk that was over 85% and a certificate that had 2 days left a minute ago, and are fine now, don't go off: the rules read the latest reading.
 
 It can't show the journal, which a container on a developer's machine or a CI runner doesn't have, Telegram, or the tailnet: the owner's step 7 does.

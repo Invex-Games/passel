@@ -1,0 +1,20 @@
+{
+  "cases": [
+    { "name": "no client", "body": { "appVersion": "1.4.0", "message": "Boom" }, "status": 400, "errors": ["client"] },
+    { "name": "an unknown client", "body": { "client": "ios", "appVersion": "1.4.0", "message": "Boom" }, "status": 400, "errors": ["client"] },
+    { "name": "a client in the wrong case", "body": { "client": "Web", "appVersion": "1.4.0", "message": "Boom" }, "status": 400, "errors": ["client"] },
+    { "name": "no app version", "body": { "client": "web", "message": "Boom" }, "status": 400, "errors": ["appVersion"] },
+    { "name": "an app version with a space", "body": { "client": "web", "appVersion": "1.4 beta", "message": "Boom" }, "status": 400, "errors": ["appVersion"] },
+    { "name": "an app version that is too long", "body": { "client": "web", "appVersion": "123456789012345678901234567890123", "message": "Boom" }, "status": 400, "errors": ["appVersion"] },
+    { "name": "no message", "body": { "client": "web", "appVersion": "1.4.0" }, "status": 400, "errors": ["message"] },
+    { "name": "a whitespace-only message", "body": { "client": "web", "appVersion": "1.4.0", "message": " \n " }, "status": 400, "errors": ["message"] },
+    { "name": "everything wrong", "body": { "client": "", "appVersion": "", "message": "" }, "status": 400, "errors": ["client", "appVersion", "message"] },
+    { "name": "an unknown property", "body": { "client": "web", "appVersion": "1.4.0", "message": "Boom", "url": "https://passel.link/items/x7Kp2mQ9vR4tL8wN3bZ6cHf" }, "status": 400 },
+    { "name": "a message that isn't a string", "body": { "client": "web", "appVersion": "1.4.0", "message": 42 }, "status": 400 },
+    { "name": "malformed JSON", "rawBody": "{\"client\": \"web\", ", "status": 400 },
+    { "name": "a JSON array", "rawBody": "[]", "status": 400 },
+    { "name": "JSON null", "rawBody": "null", "status": 400 },
+    { "name": "a plain-text body", "rawBody": "Boom", "contentType": "text/plain", "status": 415 },
+    { "name": "no content type", "rawBody": "{\"client\":\"web\",\"appVersion\":\"1.4.0\",\"message\":\"Boom\"}", "contentType": null, "status": 415 }
+  ]
+}
