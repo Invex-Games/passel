@@ -227,4 +227,4 @@ Like the rest of `deploy/server/`, the script and units reach the server only th
 
 With the local stack running (`bash deploy/test/local-stack.sh`), it also runs `restore-production` on it: it backs up, changes the rows and the files, restores, and checks that they are back, that `passel_api` can use the restored tables, and that the API is healthy. A snapshot whose recorded counts don't match its dump stops the restore with the API stopped, until `--accept-differences`.
 
-Neither covers Azure, the SAS token, Healthchecks.io itself, systemd or sudo: the owner's first backup and first drill prove those. CI doesn't run these tests yet, or lint the new scripts: `TestDeploy` lists its scripts in `_atom/`.
+Neither covers Azure, the SAS token, Healthchecks.io itself, systemd or sudo: the owner's first backup and first drill prove those. `TestDeploy` runs these tests, locally and in CI, and lints `passel-backup` and the tests with shellcheck. CI has no local stack, so it skips `restore-production`.

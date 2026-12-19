@@ -329,10 +329,24 @@ Before milestone 2: **the decision session and the owner-only steps.**
    - **Build:** the API, its tests, the AppHost, the Flutter app and the npm workspace with the web app and the extension. Each gets a build and a test target in Atom, and a thin first version of the feed and of sending.
    - **Done when:** `aspire run` starts everything, and a note sent from any of the web app, the extension (loaded unpacked) and the app on the emulator appears live on the other two.
    - **Also:** work out the brand seed as a hex value ([Design](#design)). Add `README.md` and a `docs/` site.
-3. **CI, the repository and the deploy.**
+3. **CI, the repository and the deploy.** **Done** on 20 December 2026.
    - Generate the workflows from Atom. The repository was already pushed in milestone 2 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)). **Done** on 18 December 2026: every pull request and every push to `main` builds and tests everything ([CI](AGENTS.md#ci)).
    - Deploy to the owner's server, with a new deploy user and gate, and the Caddy site blocks back in place.
    - Publish the privacy policy at `passel.link/privacy`.
+   - **Delivered:**
+     - **CI:** the `Validate` and `Build` workflows, generated from Atom, with every action pinned to a commit ([CI](AGENTS.md#ci)).
+     - **The deploy:** each push to `main` publishes the images and, once the owner approves in `production`, deploys them to the owner's server through the SSH deploy gate over Tailscale, then smoke tests the site; `Rollback` goes back one release ([0016](docs/decisions/0016-milestone-3-deploy.md), [docs/deploying.md](docs/deploying.md)).
+     - **The privacy policy and terms** at `passel.link/privacy` and `passel.link/terms`, prerendered, and linked from the extension ([0010](docs/decisions/0010-privacy-and-deletion.md)).
+     - **The signed APK:** `PublishApk` signs the release APK with the release key, checks it with `apksigner`, and attaches it to the GitHub Release ([0008](docs/decisions/0008-android-distribution.md), [docs/android-releases.md](docs/android-releases.md)).
+     - **Backups:** a nightly restic backup of the database and files to Azure Blob Storage, watched by Healthchecks.io, with a scratch and a production restore ([0009](docs/decisions/0009-backups.md), [docs/backups.md](docs/backups.md)).
+     - **Monitoring:** Alloy ships Passel's logs to Loki, and Grafana alerts on them to Telegram ([0011](docs/decisions/0011-monitoring.md), [docs/monitoring.md](docs/monitoring.md)).
+     - **Log retention:** Loki keeps 14 days, and an hourly trim keeps the Docker logs of Passel's containers within that too ([docs/monitoring.md](docs/monitoring.md#log-retention)).
+     - **Client error reports:** the web app, the extension and the Android app report unhandled errors to `POST /api/client-errors`, which logs them at Error so the alert fires. A report carries only the error's type and its stack frames.
+   - **Still the owner's to do:**
+     - The server steps for monitoring and the log trim ([docs/monitoring.md](docs/monitoring.md#the-owners-one-time-setup)): re-run `install.sh`, fill in `monitoring.env` with the Telegram bot, start the stack, reach Grafana over the tailnet and send a test alert, set up UptimeRobot, and check that `passel-log-trim` runs each hour. Outside the repository: keep the owner's own Caddy error log, and the repository's Actions logs, within 14 days.
+     - The first restore drill ([docs/backups.md](docs/backups.md#the-restore-drill)).
+     - The open privacy and retention questions: those raised with the privacy policy that it leaves out (such as what a push message carries, link previews and a minimum age), and whether the policy should still say server logs record IP addresses, when Passel's own logs don't.
+     - Confirm the version-code scheme before the first Play release, since it can't change after ([docs/android-releases.md](docs/android-releases.md#version-names-and-codes)).
 4. **The cloud environment's setup script,** with Testcontainers confirmed there.
 
 After milestone 4, the product's features are built on top of this skeleton, and the decisions already recorded let that run with little input from the owner.
@@ -412,6 +426,13 @@ The parcel store interface and configuration from the environment are not enough
 - **Aspire's JavaScript resources run the `npm` they find first on the `PATH`,** whatever its version, and their `WithNpm` installs packages before starting unless told not to. The AppHost names the pinned `npm` by its full path in the resource's package-manager annotation. `AddViteApp` and `WithNpm` each add one, so remove both before adding your own: `WithAnnotation` with `Replace` throws when there are two.
 - **Driving the AppHost from a script:** `dotnet aspire start` runs it in the background, `dotnet aspire logs <resource>` reads a resource's output (including the command line it started), and `dotnet aspire stop` stops everything it started.
 - **`wxt dev` in a fresh clone** logs a failed dependency scan, because `.wxt/tsconfig.json` doesn't exist yet. The extension's `dev` script runs `wxt prepare` first.
+
+**Milestone 3:**
+
+- **Tailscale's trust credential and GitHub's OIDC subject.** The repository uses GitHub's immutable OIDC subject, which names the owner and the repository with their numeric ids (`repo:Invex-Games@<id>/passel@<id>:environment:production`). A credential set to the usual `repo:Invex-Games/passel:...` never matches: the first deploy failed with a 403 ([0014](docs/decisions/0014-owner-only-steps.md)). `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` shows which one a repository uses.
+- **Build tools 37 changed `apksigner verify --print-certs`.** It labels the certificate lines `V2 Signer:` or `V3.0 Signer:` instead of `Signer #1`, so the first `PublishApk` on `main` found no signer. `ApksignerOutput` reads both forms, and its tests use output captured from both versions.
+- **Scrubbing error messages lost to type-only reports.** The first client error reports scrubbed URLs, tokens and quoted text out of the error's message, and each review round found another gap. Sending only the error's type and its stack frames, and never the message, closed the whole class at once.
+- **Docker's json-file logs rotate by size only.** A quiet container's log can hold lines for months, so keeping a retention period needs a trim of its own, not smaller limits.
 
 **Push and distribution:**
 
