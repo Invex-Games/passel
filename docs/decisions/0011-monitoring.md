@@ -21,3 +21,11 @@ Nothing replaces the Application Insights left behind with the proof of concept.
 
 - The Compose stack gains Loki and Grafana. Grafana is reachable only over the tailnet, not the public internet.
 - Loki's retention is the log retention stated in the privacy policy.
+
+## Addendum: 19 December 2026
+
+Decided by the owner on 19 December 2026, for the monitoring stack ([Monitoring](../monitoring.md)):
+
+- **Alerts go to Telegram,** through the bot the server's other notifications already use. Grafana's contact point posts to one chat; UptimeRobot alerts by email.
+- **The server's probe checks the certificate,** and Grafana alerts when it has less than 14 days left. UptimeRobot's help puts certificate warnings on its paid plans, so the free plan can't be relied on for them.
+- **The backup's journal lines go to Loki,** with the probe's and the deploy gate's, and are kept for the same 14 days.
