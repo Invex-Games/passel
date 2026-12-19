@@ -41,11 +41,14 @@ export interface ScrubOptions {
     readonly allowedOrigins?: readonly string[];
 }
 
-// A URL with a scheme, up to the next space, double quote, backtick or angle bracket. Quotes, brackets and
-// parentheses can be part of a path, so they belong to the URL, but those at its end are given back (see scrubUrl).
-const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"`<>]+/gi;
-// What ends a URL in text rather than belongs to it: `(https://…/x.js:1:2)`, `'https://…'`, `https://…/a.`.
-const urlEnd = new Set(')]}\'.,;!');
+// A URL with a scheme, up to the next space, backtick or angle bracket. Quotes, brackets and parentheses can be part
+// of a path, so they belong to the URL, but those at its end are given back (see scrubUrl).
+const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s`<>]+/gi;
+// A scheme-relative URL, `//host/path`, which no stack frame has: always `[url]`. Not one inside a URL (`https://`)
+// or a path (`a//b`).
+const schemeRelativeUrl = /(?<![\w:/\\])\/\/[^\s`<>/][^\s`<>]*/g;
+// What ends a URL in text rather than belongs to it: `(https://…/x.js:1:2)`, `"https://…"`, `https://…/a.`.
+const urlEnd = new Set(')]}\'".,;!');
 // A run of text that may hold a relative path with a query or a fragment (see scrubRelative). It matches whole runs
 // between delimiters, so it can't backtrack.
 // Quotes, parentheses and brackets belong to the run, as they can be part of a query: those at its end are given back.
@@ -56,9 +59,10 @@ const jwt = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
 // that "dev server" in a message is left alone.
 const authorization = /\b(Dev|[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])(\s+)[^\s"',;)]+/g;
 // A secret-looking name and its value: `token=…`, `"password": "…"`, `api_key: …`. A quoted value is taken whole,
-// spaces and escaped quotes included; an unquoted one, or one whose quote never closes, up to a delimiter.
+// spaces, escaped quotes and escaped line breaks included, and one whose quote never closes to the end; an unquoted
+// one up to a delimiter.
 const namedSecret =
-    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|["']?(?!(?:Bearer|Basic|Dev)\b)[^\s"'&,;)]+)/gi;
+    /\b((?:access|refresh|id)_token|token|secret|password|passwd|session(?:id)?|sig|signature|auth|authorization|api[_-]?key|nonce)(["']?\s*[:=]\s*)("(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$)|(?!(?:Bearer|Basic|Dev)\b)[^\s"'&,;)]+)/gi;
 // A long opaque run with letters and digits, such as a token, a key or an item's id.
 const opaqueRun = /[A-Za-z0-9_+=-]{20,}/g;
 // A double-quoted string, across lines and past escaped quotes. V8 quotes the text it couldn't parse (`"hello" is not
@@ -78,6 +82,7 @@ export function scrub(text: string, options: ScrubOptions = {}): string {
     const allowed = new Set(options.allowedOrigins ?? []);
     return text
         .replace(absoluteUrl, (url) => scrubUrl(url, allowed))
+        .replace(schemeRelativeUrl, (url) => '[url]' + url.slice(urlEndStart(url)))
         .replace(pathLike, scrubRelative)
         .replace(jwt, '[token]')
         .replace(authorization, '$1$2[token]')
@@ -91,10 +96,15 @@ export function scrub(text: string, options: ScrubOptions = {}): string {
 
 /** A URL on an allowed origin without its query or fragment, or `[url]`, followed by the punctuation after it. */
 function scrubUrl(match: string, allowed: ReadonlySet<string>): string {
-    // Scanned from the end by hand: a `[…]+$` regex backtracks in quadratic time on a long run of them.
+    const end = urlEndStart(match);
+    return scrubBareUrl(match.slice(0, end), allowed) + match.slice(end);
+}
+
+/** Where the punctuation that ends a URL in text starts. A scan from the end: a `[…]+$` regex is quadratic. */
+function urlEndStart(match: string): number {
     let end = match.length;
     while (end > 0 && urlEnd.has(match[end - 1]!)) end--;
-    return scrubBareUrl(match.slice(0, end), allowed) + match.slice(end);
+    return end;
 }
 
 function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
@@ -103,8 +113,9 @@ function scrubBareUrl(url: string, allowed: ReadonlySet<string>): string {
     let origin: string;
     try {
         const parsed = new URL(bare);
-        // A user name or a password is a credential, and the origin doesn't show it.
-        if (parsed.username || parsed.password) return '[url]';
+        // A user name or a password is a credential, and the origin doesn't show it. A double quote is in no script's
+        // URL, so one inside may be quoted text running on.
+        if (parsed.username || parsed.password || bare.includes('"')) return '[url]';
         origin = parsed.origin;
     } catch {
         return '[url]';

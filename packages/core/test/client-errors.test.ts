@@ -293,6 +293,13 @@ describe('scrub', () => {
         expect(scrubbed('Failed to fetch https://example.com/private/plan.pdf')).toBe('Failed to fetch [url]');
         expect(scrubbed('https://passel.link.evil.test/x')).toBe('[url]');
         expect(scrubbed(`at f (https://alice:hunter2@passel.link/app.js:1:2)`)).toBe('at f ([url])');
+        expect(scrubbed('Failed https://example.com/"draft"/private/plans.pdf now')).toBe('Failed [url] now');
+        expect(scrubbed(`"${site}/a.js" and "${site}/"x"/y"`)).toBe(`"…" and "…"`);
+        expect(scrubbed('Failed to load //alice:hunter2@example.com/private/plan.pdf.')).toBe('Failed to load [url].');
+        expect(scrubbed(`at f (${site}/a//b.js:1:2) // x`)).toBe(`at f (${site}/a//b.js:1:2) // x`);
+        const relative = buildReport(new Error('Failed to load //alice:hunter2@example.com/private/plan.pdf'), 'web', '1');
+        expect(relative.message).toBe('Error: Failed to load [url]');
+        expect(relative.stack).not.toContain('hunter2');
         expect(scrub('http://localhost:5173/src/app.ts:3:1')).toBe('[url]');
         expect(scrubbed("Failed: https://example.com/plans/bob's-surprise(party)[1].pdf, sorry")).toBe('Failed: [url], sorry');
         expect(scrubbed("at x ('https://example.com/it's(mine)')")).toBe("at x ('[url])')");
@@ -327,11 +334,13 @@ describe('scrub', () => {
         expect(scrubbed("password: 'correct horse battery staple' then")).toBe("password: '[redacted]' then");
         expect(scrubbed('"password": "correct \\"horse\\" staple", x')).toBe('"…": "…", x');
         expect(scrub('password = "correct horse battery staple"')).toBe('password = "…"');
-        expect(scrubbed("secret: 'never closed")).toBe("secret: '[redacted]' closed");
+        expect(scrubbed("secret: 'never closed")).toBe("secret: '[redacted]'");
         expect(scrubbed('Authorization: bearer abc.def')).toBe('Authorization: bearer [token]');
         expect(scrubbed('BASIC dXNlcjpwYXNz')).toBe('BASIC [token]');
         expect(scrubbed('the dev server stopped')).toBe('the dev server stopped');
         expect(scrubbed('password=[hunter2] token=[private-value]')).toBe('password=[redacted] token=[redacted]');
+        expect(scrubbed("password: 'correct\\\nhorse battery' then")).toBe("password: '[redacted]' then");
+        expect(scrubbed("password: 'cut short\\")).toBe("password: '[redacted]'");
         expect(scrubbed('token=[redacted]')).toBe('token=[redacted]');
         expect(scrubbed(`Item ${'x7Kp2mQ9vR4tL8wN3bZ6cHf'} not found`)).toBe('Item [id] not found');
     });
@@ -370,6 +379,8 @@ describe('scrub', () => {
         expect(buildReport(firefox, 'web', '1').stack).toBe('parse@feed.ts:1:1');
         expect(scrubbed('cut short: "my secret note that never')).toBe('cut short: "…"');
         expect(scrubbed('Could not parse "private meeting agenda\\')).toBe('Could not parse "…"');
+        expect(scrubbed('Could not parse "private\\\nmeeting" now')).toBe('Could not parse "…" now');
+        expect(scrubbed('Could not parse "private\\\\')).toBe('Could not parse "…"');
         const cut = new Error(`Could not parse "${'private meeting agenda '.repeat(500)}"`);
         cut.stack = `Error: ${cut.message}\n    at f (x.js:1:1)`;
         const cutReport = buildReport(cut, 'web', '1');
