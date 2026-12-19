@@ -198,6 +198,13 @@ api_lines=$(
     printf '{"EventId":2,"LogLevel":"Error","Category":"Passel.Api.Test","Message":"test-error-%s"}\n' "$run_id"
 )
 other_line="pmt-other-$run_id"
+# Made-up SAS tokens, never a real one: in a plain URL, and after a non-Azure URL's &, as .NET's JSON escapes it
+fake_signature="FakeSig$run_id"
+sas_lines=$(
+    printf 'passel-backup: Fatal: GET https://example.blob.core.windows.net/restic/keys/k?sv=2024-01-01&sp=rl&sig=%s%%3D failed %s\n' \
+        "$fake_signature" "sas-$run_id"
+    printf '{"LogLevel":"Warning","Message":"https://example.test/x?a=1\\u0026sig=%s2 sas-%s"}\n' "$fake_signature" "$run_id"
+)
 
 run_logging() {
     local name=$1 project=$2 service=$3 text=$4
@@ -209,11 +216,16 @@ run_logging() {
 }
 run_logging "pmt-api-$run_id" passel api "$api_lines"
 run_logging "pmt-other-$run_id" some-other-stack app "$other_line"
+run_logging "pmt-sas-$run_id" passel web "$sas_lines"
 
 wait_for_lines "an API container's lines reach Loki, with their level" \
     "{job=\"docker\", project=\"passel\", service=\"api\", level=\"Error\"} |= \"test-error-$run_id\"" 1
 wait_for_lines "the 5xx lines parse" \
     '{job="docker", project="passel", service="api"} | json | Category="Passel.Api.Requests" | State_StatusCode >= 500 | State_Aborted!="true"' 4
+wait_for_lines "the lines with SAS tokens reach Loki" "{job=\"docker\", project=\"passel\"} |= \"sas-$run_id\"" 2
+check "a SAS token's signature is redacted before Loki" test "$(count_lines "{job=\"docker\"} |= \"$fake_signature\"")" -eq 0
+check "an Azure URL's whole query string is redacted" test \
+    "$(count_lines "{job=\"docker\"} |= \"sas-$run_id\" |= \"core.windows.net/restic/keys/k?REDACTED failed\"")" -eq 1
 check "another project's container is dropped" test "$(count_lines "{job=\"docker\"} |= \"$other_line\"")" -eq 0
 check "a project that is neither passel nor passel-monitoring is dropped" test "$(count_lines "{job=\"docker\", project=\"$PROJECT\"}")" -eq 0
 

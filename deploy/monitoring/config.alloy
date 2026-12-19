@@ -73,7 +73,7 @@ loki.process "containers" {
 		values = ["filename"]
 	}
 
-	forward_to = [loki.write.loki.receiver]
+	forward_to = [loki.process.redact.receiver]
 }
 
 // --- The journal ------------------------------------------------------------------------------------------------
@@ -98,7 +98,27 @@ loki.source.journal "host" {
 	max_age       = "12h"
 	relabel_rules = loki.relabel.journal.rules
 	labels        = {job = "journal"}
-	forward_to    = [loki.write.loki.receiver]
+	forward_to    = [loki.process.redact.receiver]
+}
+
+// --- Redaction ------------------------------------------------------------------------------------------------
+
+// Every line, from containers and the journal, before it reaches Loki. The backup reaches Azure with a SAS token in
+// the URL's query string: should restic or its Azure backend ever print such a URL, the token must not sit in Loki
+// for 14 days. Replaced: the whole query string of any Azure Storage URL, and any sig= parameter anywhere
+loki.process "redact" {
+	stage.replace {
+		expression = "(?i)\\.core\\.windows\\.net[^\\s?\"'<>]*\\?([^\\s\"'<>]+)"
+		replace    = "REDACTED"
+	}
+
+	stage.replace {
+		// & as it is, or as .NET's JSON writes it
+		expression = "(?i)(?:[?&]|\\\\u0026)sig=([^&\\s\"'<>\\\\]+)"
+		replace    = "REDACTED"
+	}
+
+	forward_to = [loki.write.loki.receiver]
 }
 
 // --- Loki -------------------------------------------------------------------------------------------------------

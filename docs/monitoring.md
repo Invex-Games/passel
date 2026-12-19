@@ -63,6 +63,8 @@ The API writes its logs as JSON in Production, one line each (`Logging:Console:F
 
 A request that matched no route logs `(unmatched)`, and a method that isn't a standard one logs `OTHER`. `/api/health` isn't logged: the container's health check asks every 15 seconds. ASP.NET Core's own request lines, which hold the full URL, stay off. So the request line holds no query string, header, token, body, item content, user or client address ([0010](decisions/0010-privacy-and-deletion.md), [0011](decisions/0011-monitoring.md)). `RequestLogTests` checks that nothing the API logs at Information or above, in any category, holds a request's query string, its path as sent, its credential or its user. The deploy gate's lines name the CI runner's tailnet address, which is no user's.
 
+Before any line reaches Loki, from a container or the journal, Alloy replaces the whole query string of any Azure Storage URL (`*.core.windows.net`) and any `sig=` parameter with `REDACTED`. The backup reaches Azure with a SAS token in the URL, so a restic error that printed that URL would otherwise keep the token in Loki for 14 days.
+
 ## The alerts
 
 Grafana evaluates every rule once a minute, on the last 10 minutes of logs, and sends what fires to the Telegram chat, at most every 5 minutes for a group and again every 4 hours while it lasts. The rules are in [`rules.yaml`](https://github.com/Invex-Games/passel/blob/main/deploy/monitoring/grafana/provisioning/alerting/rules.yaml), in the folder **Passel**.
@@ -155,6 +157,7 @@ After this change is merged, on the server:
 - only Grafana publishes a port, on the loopback address;
 - every rule and the contact point are provisioned;
 - a container of the project `passel` reaches Loki with its level, and another project's doesn't;
+- a made-up SAS token's signature, in an Azure URL and in a JSON-escaped one, is redacted before Loki;
 - with the probe's lines and the API's lines pushed in, the 5xx, error, unhealthy and certificate rules go off, and the silence rule doesn't.
 
 It can't show the journal, which a container on a developer's machine or a CI runner doesn't have, Telegram, or the tailnet: the owner's step 7 does.
