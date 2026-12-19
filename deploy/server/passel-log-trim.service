@@ -1,0 +1,14 @@
+# /etc/systemd/system/passel-log-trim.service, installed by install.sh (docs/monitoring.md#log-retention). Started
+# every hour by passel-log-trim.timer; its lines go to the journal as passel-log-trim.
+[Unit]
+Description=Passel's log trim: Docker's logs of Passel's containers, kept no longer than 14 days
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/passel-log-trim
+SyslogIdentifier=passel-log-trim
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10m

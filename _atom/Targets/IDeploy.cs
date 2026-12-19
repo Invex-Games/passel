@@ -164,7 +164,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
     Target TestDeploy =>
         t => t
             .DescribedAs("Tests the deploy gate's checks and runs, lints the scripts, validates the compose files and " +
-                         "the Caddyfiles, and runs the monitoring stack")
+                         "the Caddyfiles, runs the monitoring stack and tests the log trim")
             .Executes(async cancellationToken =>
             {
                 await Run(Bash, ["deploy/test/gate-tests.sh"], cancellationToken: cancellationToken);
@@ -176,11 +176,13 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     "deploy/server/db-roles.sh",
                     "deploy/server/passel-monitoring",
                     "deploy/server/passel-probe",
+                    "deploy/server/passel-log-trim",
                     "deploy/test/gate-tests.sh",
                     "deploy/test/local-stack.sh",
                     "deploy/test/ssh-deploy.sh",
                     "deploy/test/fake-docker",
                     "deploy/test/monitoring-tests.sh",
+                    "deploy/test/log-trim-tests.sh",
                 ];
 
                 if (FindOnPath("shellcheck") is not null)
@@ -224,6 +226,9 @@ internal interface IDeploy : IImages, ISmokeTestHelper
 
                 // The monitoring stack, run on this Docker: its configurations, its provisioning and its alert rules
                 await Run(Bash, ["deploy/test/monitoring-tests.sh"], cancellationToken: cancellationToken);
+
+                // The log trim, on fabricated logs and then on this Docker
+                await Run(Bash, ["deploy/test/log-trim-tests.sh"], cancellationToken: cancellationToken);
             });
 
     /// <summary>
