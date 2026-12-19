@@ -136,4 +136,4 @@ if id -nG "$DEPLOY_USER" | tr ' ' '\n' | grep -qx docker; then
     echo "install.sh: warning: $DEPLOY_USER is in the docker group; remove it with: gpasswd -d $DEPLOY_USER docker" >&2
 fi
 
-echo "Done. Next steps are in docs/deploying.md."
+echo "Done. Next steps are in docs/deploying.md, and the backups are in docs/backups.md."

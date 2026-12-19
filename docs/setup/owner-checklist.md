@@ -120,7 +120,7 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
 
   **Check the existing rules first.** If the policy still has the default allow-all rule (`"src": ["*"]` to `"dst": ["*"]`), that rule also lets `tag:ci` reach every device and port. Replace `*` as the source with `autogroup:member`, so tagged CI nodes get only the grant above. Use the policy editor's **Preview rules** to confirm `tag:ci` reaches only `passel-server:22`.
 - [ ] **The CI credential,** under Settings, then Trust credentials, then Credential. Decided by the owner on 17 December 2026: **OpenID Connect, not an OAuth client**, so no Tailscale secret is stored anywhere. GitHub proves the workflow's identity to Tailscale.
-  - Type: **OpenID Connect**. Issuer: **GitHub**. Subject: `repo:Invex-Games/passel:environment:production`, so only jobs in the `production` environment can join.
+  - Type: **OpenID Connect**. Issuer: **GitHub**. Subject: `repo:Invex-Games@198513248/passel@1473189392:environment:production` (the repository uses GitHub's immutable subject, so the owner and repository appear with their numeric ids; `gh api repos/Invex-Games/passel/actions/oidc/customization/sub` shows `use_immutable_subject` true), so only jobs in the `production` environment can join.
   - Scope: **Auth Keys**, write, with tag `tag:ci`. No other scope.
   - Add two **environment variables** on `production`: `TS_OAUTH_CLIENT_ID` (the client id) and `TS_AUDIENCE` (the audience). Neither is a secret. The deploy job needs `permissions: id-token: write` and passes both to `tailscale/github-action`.
 - [ ] **The server's SSH host key,** from any machine on the tailnet, as GitHub variables (*provisional*):
