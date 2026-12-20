@@ -1,9 +1,10 @@
 <!--
-    The feed and the send field, on one screen: what both the web app and the extension show. It starts the store's
-    event stream when it mounts and stops it when it unmounts, so in the extension the open popup holds the stream.
+    The feed and the send field, on one screen: what both the web app and the extension show. Text that is a single
+    URL is sent as a link, anything else as a note (`toSendRequest` in @passel/core). It starts the store's event
+    stream when it mounts and stops it when it unmounts, so in the extension the open popup holds the stream.
 -->
 <script lang="ts">
-    import type { FeedStore } from '@passel/core';
+    import { toSendRequest, type FeedStore } from '@passel/core';
     import { onMount, type Snippet } from 'svelte';
     import { fromStore } from 'svelte/store';
     import AppBar from './AppBar.svelte';
@@ -51,7 +52,7 @@
     }
 
     async function send(text: string): Promise<boolean> {
-        const result = await store.send({ kind: 'note', text });
+        const result = await store.send(toSendRequest(text));
         if (result.ok) return true;
         const { error } = result;
         message =
@@ -72,7 +73,12 @@
     </AppBar>
 
     <main class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 {size === 'large' ? 'p-6' : 'p-4'}">
-        <ComposeField onsend={send} disabled={current.status === 'signed-out'} />
+        <ComposeField
+            onsend={send}
+            disabled={current.status === 'signed-out'}
+            label="Note or link"
+            placeholder="Write a note, or paste a link, to send to your devices"
+        />
 
         <h2 class="text-title-large mt-2 px-1 font-semibold">Your feed</h2>
 
@@ -88,7 +94,7 @@
         {:else if current.items.length === 0 && !current.nextCursor}
             <div class="bg-secondary-container text-on-secondary-container rounded-xl p-6">
                 <p class="text-headline-small font-semibold">Nothing here yet</p>
-                <p class="text-body-large mt-2">Send a note, and it shows up on all your devices.</p>
+                <p class="text-body-large mt-2">Send a note or a link, and it shows up on all your devices.</p>
             </div>
         {:else}
             <ol class="flex flex-col gap-3" aria-label="Your feed, newest first">
