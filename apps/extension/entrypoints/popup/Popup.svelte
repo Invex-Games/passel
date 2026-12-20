@@ -52,15 +52,13 @@
 <section class="bg-tertiary-container text-on-tertiary-container m-3 mb-0 flex items-center gap-3 rounded-xl p-4" aria-label="This tab">
     <div class="min-w-0 flex-1">
         <p class="text-label-large font-medium opacity-80">This tab</p>
-        <p class="text-title-medium truncate font-semibold" title={tab?.url}>
-            {#if !tab}
-                …
-            {:else if shown}
-                {shown}
-            {:else if target && !target.ok}
-                {target.reason}
-            {/if}
-        </p>
+        {#if target && !target.ok}
+            <!-- The reason wraps, so it is read in full, and the tooltip says the same. -->
+            <p class="text-title-medium font-semibold" title={target.reason}>{target.reason}</p>
+        {:else}
+            <!-- A tab's title or address can be long, so it is cut to one line, and the tooltip has the address. -->
+            <p class="text-title-medium truncate font-semibold" title={tab?.url}>{shown ?? '…'}</p>
+        {/if}
     </div>
     <Button variant="filled" disabled={!target?.ok || sending || sent} onclick={sendTab}>
         {label}
