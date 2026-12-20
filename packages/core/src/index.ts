@@ -17,11 +17,13 @@ export {
     newNonce,
     parseStoredSession,
     signInErrorMessage,
+    signInOutcome,
     webLock,
     webStorageTokens,
     type AuthSessionOptions,
     type Lock,
     type SessionState,
+    type SignInOutcome,
     type StoredSession,
     type TokenStorage,
 } from './auth.ts';

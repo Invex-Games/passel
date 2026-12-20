@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClient, ApiError, fullProblemType } from '../src/api.ts';
-import { AuthSession, localLock, MemoryTokenStorage, newNonce, webStorageTokens, type SessionState } from '../src/auth.ts';
+import { AuthSession, localLock, MemoryTokenStorage, newNonce, signInOutcome, webStorageTokens, type SessionState } from '../src/auth.ts';
 import { EventStream, type ConnectionState } from '../src/events.ts';
 import { parseTokens } from '../src/types.ts';
 import { FakePassel } from '../testing/fake-server.ts';
@@ -403,5 +403,34 @@ describe('webStorageTokens', () => {
         stop();
         fire('passel.session');
         expect(heard).toBe(2);
+    });
+});
+
+describe('signInOutcome', () => {
+    it('answers full for the signup cap’s 403, so the client shows the "Passel is full" page', async () => {
+        const { fake, session } = setup();
+        fake.capacity = 0;
+        const nonce = newNonce();
+        expect(await signInOutcome(session(), FakePassel.googleIdToken('sam', nonce), nonce)).toEqual({ kind: 'full' });
+    });
+
+    it('answers failed with a message for any other refusal, and signed-in with the user', async () => {
+        const { session } = setup();
+        const auth = session();
+        expect(await signInOutcome(auth, 'not-a-google-token', newNonce())).toEqual({
+            kind: 'failed',
+            message: 'Passel didn’t accept the sign-in from Google. Try again.',
+        });
+        const nonce = newNonce();
+        expect(await signInOutcome(auth, FakePassel.googleIdToken('sam', nonce, 'Sam'), nonce)).toMatchObject({
+            kind: 'signed-in',
+            user: { name: 'Sam' },
+        });
+    });
+
+    it('says when Passel can’t be reached', async () => {
+        const storage = new MemoryTokenStorage();
+        const auth = new AuthSession({ storage, fetch: () => Promise.reject(new TypeError('Failed to fetch')) });
+        expect(await signInOutcome(auth, 'token', 'nonce')).toEqual({ kind: 'failed', message: 'Can’t reach Passel. Try again in a moment.' });
     });
 });

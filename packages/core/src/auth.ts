@@ -379,3 +379,23 @@ export function signInErrorMessage(error: unknown): string {
     if (error.isTransient) return 'Can’t reach Passel. Try again in a moment.';
     return `Passel refused the sign-in: ${error.message}`;
 }
+
+/** How a sign-in went: signed in, refused because Passel is full, or failed with a message to show. */
+export type SignInOutcome =
+    | { readonly kind: 'signed-in'; readonly user: User }
+    | { readonly kind: 'full' }
+    | { readonly kind: 'failed'; readonly message: string };
+
+/**
+ * Signs in with a Google ID token and its nonce, and answers how it went, never throwing: the 403 whose problem
+ * `type` is `https://passel.link/problems/full` is `full`, for the "Passel is full" page, and anything else that
+ * fails is `failed`.
+ */
+export async function signInOutcome(session: AuthSession, idToken: string, nonce: string): Promise<SignInOutcome> {
+    try {
+        return { kind: 'signed-in', user: await session.signInWithGoogle(idToken, nonce) };
+    } catch (error) {
+        if (error instanceof ApiError && error.isFull) return { kind: 'full' };
+        return { kind: 'failed', message: signInErrorMessage(error) };
+    }
+}
