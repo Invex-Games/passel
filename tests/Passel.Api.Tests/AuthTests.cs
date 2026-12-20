@@ -260,11 +260,12 @@ public sealed class AuthTests(ApiFixture fixture)
 
         Assert.Equal(HttpStatusCode.OK, (await Refresh(anonymous, tokens)).StatusCode);
 
+        // About 90 days from now. The API's clock and the database's may differ a little, so not to the second
         var days = await Scalar(
-            "select extract(day from expires_at - now())::int from passel.installation where id = $1::uuid",
+            "select extract(epoch from expires_at - now()) / 86400 from passel.installation where id = $1::uuid",
             installation);
 
-        Assert.Equal(89, days);
+        Assert.InRange(Convert.ToDouble(days), 89.9, 90.1);
     }
 
     [Theory]
