@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:passel/api/items.dart';
+import 'package:passel/api/outgoing.dart';
 import 'package:passel/app.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/share/share_intents.dart';
 import 'package:passel/theme/motion.dart';
 import 'package:passel/theme/passel_tokens.g.dart';
 import 'package:passel/ui/item_card.dart';
@@ -11,13 +16,17 @@ import 'support/fake_passel_api.dart';
 
 void main() {
   late FakePasselApi api;
+  late StreamController<String> shares;
 
   Future<void> pumpApp(WidgetTester tester) async {
     api = FakePasselApi();
+    shares = StreamController<String>();
+    addTearDown(shares.close);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           passelApiProvider.overrideWithValue(api),
+          sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
         ],
         child: const PasselApp(useDynamicColor: false),
@@ -279,7 +288,10 @@ void main() {
     await tester.tap(sendButton);
     await tester.pump();
 
-    expect(api.sendRequests.single.argument, 'Pick up milk');
+    expect(
+      api.sendRequests.single.argument,
+      const OutgoingNote('Pick up milk'),
+    );
 
     api.sendRequests.single.succeed(note('b', 'Pick up milk'));
     await tester.pump();
@@ -385,6 +397,116 @@ void main() {
     expect(find.textContaining('Not sent'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Pick up milk'), findsOneWidget);
     expect(api.sendRequests, hasLength(1));
+
+    await unmount(tester);
+  });
+
+  testWidgets('sends a link when the text is one URL', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+
+    await tester.enterText(
+      find.byType(TextField),
+      '  https://example.com/article?id=42\n',
+    );
+    await tester.pump();
+    expect(find.text('Send a link'), findsOneWidget);
+
+    await tester.enterText(
+      find.byType(TextField),
+      'Read https://example.com/article?id=42',
+    );
+    await tester.pump();
+    expect(find.text('Send a note'), findsOneWidget, reason: 'words around it');
+
+    await tester.enterText(
+      find.byType(TextField),
+      '  https://example.com/article?id=42\n',
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    expect(
+      api.sendRequests.single.argument,
+      const OutgoingLink('https://example.com/article?id=42'),
+      reason: 'the trimmed URL',
+    );
+
+    api.sendRequests.single.succeed(
+      LinkItem(
+        id: 'b',
+        createdAt: DateTime.utc(2026, 12, 20),
+        url: 'https://example.com/article?id=42',
+      ),
+    );
+    await settle(tester);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a share opens the sheet with its text, to send as it is', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add('https://example.com/shared');
+    await settle(tester);
+
+    expect(find.text('Send a link'), findsOneWidget);
+    expect(find.text('https://example.com/shared'), findsOneWidget);
+    expect(api.sendRequests, isEmpty, reason: 'the user sends it');
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    expect(
+      api.sendRequests.single.argument,
+      const OutgoingLink('https://example.com/shared'),
+    );
+
+    api.sendRequests.single.succeed(
+      LinkItem(
+        id: 'b',
+        createdAt: DateTime.utc(2026, 12, 20),
+        url: 'https://example.com/shared',
+      ),
+    );
+    await tester.pump();
+    await settle(tester);
+
+    expect(find.text('Send a link'), findsNothing);
+    expect(find.text('Sent'), findsOneWidget);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a share while the sheet is open replaces it', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'A draft');
+    await tester.pump();
+
+    shares.add('Shared text');
+    await settle(tester);
+
+    expect(find.byType(TextField), findsOneWidget, reason: 'one sheet');
+    expect(find.text('Shared text'), findsOneWidget);
+    expect(find.text('A draft'), findsNothing);
+
+    // The sheet that closed doesn't count as the open one
+    shares.add('Shared again');
+    await settle(tester);
+
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('Shared again'), findsOneWidget);
 
     await unmount(tester);
   });

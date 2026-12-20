@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/api_exception.dart';
 import 'package:passel/api/items.dart';
 import 'package:passel/api/passel_api.dart';
@@ -161,7 +162,7 @@ void main() {
         devUser: 'dev',
       );
 
-      final item = await api.sendNote('café');
+      final item = await api.send(const OutgoingNote('café'));
 
       expect(seen.method, 'POST');
       expect(seen.headers['Content-Type'], startsWith('application/json'));
@@ -252,7 +253,7 @@ void main() {
           throwsA(isA<ApiException>().having((e) => e.status, 'status', null)),
         );
         await expectLater(
-          api.sendNote('Hi'),
+          api.send(const OutgoingNote('Hi')),
           throwsA(isA<ApiException>().having((e) => e.status, 'status', null)),
         );
         expect(aborted, 2);

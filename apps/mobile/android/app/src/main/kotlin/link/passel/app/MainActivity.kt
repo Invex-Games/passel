@@ -1,16 +1,40 @@
 package link.passel.app
 
+import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // Text another app shared that Dart hasn't taken yet (lib/share/share_intents.dart)
+    private var pendingShare: String? = null
+    private var shareChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // A restored activity, or one opened again from recents, still holds the share it started
+        // with, which was handled then
+        if (savedInstanceState == null) pendingShare = sharedText(intent)
+
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+
+        val text = sharedText(intent) ?: return
+        pendingShare = text
+        shareChannel?.invokeMethod("shared", null)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+
         // The system's animator duration scale, so the app's springs honour it (lib/theme/motion.dart)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "link.passel.app/motion")
+        MethodChannel(messenger, "link.passel.app/motion")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "animatorDurationScale" -> result.success(
@@ -20,5 +44,36 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // Text shared to Passel: Dart takes it once, at start and each time "shared" says there's more
+        shareChannel = MethodChannel(messenger, "link.passel.app/share").also {
+            it.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeShare" -> {
+                        result.success(pendingShare)
+                        pendingShare = null
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        shareChannel?.setMethodCallHandler(null)
+        shareChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    /** The text of an ACTION_SEND of plain text, or null for any other intent or one from recents. */
+    private fun sharedText(intent: Intent?): String? {
+        if (intent == null ||
+            intent.action != Intent.ACTION_SEND ||
+            intent.type?.startsWith("text/plain") != true ||
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        ) return null
+
+        // Not always a String: some apps share styled text
+        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
     }
 }

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import 'api_exception.dart';
 import 'items.dart';
+import 'outgoing.dart';
 
 /// The parts of the Passel API the app uses (docs/api/openapi.yaml). Every method throws an
 /// [ApiException] when the request fails.
@@ -12,8 +13,8 @@ abstract interface class PasselApi {
   /// One page of the feed, newest first: the first page when [cursor] is null.
   Future<ItemPage> listItems({String? cursor});
 
-  /// Sends a note, and answers with the stored item.
-  Future<Item> sendNote(String text);
+  /// Sends a note or a link, and answers with the stored item.
+  Future<Item> send(Outgoing outgoing);
 
   /// Opens the live event stream and answers once the response's headers arrive, with its body. The
   /// stream ends when the server closes it; cancelling the subscription aborts the request.
@@ -67,11 +68,11 @@ final class HttpPasselApi implements PasselApi {
   }
 
   @override
-  Future<Item> sendNote(String text) async {
+  Future<Item> send(Outgoing outgoing) async {
     final response = await _send('POST', _uri('/api/items'), {
       ..._headers,
       'Content-Type': 'application/json',
-    }, body: jsonEncode({'kind': 'note', 'text': text}));
+    }, body: jsonEncode(outgoing.toJson()));
 
     return _decode(
       response,
