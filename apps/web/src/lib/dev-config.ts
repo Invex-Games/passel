@@ -21,3 +21,25 @@ export function apiProxyTarget(configured: string | undefined): string {
 export function appVersion(configured: string | undefined, packageVersion: string | undefined): string {
     return configured?.trim() || packageVersion?.trim() || '0.0.0';
 }
+
+/**
+ * The web app's Google OAuth client ([0014]). It is public: Google's sign-in hands it to every visitor, and the API
+ * lists it among the audiences it accepts.
+ */
+export const googleWebClientId = '1005486395552-bd6seqrn67uo2nehmaprpgvhfm3dvp2l.apps.googleusercontent.com';
+
+/** How the web app signs in: with Google and Passel's tokens, or with the development scheme. */
+export type AuthScheme = 'google' | 'dev';
+
+/**
+ * The sign-in a build uses. A production build always signs in with Google, so it never sends the development scheme.
+ * Any other build uses the development scheme unless VITE_PASSEL_AUTH is `google`: Google signs in only on the
+ * origins the web client lists, which today is `https://passel.link` alone.
+ */
+export function authScheme(production: boolean, configured: string | undefined): AuthScheme {
+    if (production) return 'google';
+    const value = configured?.trim().toLowerCase();
+    if (!value || value === 'dev') return 'dev';
+    if (value === 'google') return 'google';
+    throw new Error(`VITE_PASSEL_AUTH must be google or dev, not ${configured}`);
+}

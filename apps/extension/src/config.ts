@@ -37,3 +37,26 @@ export function apiOrigin(mode: string, configured: string | undefined): string 
         throw new Error(`WXT_PASSEL_API_URL must be an http or https address, not ${url}`);
     return parsed.origin;
 }
+
+/**
+ * The extension's Google OAuth client ([0014]): a web application client whose one redirect is the extension's
+ * `chromiumapp.org` address, which `chrome.identity.launchWebAuthFlow` serves. It is public, and the API lists it
+ * among the audiences it accepts.
+ */
+export const googleExtensionClientId = '1005486395552-68fd934l2g344j02nr87d074rp57jc25.apps.googleusercontent.com';
+
+/** How the extension signs in: with Google and Passel's tokens, or with the development scheme. */
+export type AuthScheme = 'google' | 'dev';
+
+/**
+ * The sign-in a build uses: `WXT_PASSEL_AUTH` (`google` or `dev`) when it is set, except that a production build
+ * always signs in with Google, so it never sends the development scheme. Other builds use the development scheme by
+ * default.
+ */
+export function authScheme(mode: string, configured: string | undefined): AuthScheme {
+    if (mode === 'production') return 'google';
+    const value = configured?.trim().toLowerCase();
+    if (!value || value === 'dev') return 'dev';
+    if (value === 'google') return 'google';
+    throw new Error(`WXT_PASSEL_AUTH must be google or dev, not ${configured}`);
+}

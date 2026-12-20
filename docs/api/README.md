@@ -106,6 +106,7 @@ Authorization: Dev dev
 - **The user name** after `Dev ` is 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. Names are case-sensitive.
 - **Users are created on first use:** the first request with a new name creates that user, and every later request with the same name is the same user. Each name is its own user with its own items. A development user is never the same user as a Google one.
 - **Development only:** the API accepts the scheme only when its environment is Development. In any other environment, the request gets 401.
+- **Only development builds send it.** The web app's and the extension's production builds always sign in with Google.
 - **Every client takes the name from its development configuration, and defaults to `dev`.** With nothing configured, all three clients are the same user, so a note sent from one appears on the others.
 - **A name that breaks the rules** gets 401.
 

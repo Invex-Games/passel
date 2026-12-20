@@ -1,12 +1,15 @@
 // The background service worker. It holds no event stream (an open page does: docs/api/README.md#reading-the-stream).
-// It sends from the context menu and the keyboard command, and reports its own unhandled errors.
+// It sends from the context menu and the keyboard command, runs Google's sign-in for the popup (which closes when
+// Google's window opens), and reports its own unhandled errors.
 
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { createApiClient } from '../src/api.ts';
+import { createApiClient, createSession } from '../src/api.ts';
 import { createBadgeFeedback } from '../src/badge.ts';
 import { sendFromBackground } from '../src/background-send.ts';
+import { googleExtensionClientId } from '../src/config.ts';
 import { startErrorReporting } from '../src/error-reporting.ts';
+import { outcomeKey, signInMessage, signInWithGoogle } from '../src/google-sign-in.ts';
 import { httpUrlPatterns, menuItems, menuTarget, sendTabCommand, tabTarget, type SendTarget } from '../src/send-targets.ts';
 
 export default defineBackground(() => {
@@ -23,10 +26,25 @@ export default defineBackground(() => {
         void reporter?.report(error);
     };
 
-    const api = createApiClient();
+    const session = createSession();
+    void session?.start();
+    const api = createApiClient(session);
     const badgeFeedback = createBadgeFeedback({ action: browser.action });
     const send = (target: SendTarget, tabId: number | undefined) =>
         sendFromBackground(target, tabId, { api, feedback: badgeFeedback, report });
+
+    // The popup asks for a sign-in and usually closes before it ends, so the outcome waits in storage.session for
+    // it to open again. Answering true keeps the channel open for the answer, if the popup is still there.
+    browser.runtime.onMessage.addListener((message, _sender, respond) => {
+        if (message !== signInMessage || !session) return undefined;
+        void (async () => {
+            await browser.storage.session.remove(outcomeKey);
+            const outcome = await signInWithGoogle({ identity: browser.identity, session, clientId: googleExtensionClientId });
+            if (outcome.kind === 'full' || outcome.kind === 'failed') await browser.storage.session.set({ [outcomeKey]: outcome });
+            respond(outcome);
+        })().catch(report);
+        return true;
+    });
 
     // Chrome keeps the menu between the worker's runs, so it is built once, when the extension is installed or
     // updated.

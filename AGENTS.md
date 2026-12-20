@@ -97,7 +97,7 @@ Each job checks out, sets up .NET from `global.json`, runs `bash eng/bootstrap.s
 
 The API's and the web app's ports are fixed in `src/Passel.AppHost/LocalPorts.cs` (the extension's is WXT's default), and every client's development default points at 5080: the API's port can't come from Aspire, because the Android emulator can't read Aspire's environment. So only one run fits on a machine, and the stub API can't run beside it. The AppHost runs the web app and the extension on the npm in the tools directory's `paths.txt` (`PASSEL_TOOLS_DIR`, or `.tools/`) when setup installed one there, and installs no packages itself.
 
-The Android app stays outside Aspire: start an emulator, then `flutter run` in `apps/mobile`. Its debug build calls `http://10.0.2.2:5080`, the host's port 5080 as the emulator sees it. All three clients sign in as `dev`, so they share one feed. [docs/end-to-end-check.md](docs/end-to-end-check.md) is milestone 2's check that a note sent from each appears live on the other two; repeat it after a change that touches how the clients reach the API.
+The Android app stays outside Aspire: start an emulator, then `flutter run` in `apps/mobile`. Its debug build calls `http://10.0.2.2:5080`, the host's port 5080 as the emulator sees it. All three clients sign in as `dev`, so they share one feed; production builds of the web app and the extension sign in with Google instead ([docs/running-locally.md](docs/running-locally.md#signing-in-with-google)). [docs/end-to-end-check.md](docs/end-to-end-check.md) is milestone 2's check that a note sent from each appears live on the other two; repeat it after a change that touches how the clients reach the API.
 
 `npm run docs` serves the docs site, the Markdown in `docs/` rendered by Docsify, on port 3001.
 
@@ -111,7 +111,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
-| `packages/core/` | The client core with no framework: the API client, the event stream reader and the feed store, and a fake API (`testing/`) for tests and local runs |
+| `packages/core/` | The client core with no framework: the API client, Google sign-in's tokens (`AuthSession`: refresh, rotation and sign-out), the event stream reader and the feed store, and a fake API (`testing/`) for tests and local runs |
 | `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and the Material 3 Svelte components (`src/components/`) |
 | `apps/web/` | The SvelteKit web app, with the static adapter and the PWA plugin |
 | `apps/extension/` | The WXT Chrome extension (Manifest V3) |
@@ -137,8 +137,8 @@ Start the stub API, in memory, and then either client:
 | What | Command | Configuration |
 |-|-|-|
 | The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset) |
-| The web app, on port 5173 | `npm run dev --workspace @passel/web` | `PASSEL_API_URL`: where the dev server proxies `/api` (the stub when unset). `VITE_PASSEL_DEV_USER`: the development user (`dev` when unset) |
-| The extension | `npm run dev --workspace @passel/extension`, then load `apps/extension/.output/chrome-mv3-dev` unpacked | `WXT_PASSEL_API_URL`: the API's origin, which also sets the host permission (the stub when unset; `https://passel.link` in a production build). `WXT_PASSEL_DEV_USER`: the development user |
+| The web app, on port 5173 | `npm run dev --workspace @passel/web` | `PASSEL_API_URL`: where the dev server proxies `/api` (the stub when unset). `VITE_PASSEL_DEV_USER`: the development user (`dev` when unset). `VITE_PASSEL_AUTH=google`: sign in with Google instead, which a production build always does ([docs/running-locally.md](docs/running-locally.md#signing-in-with-google)) |
+| The extension | `npm run dev --workspace @passel/extension`, then load `apps/extension/.output/chrome-mv3-dev` unpacked | `WXT_PASSEL_API_URL`: the API's origin, which also sets the host permission (the stub when unset; `https://passel.link` in a production build). `WXT_PASSEL_DEV_USER`: the development user. `WXT_PASSEL_AUTH=google`: sign in with Google instead, which a production build always does |
 
 ## Conventions
 

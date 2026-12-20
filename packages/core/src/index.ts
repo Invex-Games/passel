@@ -1,6 +1,32 @@
 // Passel's client core: plain TypeScript, no framework, shared by the web app and the extension.
 
-export { ApiClient, ApiError, defaultDevUser, isValidDevUser, type ApiClientOptions } from './api.ts';
+export {
+    ApiClient,
+    ApiError,
+    defaultDevUser,
+    devCredentials,
+    fullProblemType,
+    isValidDevUser,
+    type ApiClientOptions,
+    type Credentials,
+} from './api.ts';
+export {
+    AuthSession,
+    localLock,
+    MemoryTokenStorage,
+    newNonce,
+    parseStoredSession,
+    signInErrorMessage,
+    signInOutcome,
+    webLock,
+    webStorageTokens,
+    type AuthSessionOptions,
+    type Lock,
+    type SessionState,
+    type SignInOutcome,
+    type StoredSession,
+    type TokenStorage,
+} from './auth.ts';
 export {
     buildReport,
     ClientErrorReporter,
@@ -39,6 +65,7 @@ export {
     parseItem,
     parseItemPage,
     parseProblem,
+    parseTokens,
     parseUser,
     type Item,
     type ItemPage,
@@ -46,5 +73,6 @@ export {
     type Note,
     type Problem,
     type SendItemRequest,
+    type Tokens,
     type User,
 } from './types.ts';

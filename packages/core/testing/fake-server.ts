@@ -1,4 +1,4 @@
-// An in-memory Passel API that follows docs/api: the development sign-in, the feed with keyset paging, sends and
+// An in-memory Passel API that follows docs/api: the development sign-in and Google sign-in's tokens, the feed with keyset paging, sends and
 // deletes, the event stream, and the client error reports. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
@@ -23,6 +23,25 @@ export interface FakePasselOptions {
     readonly cors?: boolean;
     /** Error reports taken a minute, from everyone, before a 429; 0 (the default) takes every one. */
     readonly clientErrorsPerMinute?: number;
+    /** The seconds an access token lasts; 900, as the API's, by default. */
+    readonly accessTokenSeconds?: number;
+    /** The clock for access tokens, in ms since the epoch. */
+    readonly now?: () => number;
+}
+
+/** An installation: one Google sign-in on one device. */
+interface Installation {
+    readonly user: string;
+    /** The refresh token that works now. */
+    refreshToken: string;
+    /** The ones it replaced: presenting one again revokes the installation. */
+    readonly rotated: Set<string>;
+    revoked: boolean;
+}
+
+interface AccessToken {
+    readonly installation: Installation;
+    readonly expiresAt: number;
 }
 
 /** An item to store: an item's own properties, with the id and time made up when left out. */
@@ -37,13 +56,18 @@ interface StoredItem {
 
 interface UserRecord {
     readonly id: string;
+    /** The key the fake knows the user by: the development name, or `google:<subject>`. */
     readonly name: string;
+    /** The name `/api/me` and the tokens answer. */
+    displayName: string;
     /** Newest first. */
     items: StoredItem[];
 }
 
 interface OpenStream {
     readonly user: string;
+    /** The access token that opened it, which ends it when it expires; none under the development scheme. */
+    readonly accessToken?: string;
     readonly controller: ReadableStreamDefaultController<Uint8Array>;
     ping: ReturnType<typeof setTimeout> | undefined;
 }
@@ -95,6 +119,19 @@ export class FakePassel {
     onClientError: ((report: ClientErrorReport) => void) | null = null;
 
     #clientErrorTimes: number[] = [];
+
+    readonly #installations = new Set<Installation>();
+    readonly #accessTokens = new Map<string, AccessToken>();
+    readonly #googleUsers = new Map<string, string>();
+
+    /**
+     * How many accounts Google sign-in may create, counting those that exist (development users don't count), or
+     * `Infinity` (the default) for no cap. A new account past it gets 403 `https://passel.link/problems/full`.
+     */
+    capacity = Infinity;
+
+    /** The refresh and sign-out requests the fake took, in order, as `refresh` or `sign-out` and the token. */
+    readonly authRequests: Array<{ readonly kind: 'refresh' | 'sign-out'; readonly refreshToken: string }> = [];
 
     constructor(options: FakePasselOptions = {}) {
         this.#options = options;
@@ -164,6 +201,31 @@ export class FakePassel {
         }
     }
 
+    /**
+     * A Google ID token the fake takes for a Google account's subject, with the nonce it carries. The fake signs a
+     * Google account in as the user `google:<subject>`, so its items are `items('google:<subject>')`.
+     */
+    static googleIdToken(subject: string, nonce: string, name = subject): string {
+        // btoa takes Latin-1 only, so the JSON's UTF-8 bytes are encoded, as a real token's are.
+        const bytes = new TextEncoder().encode(JSON.stringify({ sub: subject, nonce, name }));
+        return `fake-google.${btoa(String.fromCharCode(...bytes))}`;
+    }
+
+    /** Expires every access token now, and ends the streams they opened, as time passing would. */
+    expireAccessTokens(): void {
+        this.#accessTokens.clear();
+        for (const stream of [...this.#streams]) {
+            if (stream.accessToken === undefined) continue;
+            this.#close(stream);
+            stream.controller.close();
+        }
+    }
+
+    /** The installations that are signed in, for a user or for everyone. */
+    installations(user?: string): number {
+        return [...this.#installations].filter((i) => !i.revoked && (user === undefined || i.user === user)).length;
+    }
+
     /** How many streams are open, for a user or for everyone. */
     openStreams(user?: string): number {
         return [...this.#streams].filter((stream) => user === undefined || stream.user === user).length;
@@ -174,16 +236,26 @@ export class FakePassel {
         if (!url.pathname.startsWith('/api/')) return problem(404, 'Not Found');
         // Anonymous: an Authorization header is ignored, and no user is made.
         if (url.pathname === '/api/client-errors' && request.method === 'POST') return this.#clientError(request);
+        if (url.pathname === '/api/auth/google' && request.method === 'POST') return this.#signIn(request);
+        if (url.pathname === '/api/auth/refresh' && request.method === 'POST') return this.#refresh(request);
+        if (url.pathname === '/api/auth/sign-out' && request.method === 'POST') return this.#signOut(request);
 
-        const auth = devUserPattern.exec(request.headers.get('Authorization') ?? '');
-        if (!auth) return new Response(null, { status: 401 });
-        const user = this.#user(auth[1]!);
+        const header = request.headers.get('Authorization') ?? '';
+        let name: string | undefined = devUserPattern.exec(header)?.[1];
+        let accessToken: string | undefined;
+        if (name === undefined && header.startsWith('Bearer ')) {
+            accessToken = header.slice('Bearer '.length);
+            const token = this.#accessTokens.get(accessToken);
+            if (token && !token.installation.revoked && this.#now() < token.expiresAt) name = token.installation.user;
+        }
+        if (name === undefined) return new Response(null, { status: 401 });
+        const user = this.#user(name);
         const path = url.pathname;
 
-        if (path === '/api/me' && request.method === 'GET') return json(200, { id: user.id, name: user.name });
+        if (path === '/api/me' && request.method === 'GET') return json(200, { id: user.id, name: user.displayName });
         if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
         if (path === '/api/items' && request.method === 'POST') return this.#send(user, request);
-        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal);
+        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken);
 
         const match = /^\/api\/items\/([^/]+)$/.exec(path);
         if (match) {
@@ -320,11 +392,119 @@ export class FakePassel {
         return new Response(null, { status: 204 });
     }
 
-    #events(user: UserRecord, signal: AbortSignal): Response {
+    #now(): number {
+        return (this.#options.now ?? Date.now)();
+    }
+
+    async #authBody(request: Request): Promise<Record<string, unknown> | Response> {
+        if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
+            return problem(415, 'Unsupported Media Type');
+        try {
+            const body: unknown = await request.json();
+            if (typeof body === 'object' && body !== null && !Array.isArray(body)) return body as Record<string, unknown>;
+        } catch {
+            // Answered below.
+        }
+        return problem(400, 'The request body could not be read.');
+    }
+
+    #issue(installation: Installation): Response {
+        const accessToken = `at-${newId()}`;
+        const seconds = this.#options.accessTokenSeconds ?? 900;
+        this.#accessTokens.set(accessToken, { installation, expiresAt: this.#now() + seconds * 1000 });
+        const user = this.#user(installation.user);
+        return json(
+            200,
+            { accessToken, expiresIn: seconds, refreshToken: installation.refreshToken, user: { id: user.id, name: user.displayName } },
+            { 'Cache-Control': 'no-store' },
+        );
+    }
+
+    async #signIn(request: Request): Promise<Response> {
+        const body = await this.#authBody(request);
+        if (body instanceof Response) return body;
+        const { idToken, nonce } = body;
+        if (typeof idToken !== 'string' || idToken === '' || typeof nonce !== 'string' || nonce === '')
+            return problem(400, 'One or more validation errors occurred.', { idToken: ['The ID token and the nonce are required.'] });
+
+        let claims: { sub?: unknown; nonce?: unknown; name?: unknown };
+        try {
+            if (!idToken.startsWith('fake-google.')) throw new Error();
+            const binary = atob(idToken.slice('fake-google.'.length));
+            const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+            claims = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as typeof claims;
+        } catch {
+            return json(401, { type: 'https://tools.ietf.org/html/rfc9110#section-15.5.2', title: 'Unauthorized', status: 401 });
+        }
+        if (typeof claims.sub !== 'string' || claims.nonce !== nonce)
+            return json(401, { type: 'https://tools.ietf.org/html/rfc9110#section-15.5.2', title: 'Unauthorized', status: 401 });
+
+        const name = `google:${claims.sub}`;
+        if (!this.#googleUsers.has(name)) {
+            if (this.#googleUsers.size >= this.capacity)
+                return json(403, {
+                    type: 'https://passel.link/problems/full',
+                    title: 'Passel is full',
+                    status: 403,
+                    detail: "Passel has room for no more accounts, so it can't create one for this Google account.",
+                });
+            this.#googleUsers.set(name, typeof claims.name === 'string' ? claims.name : claims.sub);
+        }
+        const record = this.#user(name);
+        record.displayName = this.#googleUsers.get(name)!;
+
+        const installation: Installation = { user: name, refreshToken: `rt-${newId()}`, rotated: new Set(), revoked: false };
+        this.#installations.add(installation);
+        return this.#issue(installation);
+    }
+
+    async #refresh(request: Request): Promise<Response> {
+        const body = await this.#authBody(request);
+        if (body instanceof Response) return body;
+        const { refreshToken } = body;
+        if (typeof refreshToken !== 'string' || refreshToken === '')
+            return problem(400, 'One or more validation errors occurred.', { refreshToken: ['The refresh token is required.'] });
+        this.authRequests.push({ kind: 'refresh', refreshToken });
+
+        for (const installation of this.#installations) {
+            if (installation.revoked) continue;
+            if (installation.rotated.has(refreshToken)) {
+                // A rotated token in use again: taken as a stolen copy, so the installation is signed out.
+                this.#revoke(installation);
+                return new Response(null, { status: 401 });
+            }
+            if (installation.refreshToken === refreshToken) {
+                installation.rotated.add(refreshToken);
+                installation.refreshToken = `rt-${newId()}`;
+                return this.#issue(installation);
+            }
+        }
+        return new Response(null, { status: 401 });
+    }
+
+    async #signOut(request: Request): Promise<Response> {
+        const body = await this.#authBody(request);
+        if (body instanceof Response) return body;
+        const { refreshToken } = body;
+        if (typeof refreshToken === 'string') {
+            this.authRequests.push({ kind: 'sign-out', refreshToken });
+            for (const installation of this.#installations)
+                if (installation.refreshToken === refreshToken || installation.rotated.has(refreshToken)) this.#revoke(installation);
+        }
+        return new Response(null, { status: 204 });
+    }
+
+    #revoke(installation: Installation): void {
+        installation.revoked = true;
+        this.#installations.delete(installation);
+        for (const [token, access] of this.#accessTokens) if (access.installation === installation) this.#accessTokens.delete(token);
+    }
+
+    #events(user: UserRecord, signal: AbortSignal, accessToken?: string): Response {
         let open: OpenStream | undefined;
         const body = new ReadableStream<Uint8Array>({
             start: (controller) => {
-                open = { user: user.name, controller, ping: undefined };
+                open = { user: user.name, controller, ping: undefined, ...(accessToken !== undefined && { accessToken }) };
                 this.#streams.add(open);
                 const retry = this.#options.retryMs ?? 3000;
                 controller.enqueue(encoder.encode(`retry: ${retry}\nevent: resync\ndata: {}\n\n`));
@@ -368,7 +548,7 @@ export class FakePassel {
     #user(name: string): UserRecord {
         let record = this.#users.get(name);
         if (!record) {
-            record = { id: newId(), name, items: [] };
+            record = { id: newId(), name, displayName: name, items: [] };
             this.#users.set(name, record);
         }
         return record;

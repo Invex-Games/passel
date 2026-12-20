@@ -1,6 +1,6 @@
 # Running Passel locally
 
-Everything runs on one machine: PostgreSQL and the API under Aspire, the web app in a browser, the extension loaded unpacked into Chrome, and the Android app on an emulator. All three clients sign in as the same development user, `dev`, so they share one feed.
+Everything runs on one machine: PostgreSQL and the API under Aspire, the web app in a browser, the extension loaded unpacked into Chrome, and the Android app on an emulator. All three clients sign in as the same development user, `dev`, so they share one feed. [Signing in with Google](#signing-in-with-google) covers trying the real sign-in locally.
 
 ## What you need
 
@@ -60,6 +60,23 @@ flutter run
 ```
 
 The debug build calls the API at `http://10.0.2.2:5080`: `10.0.2.2` is the emulator's address for the host machine. `--dart-define=PASSEL_DYNAMIC_COLOR=false` shows the brand palette instead of the wallpaper's colours. [The app's README](https://github.com/Invex-Games/passel/blob/main/apps/mobile/README.md) has the other build values.
+
+## Signing in with Google
+
+Production builds of the web app and the extension always sign in with Google and Passel's own tokens ([the API contract](api/README.md#google-sign-in)). Development builds use the development sign-in unless told otherwise:
+
+| Client | Variable | Locally |
+|-|-|-|
+| The web app | `VITE_PASSEL_AUTH=google` | Google's button shows, but Google refuses to sign in: the web OAuth client lists `https://passel.link` as its only origin ([0014](decisions/0014-owner-only-steps.md)), and adding `http://localhost:5173` is the owner's step |
+| The extension | `WXT_PASSEL_AUTH=google` | Works against the API under Aspire: the extension's id is fixed, so its `chromiumapp.org` redirect is the one the extension's OAuth client lists, and the API in Development takes Google sign-in as well as the development one. The consent screen is in Testing, so only its test users can sign in |
+
+How the clients keep the tokens:
+
+- **The web app** keeps them in `localStorage`, which its tabs share, and its tabs refresh in turn under one Web Lock.
+- **The extension** keeps them in `chrome.storage.local`, which the popup and the service worker share, and they too refresh under one Web Lock. Google's sign-in window runs from the service worker, because the popup closes as soon as the window opens: open the popup again after signing in. If Passel was full, the popup shows that page when it opens.
+- **"Passel is full"** shows when the sign-in would create an account past the [signup cap](deploying.md#the-signup-cap).
+
+The stub API (below) takes the development sign-in only.
 
 ## Without Aspire
 
