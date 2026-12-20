@@ -6,8 +6,8 @@ sealed class Outgoing {
   const Outgoing();
 
   /// Decides what [text] is sent as. It is the web app's rule (`packages/core/src/compose.ts`), so
-  /// the same text is the same kind on every client, except that this host check is stricter: the web
-  /// app still takes ASCII punctuation such as `!` in a host, until it catches up:
+  /// the same text is the same kind on every client. Both apps' tests run the shared cases in
+  /// `docs/api/fixtures/compose/link-or-note.json`:
   ///
   /// - **A link** when the text, trimmed, is one absolute `http` or `https` URL: it starts with
   ///   `http://` or `https://` (in any case), has no whitespace or control character in it, is at most
