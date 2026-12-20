@@ -80,6 +80,9 @@ export function linkTitle(title: string | undefined | null, url: string): string
 
 /** A link to send, or why the URL can't be sent. */
 export function linkTarget(url: string | undefined | null, title?: string | null): SendTarget {
+    // Without activeTab for the tab, Chrome leaves its URL out.
+    if (!url) return { ok: false, reason: "Passel can't read this tab's address" };
+    if (url.length > maxUrlLength) return { ok: false, reason: 'The address is longer than 2,048 characters' };
     if (!isSendableUrl(url)) return { ok: false, reason: 'Only web pages (http or https) can be sent' };
     return { ok: true, request: { kind: 'link', url, title: linkTitle(title, url) } };
 }

@@ -79,10 +79,12 @@ describe('tabTarget', () => {
         expect(request(tabTarget({ url: page, title: 'An article' }))).toEqual({ kind: 'link', url: page, title: 'An article' });
     });
 
-    it('refuses a tab it may not read, or a browser page', () => {
-        expect(tabTarget(undefined).ok).toBe(false);
-        expect(tabTarget({}).ok).toBe(false);
-        expect(tabTarget({ url: 'chrome://newtab/', title: 'New Tab' }).ok).toBe(false);
+    it('says why it refuses a tab it may not read, a browser page, or a long address', () => {
+        const reason = (target: SendTarget) => (target.ok ? null : target.reason);
+        expect(reason(tabTarget(undefined))).toBe("Passel can't read this tab's address");
+        expect(reason(tabTarget({}))).toBe("Passel can't read this tab's address");
+        expect(reason(tabTarget({ url: 'chrome://newtab/', title: 'New Tab' }))).toBe('Only web pages (http or https) can be sent');
+        expect(reason(tabTarget({ url: `https://example.com/${'a'.repeat(maxUrlLength)}` }))).toBe('The address is longer than 2,048 characters');
     });
 });
 
