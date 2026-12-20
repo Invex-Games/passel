@@ -20,6 +20,9 @@ const links: Array<[string, string]> = [
     ['https://user@example.com/', 'https://user@example.com/'],
     ['https://example.com./', 'https://example.com./'],
     ['https://example.com/%zz', 'https://example.com/%zz'],
+    ['https://ex_ample.com/', 'https://ex_ample.com/'],
+    ['https://-a.com/', 'https://-a.com/'],
+    ['\u00a0https://example.com/\u3000', 'https://example.com/'],
     [longUrl(maxUrlLength), longUrl(maxUrlLength)],
 ];
 
@@ -44,6 +47,9 @@ const notes: Array<[string, string]> = [
     ['a port and no host', 'https://:80/'],
     ['a bad escape in the host', 'https://exa%zzmple.com/'],
     ['an escape in the host', 'https://ex%41mple.com/'],
+    ...[...'!"$&\'*+,;<=>^`{|}~'].map((c): [string, string] => [`${c} in the host`, `https://exa${c}mple.com/`]),
+    ['parentheses in the host', 'https://exa(mple).com/'],
+    ['a space in the host', 'https://exa mple.com'],
     ['an empty label', 'https://a..b/'],
     ['a leading dot', 'https://.a.com/'],
     ['two trailing dots', 'https://a.com../'],
@@ -56,6 +62,7 @@ const notes: Array<[string, string]> = [
     ['a trailing next line (U+0085)', 'https://example.com/\u0085'],
     ['a no-break space inside', 'https://example.com/a\u00a0b'],
     ['blank', '   '],
+    ['empty', ''],
 ];
 
 describe('toSendRequest', () => {
@@ -67,6 +74,13 @@ describe('toSendRequest', () => {
     it.each(notes)('sends %s as a note, exactly as typed', (_, text) => {
         expect(linkUrl(text)).toBeNull();
         expect(toSendRequest(text)).toEqual({ kind: 'note', text });
+    });
+
+    it('trims a long run of inner spaces quickly', () => {
+        const text = `x${' '.repeat(200_000)}x`;
+        const start = performance.now();
+        expect(toSendRequest(text)).toEqual({ kind: 'note', text });
+        expect(performance.now() - start).toBeLessThan(2_000);
     });
 
     it('sends nothing as a link that the API would refuse', async () => {
