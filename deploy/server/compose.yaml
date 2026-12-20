@@ -131,6 +131,9 @@ services:
       Ids__Alphabet: ${PASSEL_IDS_ALPHABET:?set PASSEL_IDS_ALPHABET in /opt/passel/.env}
       # Signs and checks Passel's access tokens; the API refuses to start without it
       Auth__SigningKey: ${PASSEL_AUTH_SIGNING_KEY:?set PASSEL_AUTH_SIGNING_KEY in /opt/passel/.env}
+      # The signup cap and the owner's allow list past it (decision 0006); unset, 100 and nobody
+      Signup__Cap: ${PASSEL_SIGNUP_CAP:-100}
+      Signup__AllowList: ${PASSEL_SIGNUP_ALLOW_LIST:-}
       # localhost is the Host the health check sends
       AllowedHosts: ${PASSEL_HOST:-passel.link};localhost
     volumes:

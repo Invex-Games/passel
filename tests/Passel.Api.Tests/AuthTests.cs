@@ -359,7 +359,8 @@ public sealed class AuthTests(ApiFixture fixture)
         // Production can't reach the fake Google over http, so the tokens are made as a sign-in would make them
         var services = production.Services;
         var user = await services.GetRequiredService<Passel.Api.Users.UserAccounts>()
-            .FindOrCreateSignedInUser(new(FakeGoogle.Issuer, FakeGoogle.NewSubject(), "Prod User"), Ct);
+            .FindOrCreateSignedInUser(new(FakeGoogle.Issuer, FakeGoogle.NewSubject(), "Prod User"), Ct) ??
+                   throw new InvalidOperationException("The signup cap refused the user");
 
         var (sessionId, _) = await services.GetRequiredService<Installations>().Create(user.Id, Ct);
         var accessToken = services.GetRequiredService<AccessTokens>()

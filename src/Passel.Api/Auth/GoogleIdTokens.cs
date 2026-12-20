@@ -5,8 +5,12 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Passel.Api.Auth;
 
-/// <summary>Who a Google ID token says signed in: its issuer, in its <c>https://</c> form, and subject.</summary>
-public sealed record GoogleIdentity(string Issuer, string Subject, string? Name);
+/// <summary>
+///     Who a Google ID token says signed in: its issuer, in its <c>https://</c> form, and subject. The email is there
+///     only when Google says it is verified, and only to check the signup allow list (decision 0006): it is never
+///     stored or logged, and users are never keyed by it (decision 0005).
+/// </summary>
+public sealed record GoogleIdentity(string Issuer, string Subject, string? Name, string? VerifiedEmail = null);
 
 /// <summary>
 ///     Checks Google ID tokens: the signature against Google's published keys, which are fetched from its discovery
@@ -94,7 +98,7 @@ public sealed partial class GoogleIdTokens : IDisposable
 
         token.TryGetPayloadValue<string>("name", out var name);
 
-        return new(CanonicalIssuer(issuer), subject, Shown(name));
+        return new(CanonicalIssuer(issuer), subject, Shown(name), VerifiedEmail(token));
     }
 
     /// <summary>The longest name the contract allows.</summary>
@@ -113,6 +117,24 @@ public sealed partial class GoogleIdTokens : IDisposable
         var cut = char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength;
 
         return name[..cut];
+    }
+
+    /// <summary>
+    ///     The token's email when its <c>email_verified</c> is true, which Google writes as a boolean (or, in older
+    ///     tokens, the string "true"); otherwise null. A token has an email only when the client asked for the
+    ///     <c>email</c> scope.
+    /// </summary>
+    internal static string? VerifiedEmail(JsonWebToken token)
+    {
+        if (!token.TryGetPayloadValue<string>("email", out var email) || string.IsNullOrWhiteSpace(email))
+            return null;
+
+        var verified = token.TryGetPayloadValue<bool>("email_verified", out var flag)
+            ? flag
+            : token.TryGetPayloadValue<string>("email_verified", out var text) &&
+              string.Equals(text, "true", StringComparison.OrdinalIgnoreCase);
+
+        return verified ? email : null;
     }
 
     /// <summary>Google's issuer with or without its scheme is one issuer: users are keyed by the <c>https://</c> form.</summary>
