@@ -164,6 +164,28 @@ void main() {
       expect(api.signIns, isEmpty);
     });
 
+    test(
+      'an unexpected error from Google does not leave it signing in',
+      () async {
+        await start();
+        google.answers.addAll([StateError('no Play services'), null]);
+
+        await auth().signIn();
+
+        expect(
+          state(),
+          isA<AuthSignedOut>().having(
+            (s) => s.message,
+            'message',
+            'Google sign-in did not finish',
+          ),
+        );
+
+        await auth().signIn();
+        expect(google.nonces, hasLength(2), reason: 'it can be tried again');
+      },
+    );
+
     test('a Google failure says why', () async {
       await start();
       google.answers.add(

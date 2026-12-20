@@ -60,6 +60,11 @@ final class PlatformGoogleIdTokens implements GoogleIdTokens {
           'Google sign-in could not open',
         _ => 'Google sign-in did not finish',
       });
+    } on GoogleSignInFailure {
+      rethrow;
+    } on Object {
+      // A platform error outside the package's own codes, such as no Google Play services
+      throw const GoogleSignInFailure('Google sign-in did not finish');
     }
   }
 

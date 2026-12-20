@@ -121,8 +121,15 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
     try {
       idToken = await _google.idToken(nonce: nonce);
-    } on GoogleSignInFailure catch (e) {
-      if (epoch == _epoch) state = AuthSignedOut(message: e.message);
+    } on Object catch (e) {
+      // Any failure leaves the page ready for another try, never stuck on "Signing in"
+      if (epoch == _epoch) {
+        state = AuthSignedOut(
+          message: e is GoogleSignInFailure
+              ? e.message
+              : 'Google sign-in did not finish',
+        );
+      }
       return;
     }
 

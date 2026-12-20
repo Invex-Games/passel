@@ -83,7 +83,7 @@ final class FakeGoogle implements GoogleIdTokens {
     if (answers.isEmpty) return 'google-id-token';
 
     final answer = answers.removeAt(0);
-    if (answer is GoogleSignInFailure) throw answer;
+    if (answer is Exception || answer is Error) throw answer as Object;
     return answer as String?;
   }
 
