@@ -11,6 +11,10 @@ void main() {
       '  https://example.com/page\n': 'https://example.com/page',
       'https://example.com:8443/x': 'https://example.com:8443/x',
       'https://user@example.com/': 'https://user@example.com/',
+      'https://user:pass@example.com:8443/x':
+          'https://user:pass@example.com:8443/x',
+      'https://192.168.1.10/': 'https://192.168.1.10/',
+      '\u00A0https://example.com/\u3000': 'https://example.com/',
       'https://[::1]:5080/': 'https://[::1]:5080/',
       'https://example.com./': 'https://example.com./',
       'https://example.com/%zz': 'https://example.com/%zz',
@@ -25,6 +29,12 @@ void main() {
 
     const notes = [
       'Pick up milk',
+      '',
+      '   ',
+      'javascript:alert(1)',
+      'https://example.com/\u0085',
+      'https://example.com/\u0007',
+      'https://example.com\nhttps://example.org',
       'example.com',
       'www.example.com/page',
       'http://',

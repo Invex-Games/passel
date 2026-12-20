@@ -17,7 +17,9 @@ sealed class Outgoing {
   /// - **A note** otherwise, with the text exactly as typed: two URLs, a URL with words around it,
   ///   or a URL the API would refuse as a link.
   factory Outgoing.fromText(String text) {
-    final trimmed = text.trim();
+    // JavaScript's trim, as the web app's: Dart's own also takes U+0085, a control character the
+    // rule refuses instead
+    final trimmed = text.replaceAll(_ends, '');
     return isSendableUrl(trimmed) ? OutgoingLink(trimmed) : OutgoingNote(text);
   }
 
@@ -66,6 +68,8 @@ final class OutgoingLink extends Outgoing {
 /// The API's longest URL (`SendItemValidation.MaxUrlLength`), in UTF-16 code units, which is what
 /// Dart's [String.length] counts too.
 const maxUrlLength = 2048;
+
+final _ends = RegExp(r'^\s+|\s+$');
 
 final _scheme = RegExp(r'^https?://', caseSensitive: false);
 

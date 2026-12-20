@@ -46,7 +46,7 @@ The send sheet sends a **link** when its text, trimmed, is one absolute `http` o
 
 Passel is in Android's share sheet for plain text (`ACTION_SEND` of `text/plain`), so sharing a page from Chrome, or text from any app, opens the send sheet with the text in it, for the user to send. Files aren't offered, because the API has no file kind yet.
 
-- **The platform side:** `MainActivity` keeps the shared text until Dart takes it, over the `link.passel.app/share` channel, so a share that starts the app waits for the feed. A share while the app runs arrives through `onNewIntent`, and the activity tells Dart there is one to take.
+- **The platform side:** `MainActivity` keeps the shared text until Dart takes it, over the `link.passel.app/share` channel, so a share that starts the app waits for the feed. The activity is `singleTask`, so a share while the app runs goes to the running activity, through `onNewIntent`, rather than starting a second copy in the sharing app's task, and the activity tells Dart there is one to take. Back after sending returns to the app that shared.
 - **Read once:** an activity restored from saved state, or opened again from recents, doesn't share its text a second time.
 - **The newest share wins:** a share while the sheet is open replaces it, as if the sheet had been dismissed.
 
