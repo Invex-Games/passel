@@ -81,6 +81,11 @@ stop_docker() {
         kill -0 "$pid" 2>/dev/null || break
         sleep 0.5
     done
+    # A dockerd still running would leave /var/lib/docker half written in the snapshot: fail, and keep its files
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "dockerd ($pid) did not stop in 30 seconds: see $docker_log" >&2
+        return 1
+    fi
     rm -f /var/run/docker.pid /var/run/docker.sock
 }
 
@@ -157,7 +162,8 @@ case "$mode" in
         docker_up || { start_docker && started_docker=1; } || true
         if docker_up; then
             pull_images || true
-            [ "$started_docker" -eq 1 ] && stop_docker
+            # A failed stop fails the setup script, so that no snapshot keeps a half-written /var/lib/docker
+            if [ "$started_docker" -eq 1 ]; then stop_docker; fi
         else
             echo "Docker is not running, so no images were pulled" >&2
         fi
