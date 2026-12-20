@@ -2,6 +2,7 @@ column installation.created_at timestamp with time zone not null
 column installation.expires_at timestamp with time zone not null
 column installation.id uuid not null
 column installation.last_used_at timestamp with time zone not null
+column installation.session_id uuid not null
 column installation.token_hash bytea not null
 column installation.user_id uuid not null
 column mt_doc_item.data jsonb not null
@@ -38,6 +39,7 @@ function mt_jsonb_path_to_array(text, character) returns text[]
 function mt_jsonb_remove(jsonb, text[], jsonb) returns jsonb
 function mt_jsonb_remove_key(jsonb, text[], text) returns jsonb
 function mt_safe_unaccent(use_unaccent boolean, word text) returns text
+index installation.installation_idx_session_id: CREATE UNIQUE INDEX installation_idx_session_id ON passel.installation USING btree (session_id)
 index installation.installation_idx_user_id: CREATE INDEX installation_idx_user_id ON passel.installation USING btree (user_id)
 index installation.pkey_installation_id: CREATE UNIQUE INDEX pkey_installation_id ON passel.installation USING btree (id)
 index mt_doc_item.mt_doc_item_idx_user_id: CREATE INDEX mt_doc_item_idx_user_id ON passel.mt_doc_item USING btree (user_id)

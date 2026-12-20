@@ -8,8 +8,8 @@ using Weasel.Postgresql.Tables;
 
 namespace Passel.Api.Auth;
 
-/// <summary>What a refresh token gave: its user, its installation, and the refresh token that replaces it.</summary>
-public sealed record Rotated(Guid UserId, Guid InstallationId, string RefreshToken);
+/// <summary>What a refresh token gave: its user, its installation's session id, and the refresh token that replaces it.</summary>
+public sealed record Rotated(Guid UserId, Guid SessionId, string RefreshToken);
 
 /// <summary>
 ///     Installations and their refresh tokens (decision 0017): one refresh token per installation, rotated on every
@@ -20,8 +20,13 @@ public sealed record Rotated(Guid UserId, Guid InstallationId, string RefreshTok
 ///     <para>
 ///         A refresh token is <c>&lt;installation id&gt;.&lt;secret&gt;</c>: the installation's Guid in hex, and 32 random
 ///         bytes in base64url. Only the SHA-256 of the secret is stored. Since the installation id comes only inside its
-///         own tokens, a token that names an installation but carries anything other than its current secret is taken
-///         as a reused one.
+///         own refresh tokens, a token that names an installation but carries anything other than its current secret
+///         is taken as a reused one.
+///     </para>
+///     <para>
+///         Access tokens name the installation by a second random id, its session id, never by the installation id:
+///         an access token can be read by whoever holds it, and the installation id alone is enough to sign the
+///         installation out.
 ///     </para>
 ///     <para>
 ///         A plain table rather than a Marten document, so that rotating is one conditional <c>UPDATE</c>: two refreshes
@@ -46,22 +51,28 @@ public sealed partial class Installations(
     {
         var table = new Table(new PostgresqlObjectName(PasselStore.SchemaName, TableName, SchemaUtils.IdentifierUsage.General));
         table.AddColumn<Guid>("id").AsPrimaryKey();
+        table.AddColumn<Guid>("session_id").NotNull();
         table.AddColumn<Guid>("user_id").NotNull();
         table.AddColumn("token_hash", "bytea").NotNull();
         table.AddColumn("created_at", "timestamp with time zone").NotNull();
         table.AddColumn("last_used_at", "timestamp with time zone").NotNull();
         table.AddColumn("expires_at", "timestamp with time zone").NotNull();
+        table.Indexes.Add(new IndexDefinition($"{TableName}_idx_session_id") { Columns = ["session_id"], IsUnique = true });
         table.Indexes.Add(new IndexDefinition($"{TableName}_idx_user_id") { Columns = ["user_id"] });
 
         return table;
     }
 
-    /// <summary>A new installation for the user, and its first refresh token. Drops the user's expired ones.</summary>
-    public async Task<(Guid InstallationId, string RefreshToken)> Create(Guid userId, CancellationToken cancellationToken)
+    /// <summary>
+    ///     A new installation for the user: its session id, for access tokens, and its first refresh token. Drops the
+    ///     user's expired ones.
+    /// </summary>
+    public async Task<(Guid SessionId, string RefreshToken)> Create(Guid userId, CancellationToken cancellationToken)
     {
         // Random, not version 7: the id is half the refresh token and alone enough to sign the installation out, so
         // it mustn't be guessable from a neighbour's
         var id = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
         var createdAt = time.GetUtcNow();
         var (token, hash) = NewToken(id);
 
@@ -71,12 +82,12 @@ public sealed partial class Installations(
             userId, createdAt));
 
         batch.BatchCommands.Add(Command(
-            $"insert into {Table} (id, user_id, token_hash, created_at, last_used_at, expires_at) values ($1, $2, $3, $4, $4, $5)",
-            id, userId, hash, createdAt, createdAt + lifetime));
+            $"insert into {Table} (id, session_id, user_id, token_hash, created_at, last_used_at, expires_at) values ($1, $2, $3, $4, $5, $5, $6)",
+            id, sessionId, userId, hash, createdAt, createdAt + lifetime));
 
         await batch.ExecuteNonQueryAsync(cancellationToken);
 
-        return (id, token);
+        return (sessionId, token);
     }
 
     /// <summary>
@@ -95,13 +106,15 @@ public sealed partial class Installations(
                          $"""
                           update {Table} set token_hash = $3, last_used_at = $4, expires_at = $5
                           where id = $1 and token_hash = $2 and expires_at > $4
-                          returning user_id
+                          returning user_id, session_id
                           """))
         {
             AddParameters(rotate.Parameters, id, presented, hash, now, now + lifetime);
 
-            if (await rotate.ExecuteScalarAsync(cancellationToken) is Guid userId)
-                return new(userId, id, token);
+            await using var reader = await rotate.ExecuteReaderAsync(cancellationToken);
+
+            if (await reader.ReadAsync(cancellationToken))
+                return new(reader.GetGuid(0), reader.GetGuid(1), token);
         }
 
         // Not the current token, or expired: either way this installation is done
@@ -134,13 +147,13 @@ public sealed partial class Installations(
         await delete.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    /// <summary>Whether the installation still exists, for this user, and hasn't expired.</summary>
-    public async Task<bool> IsActive(Guid installationId, Guid userId, CancellationToken cancellationToken)
+    /// <summary>Whether the installation with this session id still exists, for this user, and hasn't expired.</summary>
+    public async Task<bool> IsActive(Guid sessionId, Guid userId, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand(
-            $"select exists (select from {Table} where id = $1 and user_id = $2 and expires_at > $3)");
+            $"select exists (select from {Table} where session_id = $1 and user_id = $2 and expires_at > $3)");
 
-        AddParameters(command.Parameters, installationId, userId, time.GetUtcNow());
+        AddParameters(command.Parameters, sessionId, userId, time.GetUtcNow());
 
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }

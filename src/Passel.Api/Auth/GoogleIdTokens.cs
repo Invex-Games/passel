@@ -13,7 +13,8 @@ public sealed record GoogleIdentity(string Issuer, string Subject, string? Name)
 ///     document and cached (and fetched again when a token names a key not seen yet), the issuer, the audience (one of
 ///     the configured client ids), the expiry, and the nonce the client gave Google.
 /// </summary>
-public sealed partial class GoogleIdTokens
+/// <remarks>Owns its HttpClient, which the container disposes with it at shutdown.</remarks>
+public sealed partial class GoogleIdTokens : IDisposable
 {
     /// <summary>The longest subject kept: Google's are 21 digits, and OpenID Connect allows 255 ASCII characters.</summary>
     private const int MaxSubjectLength = 255;
@@ -21,12 +22,14 @@ public sealed partial class GoogleIdTokens
     private static readonly JsonWebTokenHandler Handler = new() { MapInboundClaims = false };
 
     private readonly ConfigurationManager<OpenIdConnectConfiguration> _keys;
+    private readonly HttpClient _http;
     private readonly ILogger<GoogleIdTokens> _logger;
     private readonly TokenValidationParameters _parameters;
 
     public GoogleIdTokens(GoogleOptions options, HttpClient http, bool allowHttp,
         ILogger<GoogleIdTokens> logger)
     {
+        _http = http;
         _logger = logger;
 
         // An empty list would make the audience check meaningless, so it is refused here as well as at startup
@@ -49,6 +52,8 @@ public sealed partial class GoogleIdTokens
             ClockSkew = TimeSpan.FromMinutes(1),
         };
     }
+
+    public void Dispose() => _http.Dispose();
 
     /// <summary>The identity the token proves, or null when it is refused.</summary>
     /// <remarks>

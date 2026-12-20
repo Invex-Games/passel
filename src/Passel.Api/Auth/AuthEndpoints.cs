@@ -77,9 +77,9 @@ public static class AuthEndpoints
             return Refused("Google sign-in was refused.");
 
         var user = await users.FindOrCreateSignedInUser(identity, cancellationToken);
-        var (installationId, refreshToken) = await installations.Create(user.Id, cancellationToken);
+        var (sessionId, refreshToken) = await installations.Create(user.Id, cancellationToken);
 
-        return Tokens(user, installationId, refreshToken, accessTokens, ids);
+        return Tokens(user, sessionId, refreshToken, accessTokens, ids);
     }
 
     private static async Task<IResult> Refresh(
@@ -107,7 +107,7 @@ public static class AuthEndpoints
         if (await users.Find(rotated.UserId, cancellationToken) is not { } user)
             return Refused("The account no longer exists.");
 
-        return Tokens(user, rotated.InstallationId, rotated.RefreshToken, accessTokens, ids);
+        return Tokens(user, rotated.SessionId, rotated.RefreshToken, accessTokens, ids);
     }
 
     private static async Task<IResult> SignOut(
@@ -126,12 +126,12 @@ public static class AuthEndpoints
         return TypedResults.NoContent();
     }
 
-    private static IResult Tokens(UserDocument user, Guid installationId, string refreshToken,
+    private static IResult Tokens(UserDocument user, Guid sessionId, string refreshToken,
         AccessTokens accessTokens, PublicIds ids)
     {
         var publicId = ids.Encode(user.Id);
 
-        return TypedResults.Ok(new TokenResponse(accessTokens.Issue(publicId, installationId),
+        return TypedResults.Ok(new TokenResponse(accessTokens.Issue(publicId, sessionId),
             (int)accessTokens.Lifetime.TotalSeconds,
             refreshToken,
             new(publicId, user.Name)));

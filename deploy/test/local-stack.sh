@@ -113,6 +113,11 @@ if [[ ! -f $root/.env ]]; then
     } >"$root/.env"
 fi
 
+# A .env from before the signing key keeps its passwords and alphabet, and gains a key
+if ! grep -q '^PASSEL_AUTH_SIGNING_KEY=' "$root/.env"; then
+    echo "PASSEL_AUTH_SIGNING_KEY=$(openssl rand -base64 48)" >>"$root/.env"
+fi
+
 # --- The network and Caddy -----------------------------------------------------------------------------------------
 
 docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network" >/dev/null

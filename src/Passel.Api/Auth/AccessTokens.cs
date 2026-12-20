@@ -16,8 +16,11 @@ public sealed class AccessTokens(SymmetricSecurityKey key, TimeSpan lifetime, Ti
 
     public const string Audience = "passel-api";
 
-    /// <summary>The claim that names the installation.</summary>
-    public const string InstallationClaim = "sid";
+    /// <summary>
+    ///     The claim that names the installation, by its session id: never by its installation id, which is half its
+    ///     refresh tokens and enough to sign it out.
+    /// </summary>
+    public const string SessionClaim = "sid";
 
     public const string Algorithm = SecurityAlgorithms.HmacSha256;
 
@@ -28,7 +31,7 @@ public sealed class AccessTokens(SymmetricSecurityKey key, TimeSpan lifetime, Ti
     public TimeSpan Lifetime => lifetime;
 
     /// <summary>A new access token for the user with this public id, from this installation.</summary>
-    public string Issue(string publicUserId, Guid installationId)
+    public string Issue(string publicUserId, Guid sessionId)
     {
         var now = time.GetUtcNow().UtcDateTime;
 
@@ -38,7 +41,7 @@ public sealed class AccessTokens(SymmetricSecurityKey key, TimeSpan lifetime, Ti
             Audience = Audience,
             Subject = new ClaimsIdentity([
                 new(JwtRegisteredClaimNames.Sub, publicUserId),
-                new(InstallationClaim, installationId.ToString("N")),
+                new(SessionClaim, sessionId.ToString("N")),
             ]),
             IssuedAt = now,
             NotBefore = now,

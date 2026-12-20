@@ -41,8 +41,8 @@ public sealed class AuthTests(ApiFixture fixture)
         Assert.Equal("Test User", body.GetProperty("name").GetString());
 
         // An existing endpoint, end to end: send, then read the feed
-        using var sent = await bearer.PostAsync("/api/items",
-            new StringContent(Fixtures.Text("send/note.json"), System.Text.Encoding.UTF8, "application/json"), Ct);
+        using var note = new StringContent(Fixtures.Text("send/note.json"), System.Text.Encoding.UTF8, "application/json");
+        using var sent = await bearer.PostAsync("/api/items", note, Ct);
 
         Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
 
@@ -125,8 +125,8 @@ public sealed class AuthTests(ApiFixture fixture)
     public async Task A_sign_in_missing_a_field_gets_400(string body, string keys)
     {
         using var anonymous = fixture.Api.CreateClient(null);
-        using var response = await anonymous.PostAsync("/api/auth/google",
-            new StringContent(body, System.Text.Encoding.UTF8, "application/json"), Ct);
+        using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using var response = await anonymous.PostAsync("/api/auth/google", content, Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
@@ -143,13 +143,15 @@ public sealed class AuthTests(ApiFixture fixture)
         using var anonymous = fixture.Api.CreateClient(null);
         var large = $"{{ \"idToken\": \"{new string('a', 17 * 1024)}\", \"nonce\": \"n\" }}";
 
-        using var tooLarge = await anonymous.PostAsync(path,
-            new StringContent(large, System.Text.Encoding.UTF8, "application/json"), Ct);
+        using var largeContent = new StringContent(large, System.Text.Encoding.UTF8, "application/json");
+        using var tooLarge = await anonymous.PostAsync(path, largeContent, Ct);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
 
-        using var notJson = await anonymous.PostAsync(path,
-            new StringContent("refreshToken=x", System.Text.Encoding.UTF8, "application/x-www-form-urlencoded"), Ct);
+        using var formContent = new StringContent("refreshToken=x", System.Text.Encoding.UTF8,
+            "application/x-www-form-urlencoded");
+
+        using var notJson = await anonymous.PostAsync(path, formContent, Ct);
 
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, notJson.StatusCode);
     }
@@ -223,6 +225,28 @@ public sealed class AuthTests(ApiFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task An_access_token_names_nothing_that_can_sign_its_installation_out()
+    {
+        using var anonymous = fixture.Api.CreateClient(null);
+        var tokens = await (await SignIn(anonymous, FakeGoogle.NewSubject())).ReadJson();
+
+        // Anyone holding the access token can read its claims, so a refresh token made from its sid must do nothing
+        var sid = new JsonWebToken(tokens.GetProperty("accessToken").GetString()).GetPayloadValue<string>("sid");
+        Assert.DoesNotContain(sid, tokens.GetProperty("refreshToken").GetString()!);
+        var made = $"{sid}.{new string('A', 43)}";
+
+        using var refreshed = await anonymous.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = made }, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, refreshed.StatusCode);
+
+        using var signedOut = await anonymous.PostAsJsonAsync("/api/auth/sign-out", new { refreshToken = made }, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, signedOut.StatusCode);
+
+        using var bearer = fixture.Api.CreateBearerClient(tokens.GetProperty("accessToken").GetString()!);
+        Assert.Equal(HttpStatusCode.OK, (await bearer.GetAsync("/api/me", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Refresh(anonymous, tokens)).StatusCode);
+    }
+
     [Theory]
     [InlineData("nonsense")]
     [InlineData("00000000000000000000000000000000.EXAMPLE-refresh-token-NOT-REAL-000000000000")]
@@ -277,7 +301,7 @@ public sealed class AuthTests(ApiFixture fixture)
     {
         var services = fixture.Api.Services;
         var userId = Guid.CreateVersion7();
-        var (installation, _) = await services.GetRequiredService<Installations>().Create(userId, Ct);
+        var (sessionId, _) = await services.GetRequiredService<Installations>().Create(userId, Ct);
         var publicId = services.GetRequiredService<PublicIds>().Encode(userId);
 
         var key = kind == "forged" ? AccessTokens.RandomKey() : services.GetRequiredService<AccessTokens>().Key;
@@ -289,7 +313,7 @@ public sealed class AuthTests(ApiFixture fixture)
             {
                 Issuer = AccessTokens.Issuer,
                 Audience = kind == "other-audience" ? "someone-else" : AccessTokens.Audience,
-                Claims = new Dictionary<string, object> { ["sub"] = publicId, ["sid"] = installation.ToString("N") },
+                Claims = new Dictionary<string, object> { ["sub"] = publicId, ["sid"] = sessionId.ToString("N") },
                 IssuedAt = now.AddHours(-1),
                 NotBefore = now.AddHours(-1),
                 Expires = kind == "expired" ? now.AddSeconds(-1) : now.AddMinutes(10),
@@ -337,9 +361,9 @@ public sealed class AuthTests(ApiFixture fixture)
         var user = await services.GetRequiredService<Passel.Api.Users.UserAccounts>()
             .FindOrCreateSignedInUser(new(FakeGoogle.Issuer, FakeGoogle.NewSubject(), "Prod User"), Ct);
 
-        var (installation, _) = await services.GetRequiredService<Installations>().Create(user.Id, Ct);
+        var (sessionId, _) = await services.GetRequiredService<Installations>().Create(user.Id, Ct);
         var accessToken = services.GetRequiredService<AccessTokens>()
-            .Issue(services.GetRequiredService<PublicIds>().Encode(user.Id), installation);
+            .Issue(services.GetRequiredService<PublicIds>().Encode(user.Id), sessionId);
 
         using var bearer = production.CreateBearerClient(accessToken);
         Assert.Equal(HttpStatusCode.OK, (await bearer.GetAsync("/api/me", Ct)).StatusCode);
