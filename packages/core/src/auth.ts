@@ -191,6 +191,8 @@ export class AuthSession implements Credentials {
     #loaded: Promise<void> | null = null;
     #refreshing: Promise<string | null> | null = null;
     #unwatch: (() => void) | null = null;
+    /** Bumped by every change of the session in memory, so a reload that read storage before it doesn't undo it. */
+    #generation = 0;
 
     constructor(options: AuthSessionOptions) {
         this.#baseUrl = options.baseUrl ?? '';
@@ -342,14 +344,19 @@ export class AuthSession implements Credentials {
         return bearer(session);
     }
 
+    /**
+     * Reads storage into memory. Reads can finish out of order, and a sign-in, refresh or sign-out can land while
+     * one is in flight, so only a read that nothing has overtaken is applied; the newer change stands.
+     */
     async #reload(): Promise<void> {
+        const generation = ++this.#generation;
         let session: StoredSession | null = null;
         try {
             session = await this.#storage.load();
         } catch {
             session = null;
         }
-        this.#set(session);
+        if (generation === this.#generation) this.#set(session);
     }
 
     async #signOutToken(refreshToken: string): Promise<void> {
@@ -416,6 +423,7 @@ export class AuthSession implements Credentials {
     }
 
     #set(session: StoredSession | null): void {
+        this.#generation++;
         this.#session = session;
         if (session) {
             const header = bearer(session);

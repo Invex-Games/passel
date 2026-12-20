@@ -381,6 +381,27 @@ describe('AuthSession', () => {
         expect(tabB.state.status).toBe('signed-out');
     });
 
+    it('lets no stale storage read undo a newer session', async () => {
+        const { session, signIn, storage } = setup();
+        const auth = session();
+        await auth.start();
+        // The first read after a change is slow and sees no session; the second, and a sign-in, are newer.
+        const load = storage.load.bind(storage);
+        let slow: (() => void) | null = null;
+        storage.load = () => {
+            if (slow === null) {
+                const stale = Promise.resolve(null);
+                return new Promise((resolve) => (slow = () => resolve(stale)));
+            }
+            return load();
+        };
+        storage.notify();
+        await signIn(auth);
+        slow!();
+        await settle();
+        expect(auth.state.status).toBe('signed-in');
+    });
+
     it('signs out an earlier installation when it signs in over it', async () => {
         const { fake, session, signIn } = setup();
         const auth = session();
