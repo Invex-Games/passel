@@ -197,7 +197,10 @@ final class FeedController extends Notifier<FeedState> {
 
       return item;
     } on ApiException catch (e) {
-      if (e.isUnauthorized) _signedOut();
+      // A send from an earlier session, failing after a new one began, leaves the new one alone
+      if (e.isUnauthorized && !_disposed && generation == _generation) {
+        _signedOut();
+      }
       rethrow;
     } on Object catch (e) {
       throw ApiException.network('$e');

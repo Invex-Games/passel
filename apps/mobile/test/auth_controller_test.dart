@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -269,7 +270,7 @@ void main() {
 
       final first = auth().authorization();
       final second = auth().authorization();
-      final third = auth().renew('Bearer access-0');
+      final third = auth().authorization();
       await settle();
 
       expect(api.refreshes, hasLength(1));
@@ -290,9 +291,34 @@ void main() {
       api.refreshes.single.succeed(tokens(1));
       await first;
 
-      // A request sent with access-0 comes back 401 after the refresh
-      expect(await auth().renew('Bearer access-0'), 'Bearer access-1');
-      expect(api.refreshes, hasLength(1));
+      final renewed = auth().renew('Bearer access-1');
+      await settle();
+      api.refreshes.last.succeed(tokens(2));
+      await renewed;
+
+      // Another request sent with access-1 comes back 401 after that refresh
+      expect(await auth().renew('Bearer access-1'), 'Bearer access-2');
+      expect(api.refreshes, hasLength(2));
+    });
+
+    test('a 401 for a token from before a sign-out is not retried as the next session', () async {
+      await start();
+
+      var signingIn = auth().signIn();
+      await settle();
+      api.signIns.last.succeed(tokens(1));
+      await signingIn;
+      expect(await auth().authorization(), 'Bearer access-1');
+
+      await auth().signOut();
+      signingIn = auth().signIn();
+      await settle();
+      api.signIns.last.succeed(tokens(2));
+      await signingIn;
+
+      // The first account's request comes back 401 now
+      expect(await auth().renew('Bearer access-1'), isNull);
+      expect(api.refreshes, isEmpty);
     });
 
     test(
@@ -429,6 +455,48 @@ void main() {
         await expectLater(auth().authorization(), throwsA(isA<ApiException>()));
       },
     );
+
+    test('a refresh stored across a sign-out and a new sign-in leaves the new session stored', () async {
+      api = FakeAuthApi();
+      google = FakeGoogle();
+      final gated = GatedTokenStore(stored);
+      clock = FakeClock();
+      container = ProviderContainer(
+        overrides: [
+          signInModeProvider.overrideWithValue(SignInMode.google),
+          authApiProvider.overrideWithValue(api),
+          tokenStoreProvider.overrideWithValue(gated),
+          googleIdTokensProvider.overrideWithValue(google),
+          monotonicClockProvider.overrideWithValue(clock.call),
+          secureRandomProvider.overrideWithValue(Random(1)),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(authProvider, (_, _) {});
+      await settle();
+
+      final authorization = auth().authorization().catchError((Object _) => '');
+      await settle();
+      gated.gate = Completer<void>();
+      api.refreshes.single.succeed(tokens(1));
+      await settle();
+
+      // The refresh's write is held; sign out and in again meanwhile
+      final signingOut = auth().signOut();
+      final signingIn = auth().signIn();
+      await settle();
+      api.signIns.single.succeed(tokens(2));
+      await settle();
+
+      gated.gate!.complete();
+      await signingOut;
+      await signingIn;
+      await authorization;
+      await settle();
+
+      expect(gated.session?.refreshToken, 'refresh-2');
+      expect(state(), isA<AuthSignedIn>());
+    });
 
     test(
       'a refresh that answers after signing out is dropped and signed out too',

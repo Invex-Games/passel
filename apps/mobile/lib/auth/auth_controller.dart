@@ -47,6 +47,11 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
   Duration _accessExpiresAt = Duration.zero;
   Future<String?>? _refreshing;
 
+  // The access tokens this session was given, newest last, so a 401 for a token from before a
+  // sign-out isn't retried with the next session's
+  final List<String> _sessionTokens = [];
+  static const _sessionTokensKept = 8;
+
   // The store's reads and writes, one at a time in the order they were asked for, so a sign-out's
   // clear can't land after the next sign-in's write
   Future<void> _storeQueue = Future.value();
@@ -221,6 +226,12 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
   Future<String?> renew(String rejected) async {
     if (_mode == SignInMode.dev) return null;
 
+    // A request from an earlier session, signed out since: never retried as this one's
+    final rejectedToken = rejected.startsWith('Bearer ')
+        ? rejected.substring('Bearer '.length)
+        : rejected;
+    if (!_sessionTokens.contains(rejectedToken)) return null;
+
     // Another request already replaced the access token that was refused
     if (_accessToken case final token?
         when _fresh && 'Bearer $token' != rejected) {
@@ -291,7 +302,8 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
     }
 
     if (epoch != _epoch) {
-      await _clearStore();
+      // The sign-out's clear was queued after this write, so the store is left to it: a clear here
+      // could land after the next sign-in's write
       unawaited(_forgetOnServer(tokens.refreshToken));
       return null;
     }
@@ -310,6 +322,8 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
     _refreshToken = tokens.refreshToken;
     _accessToken = tokens.accessToken;
     _accessExpiresAt = _now() + tokens.expiresIn;
+    _sessionTokens.add(tokens.accessToken);
+    if (_sessionTokens.length > _sessionTokensKept) _sessionTokens.removeAt(0);
   }
 
   void _clear() {
@@ -318,6 +332,7 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
     _accessToken = null;
     _accessExpiresAt = Duration.zero;
     _refreshing = null;
+    _sessionTokens.clear();
   }
 
   Future<void> _forgetOnServer(String refreshToken) =>

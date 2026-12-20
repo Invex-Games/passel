@@ -56,6 +56,14 @@ class _Home extends ConsumerWidget {
     // Held from the start, so a share that starts the app waits through signing in
     ref.watch(shareInboxProvider);
 
+    // The send sheet and any other route over the feed belong to its session: a sign-out, or a new
+    // sign-in, closes them, so nothing is sent from a session that has ended
+    ref.listen(sessionProvider, (previous, next) {
+      if (previous != next) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    });
+
     return switch (ref.watch(authProvider)) {
       AuthStarting() => const StartingScreen(),
       AuthSignedOut() || AuthSigningIn() => const SignInScreen(),

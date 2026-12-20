@@ -200,6 +200,42 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets(
+    'signing out closes the send sheet, and a late send leaves the next session alone',
+    (tester) async {
+      await pumpApp(tester, session: stored);
+
+      await tester.tap(find.text('Send'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'From the first account');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+      expect(api.sendRequests, hasLength(1));
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PasselApp)),
+      );
+      await container.read(authProvider.notifier).signOut();
+      await settle(tester);
+
+      expect(find.text('Send a note'), findsNothing);
+      expect(find.text('Sign in with Google'), findsOneWidget);
+
+      await signIn(tester);
+      expect(api.streams, hasLength(2));
+
+      // The first account's send fails now
+      api.sendRequests.single.fail(unauthorized);
+      await settle(tester);
+
+      expect(api.streams.last.isCancelled, isFalse);
+      expect(find.text('Signed out'), findsNothing);
+
+      await unmount(tester);
+    },
+  );
+
   testWidgets('the development scheme has no sign-in and no sign-out', (
     tester,
   ) async {

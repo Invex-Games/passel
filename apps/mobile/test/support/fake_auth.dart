@@ -129,3 +129,23 @@ String tokensJson(PasselTokens t) => jsonEncode({
   'refreshToken': t.refreshToken,
   'user': t.user.toJson(),
 });
+
+/// A store whose writes wait for [gate], when it is set, as a slow Keystore would.
+final class GatedTokenStore implements TokenStore {
+  GatedTokenStore([this.session]);
+
+  StoredSession? session;
+  Completer<void>? gate;
+
+  @override
+  Future<StoredSession?> read() async => session;
+
+  @override
+  Future<void> write(StoredSession session) async {
+    await gate?.future;
+    this.session = session;
+  }
+
+  @override
+  Future<void> clear() async => session = null;
+}

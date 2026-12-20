@@ -5,7 +5,8 @@ abstract interface class Credentials {
   Future<String> authorization();
 
   /// A new header after the API refused [rejected] with a 401, to retry the request with once; null
-  /// when there is none, and the app is signed out. Throws as [authorization] does.
+  /// when there is none: the app is signed out, or [rejected] was from a session signed out since,
+  /// whose request mustn't be retried as the next one's. Throws as [authorization] does.
   Future<String?> renew(String rejected);
 }
 
