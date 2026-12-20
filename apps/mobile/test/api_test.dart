@@ -8,6 +8,7 @@ import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/api_exception.dart';
 import 'package:passel/api/items.dart';
 import 'package:passel/api/passel_api.dart';
+import 'package:passel/auth/credentials.dart';
 
 void main() {
   group('items', () {
@@ -137,7 +138,7 @@ void main() {
           return http.Response('{"items":[],"nextCursor":"n2"}', 200);
         }),
         baseUri: base,
-        devUser: 'dev',
+        credentials: const DevCredentials('dev'),
       );
 
       final page = await api.listItems(cursor: 'n1');
@@ -159,7 +160,7 @@ void main() {
           );
         }),
         baseUri: base,
-        devUser: 'dev',
+        credentials: const DevCredentials('dev'),
       );
 
       final item = await api.send(const OutgoingNote('café'));
@@ -174,7 +175,7 @@ void main() {
       final api = HttpPasselApi(
         client: MockClient((_) async => http.Response('', 401)),
         baseUri: base,
-        devUser: 'dev',
+        credentials: const DevCredentials('dev'),
       );
 
       await expectLater(
@@ -200,7 +201,7 @@ void main() {
             return http.StreamedResponse(body.stream, 200);
           }),
           baseUri: base,
-          devUser: 'dev',
+          credentials: const DevCredentials('dev'),
         );
 
         final stream = await api.openEvents(lastEventId: 'e7');
@@ -244,7 +245,7 @@ void main() {
             return http.StreamedResponse(body.stream, 200);
           }),
           baseUri: base,
-          devUser: 'dev',
+          credentials: const DevCredentials('dev'),
           requestTimeout: const Duration(milliseconds: 20),
         );
 
@@ -269,7 +270,7 @@ void main() {
           throw http.RequestAbortedException(request.url);
         }),
         baseUri: base,
-        devUser: 'dev',
+        credentials: const DevCredentials('dev'),
         openTimeout: const Duration(milliseconds: 20),
       );
 
@@ -287,7 +288,7 @@ void main() {
               http.StreamedResponse(Stream.value(utf8.encode('')), 401),
         ),
         baseUri: base,
-        devUser: 'dev',
+        credentials: const DevCredentials('dev'),
       );
 
       await expectLater(

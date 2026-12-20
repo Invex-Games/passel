@@ -2,7 +2,7 @@
 
 Passel for Android ships on the Play Store and, signed with the same release key, as an APK on each [GitHub Release](https://github.com/Invex-Games/passel/releases) ([0008](decisions/0008-android-distribution.md)). This page covers the GitHub half: installing from it, and how a release is cut.
 
-Until Google sign-in arrives, after milestone 4 ([0005](decisions/0005-sign-in-providers.md)), the app installs and opens but can't sign in to `passel.link`: the server refuses the development sign-in that the app still uses ([0016](decisions/0016-milestone-3-deploy.md)).
+The app signs in with Google ([0005](decisions/0005-sign-in-providers.md), [Signing in](../apps/mobile/README.md#signing-in)). The release build passes it the Google web client's id from the `GOOGLE_WEB_CLIENT_ID` repository variable (`--google-web-client-id`). An APK built without it opens on a "Not set up" page, and never falls back to the development sign-in, which `passel.link` refuses ([0016](decisions/0016-milestone-3-deploy.md)).
 
 ## Installing
 
@@ -36,7 +36,7 @@ Android installs an update only when it is signed with the same key as the insta
 There is nothing to tag or upload by hand. Every push to `main` (a merged pull request) runs the Build workflow, whose `PublishApk` job:
 
 1. waits, like `Deploy`, for the owner's approval in the `production` environment, which holds the keystore's secrets. Both jobs start after `PublishImages`, so both deployments can be approved in one review;
-2. builds the release APK with the version `PublishImages` gave the images, so the APK and the server it talks to share a version. It calls `https://passel.link` (`--android-api-url` changes it), where a debug build calls the emulator's host;
+2. builds the release APK with the version `PublishImages` gave the images, so the APK and the server it talks to share a version. It calls `https://passel.link` (`--android-api-url` changes it), where a debug build calls the emulator's host, and signs in with the Google web client id from the `GOOGLE_WEB_CLIENT_ID` repository variable;
 3. checks it with `apksigner verify`, and fails unless it is signed by the release key above. The job's log prints the certificate's SHA-1 and SHA-256, to check against the Android OAuth client;
 4. creates the release `v<version>` on the commit, as a pre-release when the version has a pre-release label, with `passel-<version>.apk` attached.
 
@@ -68,7 +68,7 @@ dotnet user-secrets set android-keystore-password "<the keystore's password>" --
 Then build it, with the release key's alias and the version, since GitVersion can't read a worktree:
 
 ```
-dotnet atom BuildMobileRelease --android-key-alias passel-release --image-version <version>
+dotnet atom BuildMobileRelease --android-key-alias passel-release --google-web-client-id <the web client id> --image-version <version>
 ```
 
-It writes `apps/mobile/build/app/outputs/flutter-apk/passel-<version>.apk`, verified as CI's is. The keystore is decoded to a temporary file outside the repository for the build and deleted after it.
+The web client id is in [0014](decisions/0014-owner-only-steps.md); without it the APK can't sign in. It writes `apps/mobile/build/app/outputs/flutter-apk/passel-<version>.apk`, verified as CI's is. The keystore is decoded to a temporary file outside the repository for the build and deleted after it.

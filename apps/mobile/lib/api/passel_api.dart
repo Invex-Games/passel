@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../auth/credentials.dart';
 import 'api_exception.dart';
+import 'http_send.dart';
 import 'items.dart';
 import 'outgoing.dart';
 
@@ -22,17 +24,19 @@ abstract interface class PasselApi {
   Future<Stream<List<int>>> openEvents({String? lastEventId});
 }
 
-/// The API over HTTP, with the development scheme's `Authorization: Dev <user>`.
+/// The API over HTTP, with the `Authorization` header from [Credentials]. A request the API answers
+/// with 401 is sent once more with [Credentials.renew]'s header, when there is one, so the callers see
+/// a 401 only once the app is signed out. A 401 means the API did nothing, so a send is safe to retry.
 final class HttpPasselApi implements PasselApi {
   HttpPasselApi({
     required http.Client client,
     required Uri baseUri,
-    required String devUser,
+    required Credentials credentials,
     this.openTimeout = const Duration(seconds: 45),
     this.requestTimeout = const Duration(seconds: 30),
   }) : _client = client,
        _baseUri = baseUri,
-       _authorization = 'Dev $devUser';
+       _credentials = credentials;
 
   /// How long the event stream may take to answer. The request is aborted after it, so a server
   /// that accepts the connection but never answers doesn't leave it open.
@@ -44,17 +48,12 @@ final class HttpPasselApi implements PasselApi {
 
   final http.Client _client;
   final Uri _baseUri;
-  final String _authorization;
+  final Credentials _credentials;
 
-  Uri _uri(String path, [Map<String, String>? query]) => _baseUri.replace(
-    path: '${_baseUri.path.replaceAll(RegExp(r'/+$'), '')}$path',
-    queryParameters: query,
-  );
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      apiUri(_baseUri, path, query);
 
-  Map<String, String> get _headers => {
-    'Authorization': _authorization,
-    'Accept': 'application/json',
-  };
+  static const _headers = {'Accept': 'application/json'};
 
   @override
   Future<ItemPage> listItems({String? cursor}) async {
@@ -84,6 +83,24 @@ final class HttpPasselApi implements PasselApi {
 
   @override
   Future<Stream<List<int>>> openEvents({String? lastEventId}) async {
+    final authorization = await _credentials.authorization();
+
+    try {
+      return await _openOnce(authorization, lastEventId);
+    } on ApiException catch (e) {
+      if (!e.isUnauthorized) rethrow;
+
+      final renewed = await _credentials.renew(authorization);
+      if (renewed == null) rethrow;
+
+      return _openOnce(renewed, lastEventId);
+    }
+  }
+
+  Future<Stream<List<int>>> _openOnce(
+    String authorization,
+    String? lastEventId,
+  ) async {
     final abort = Completer<void>();
     final request =
         http.AbortableRequest(
@@ -92,7 +109,7 @@ final class HttpPasselApi implements PasselApi {
             abortTrigger: abort.future,
           )
           ..headers.addAll({
-            'Authorization': _authorization,
+            'Authorization': authorization,
             'Accept': 'text/event-stream',
             'Cache-Control': 'no-store',
             if (lastEventId != null && lastEventId.isNotEmpty)
@@ -159,36 +176,29 @@ final class HttpPasselApi implements PasselApi {
     return controller.stream;
   }
 
-  /// Sends a request and reads its whole body, aborting it after [requestTimeout].
+  /// Sends a request with the credentials, and once more with renewed ones after a 401, reading its
+  /// whole body. Each attempt is aborted after [requestTimeout].
   Future<http.Response> _send(
     String method,
     Uri uri,
     Map<String, String> headers, {
     String? body,
   }) async {
-    final abort = Completer<void>();
-    var timedOut = false;
-    final deadline = Timer(requestTimeout, () {
-      timedOut = true;
-      if (!abort.isCompleted) abort.complete();
-    });
-
-    final request = http.AbortableRequest(
+    Future<http.Response> attempt(String authorization) => sendRequest(
+      _client,
       method,
       uri,
-      abortTrigger: abort.future,
-    )..headers.addAll(headers);
-    if (body != null) request.body = body;
+      {...headers, 'Authorization': authorization},
+      body: body,
+      timeout: requestTimeout,
+    );
 
-    try {
-      return await http.Response.fromStream(await _client.send(request));
-    } on http.ClientException catch (e) {
-      throw ApiException.network(
-        timedOut ? 'Passel did not answer in time' : e.message,
-      );
-    } finally {
-      deadline.cancel();
-    }
+    final authorization = await _credentials.authorization();
+    final response = await attempt(authorization);
+    if (response.statusCode != 401) return response;
+
+    final renewed = await _credentials.renew(authorization);
+    return renewed == null ? response : attempt(renewed);
   }
 
   static T _decode<T>(http.Response response, T Function(Object? json) read) {

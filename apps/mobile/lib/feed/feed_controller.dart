@@ -22,7 +22,11 @@ import 'feed_state.dart';
 /// - Items are upserted by id and never sorted; new ones go on top.
 /// - It reconnects after the `retry:` delay plus up to 50% jitter, doubling after each failed
 ///   attempt up to 60 seconds, sends `Last-Event-ID`, treats 45 seconds without a byte as a dead
-///   stream, and stops on a 401.
+///   stream, and stops on a 401. The API client has already refreshed the access token and retried
+///   once by then, so a 401 here means signed out. A stream closed because its access token expired
+///   is a normal close: the next attempt asks for a fresh token.
+/// - It belongs to one session: signing out or in again builds a new feed, and the old one's stream
+///   is cancelled, since the server doesn't close it on sign-out.
 final class FeedController extends Notifier<FeedState> {
   /// A stream that sends no bytes for this long is dead.
   static const silenceLimit = Duration(seconds: 45);
@@ -70,9 +74,29 @@ final class FeedController extends Notifier<FeedState> {
 
   @override
   FeedState build() {
+    final session = ref.watch(sessionProvider);
+    // A rebuild for a new session may reuse this notifier, after _dispose has run: everything starts
+    // again, and the counters only move on, so a late callback from before stays stale
+    _disposed = false;
+    _subscription = null;
+    _retry = defaultRetry;
+    _failedAttempts = 0;
+    _lastEventId = '';
+    _generation++;
+    _resyncing = false;
+    _held = [];
+    _deletedWhileInFlight.clear();
+
     _api = ref.read(passelApiProvider);
     _random = ref.read(randomProvider);
     ref.onDispose(_dispose);
+
+    if (session == null) {
+      // Nothing to do without a session: every method stops on _disposed
+      _disposed = true;
+      return const FeedState(stream: StreamStatus.signedOut);
+    }
+
     scheduleMicrotask(_connect);
 
     return const FeedState();
@@ -173,7 +197,10 @@ final class FeedController extends Notifier<FeedState> {
 
       return item;
     } on ApiException catch (e) {
-      if (e.isUnauthorized) _signedOut();
+      // A send from an earlier session, failing after a new one began, leaves the new one alone
+      if (e.isUnauthorized && !_disposed && generation == _generation) {
+        _signedOut();
+      }
       rethrow;
     } on Object catch (e) {
       throw ApiException.network('$e');

@@ -45,6 +45,10 @@ internal interface IAndroidRelease : IMobileApp, IImages
     [ParamDefinition("android-api-url", "The API's origin that the release APK calls")]
     string AndroidApiUrl => GetParam(() => AndroidApiUrl, "https://passel.link");
 
+    [ParamDefinition("google-web-client-id",
+        "The Google web client's id (0014), which the release APK signs in with; without it the APK shows Not set up")]
+    string? GoogleWebClientId => GetParam(() => GoogleWebClientId);
+
     [ParamDefinition("publish-apk", "Whether PublishApk creates the GitHub Release; in CI only on a push to main")]
     bool PublishApkRelease => GetParam(() => PublishApkRelease, false, value => bool.TryParse(value, out var publish) && publish);
 
@@ -56,6 +60,7 @@ internal interface IAndroidRelease : IMobileApp, IImages
             .RequiresParam(nameof(AndroidKeyAlias))
             .UsesParam(nameof(AndroidReleaseKeySha1))
             .UsesParam(nameof(AndroidApiUrl))
+            .UsesParam(nameof(GoogleWebClientId))
             .UsesParam(nameof(ImageTag))
             .Executes(async cancellationToken =>
             {
@@ -75,6 +80,7 @@ internal interface IAndroidRelease : IMobileApp, IImages
             .RequiresParam(nameof(AndroidKeyAlias))
             .UsesParam(nameof(AndroidReleaseKeySha1))
             .UsesParam(nameof(AndroidApiUrl))
+            .UsesParam(nameof(GoogleWebClientId))
             .UsesParam(nameof(PublishApkRelease))
             .UsesParam(nameof(GithubToken))
             .Executes(async cancellationToken =>
@@ -153,6 +159,9 @@ internal interface IAndroidRelease : IMobileApp, IImages
             flutter.Version,
             flutter.Source);
 
+        if (string.IsNullOrWhiteSpace(GoogleWebClientId))
+            Logger.LogWarning("No google-web-client-id: the APK can't sign in, and opens on Not set up");
+
         var keystore = WriteKeystore();
 
         try
@@ -164,6 +173,10 @@ internal interface IAndroidRelease : IMobileApp, IImages
                     $"--build-number={versionCode}",
                     // The debug build's default is the emulator's host
                     $"--dart-define=PASSEL_API_URL={AndroidApiUrl}",
+                    // Google sign-in; without it the app opens on Not set up and never falls back to the Dev scheme
+                    ..(string.IsNullOrWhiteSpace(GoogleWebClientId)
+                        ? Array.Empty<string>()
+                        : [$"--dart-define=PASSEL_GOOGLE_SERVER_CLIENT_ID={GoogleWebClientId.Trim()}"]),
                 ],
                 MobileAppDirectory,
                 new()
