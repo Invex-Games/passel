@@ -206,7 +206,9 @@ export class FakePassel {
      * Google account in as the user `google:<subject>`, so its items are `items('google:<subject>')`.
      */
     static googleIdToken(subject: string, nonce: string, name = subject): string {
-        return `fake-google.${btoa(JSON.stringify({ sub: subject, nonce, name }))}`;
+        // btoa takes Latin-1 only, so the JSON's UTF-8 bytes are encoded, as a real token's are.
+        const bytes = new TextEncoder().encode(JSON.stringify({ sub: subject, nonce, name }));
+        return `fake-google.${btoa(String.fromCharCode(...bytes))}`;
     }
 
     /** Expires every access token now, and ends the streams they opened, as time passing would. */
@@ -428,7 +430,9 @@ export class FakePassel {
         let claims: { sub?: unknown; nonce?: unknown; name?: unknown };
         try {
             if (!idToken.startsWith('fake-google.')) throw new Error();
-            claims = JSON.parse(atob(idToken.slice('fake-google.'.length))) as typeof claims;
+            const binary = atob(idToken.slice('fake-google.'.length));
+            const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+            claims = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as typeof claims;
         } catch {
             return json(401, { type: 'https://tools.ietf.org/html/rfc9110#section-15.5.2', title: 'Unauthorized', status: 401 });
         }

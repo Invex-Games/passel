@@ -257,6 +257,35 @@ describe('AuthSession', () => {
         expect(fake.installations('google:bob')).toBe(1);
     });
 
+    it('never hands a late 401 another account’s refresh that is already running', async () => {
+        const { fake, session, client, signIn, storage } = setup();
+        const auth = session();
+        await signIn(auth, 'alice');
+        const alice = (await storage.load())!;
+
+        // Bob signs in, in this context, and his refresh is held in flight.
+        await auth.signOut();
+        await signIn(auth, 'bob');
+        fake.expireAccessTokens();
+        const refresh = hold(fake, isRefresh);
+        const bobRequest = client(auth).me();
+        await settle();
+        expect(refresh.held).toBe(1);
+
+        // Alice's send, made before the switch, gets its 401 now and joins the refresh that is running.
+        const late = auth.refreshAfter(`Bearer ${alice.accessToken}`);
+        refresh.release();
+        await expect(late).resolves.toBeNull();
+        await expect(bobRequest).resolves.toMatchObject({ id: expect.any(String) });
+    });
+
+    it('signs in a Google account whose name is outside Latin-1', async () => {
+        const { session } = setup();
+        const nonce = newNonce();
+        const user = await session().signInWithGoogle(FakePassel.googleIdToken('li', nonce, '李明 🙂'), nonce);
+        expect(user.name).toBe('李明 🙂');
+    });
+
     it('gives up a refresh that gets no answer, so the lock is released and sign-out still works', async () => {
         const { fake, session, client, signIn, storage } = setup();
         const auth = session(fake.fetch, { requestTimeoutMs: 20 });

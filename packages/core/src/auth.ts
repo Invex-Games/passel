@@ -276,12 +276,17 @@ export class AuthSession implements Credentials {
      * context at a time. Answers the header to use, or `null` once the sign-in is gone. Rejects with a transient
      * `ApiError` when the refresh got no answer, keeping the tokens.
      */
-    refreshAfter(rejected: string, _signal?: AbortSignal): Promise<string | null> {
+    async refreshAfter(rejected: string, _signal?: AbortSignal): Promise<string | null> {
+        // The account the rejected token belonged to, taken now: a refresh already running may be another account's.
+        const rejectedUser = this.#tokenUsers.get(rejected);
         // Not aborted by one caller's signal: other callers wait on the same refresh, and its answer must be stored.
         this.#refreshing ??= this.#lock(() => this.#refreshLocked(rejected)).finally(() => {
             this.#refreshing = null;
         });
-        return this.#refreshing;
+        const refreshed = await this.#refreshing;
+        // A request made as one account is never retried as another: its 401 stands.
+        if (refreshed !== null && rejectedUser !== undefined && this.#tokenUsers.get(refreshed) !== rejectedUser) return null;
+        return refreshed;
     }
 
     /**
