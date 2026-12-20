@@ -18,11 +18,16 @@ sealed class Outgoing {
   ///   text, because the API refuses surrounding whitespace.
   /// - **A note** otherwise, with the text exactly as typed: two URLs, a URL with words around it,
   ///   or a URL the API would refuse as a link.
-  factory Outgoing.fromText(String text) {
+  ///
+  /// A link's title is [subject], such as the page title Chrome shares with a page, by [linkTitle]'s
+  /// rule. A note has no subject, so one is ignored.
+  factory Outgoing.fromText(String text, {String? subject}) {
     // JavaScript's trim, as the web app's: Dart's own also takes U+0085, a control character the
     // rule refuses instead
     final trimmed = _trim(text);
-    return isSendableUrl(trimmed) ? OutgoingLink(trimmed) : OutgoingNote(text);
+    return isSendableUrl(trimmed)
+        ? OutgoingLink(trimmed, title: linkTitle(subject, trimmed))
+        : OutgoingNote(text);
   }
 
   /// The JSON body of the send.
@@ -48,23 +53,83 @@ final class OutgoingNote extends Outgoing {
   String toString() => 'OutgoingNote($text)';
 }
 
-/// A link, with no title: the API stores `null` for one left out.
+/// A link, with an optional title. A link with none leaves `title` out, and the API stores `null`.
 final class OutgoingLink extends Outgoing {
-  const OutgoingLink(this.url);
+  const OutgoingLink(this.url, {this.title});
 
   final String url;
 
-  @override
-  Map<String, Object?> toJson() => {'kind': 'link', 'url': url};
+  /// The title, already within the API's rules ([linkTitle]), or null for none.
+  final String? title;
 
   @override
-  bool operator ==(Object other) => other is OutgoingLink && other.url == url;
+  Map<String, Object?> toJson() => {
+    'kind': 'link',
+    'url': url,
+    'title': ?title,
+  };
 
   @override
-  int get hashCode => Object.hash('link', url);
+  bool operator ==(Object other) =>
+      other is OutgoingLink && other.url == url && other.title == title;
 
   @override
-  String toString() => 'OutgoingLink($url)';
+  int get hashCode => Object.hash('link', url, title);
+
+  @override
+  String toString() => title == null
+      ? 'OutgoingLink($url)'
+      : 'OutgoingLink($url, title: $title)';
+}
+
+/// The API's longest title (`SendItemValidation.MaxTitleLength`), in UTF-16 code units.
+const maxTitleLength = 256;
+
+// What .NET's char.IsWhiteSpace counts, which the API's string.IsNullOrWhiteSpace uses: it takes in
+// U+0085 and U+00A0, and leaves out U+FEFF. Every such character is one UTF-16 code unit
+final _apiSpace = RegExp(
+  r'^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]$',
+  unicode: true,
+);
+
+/// A link's title from what was shared with [url], such as the page title Chrome sends as the
+/// subject: the extension's rule for a tab's title (`linkTitle` in `apps/extension/src/send-targets.ts`).
+/// It drops null characters, which the API refuses, removes the whitespace around it as the API
+/// counts whitespace, and cuts it to [maxTitleLength] without splitting a surrogate pair. It is null
+/// when nothing is left, or when it is only [url] again, with or without its scheme, which is what
+/// some apps send for a page with no title; that is checked before the cut, so a long URL isn't sent
+/// cut short as the title.
+String? linkTitle(String? subject, String url) {
+  final whole = _trimApi((subject ?? '').replaceAll('\u0000', ''));
+  if (whole.isEmpty || whole == url || whole == url.replaceFirst(_scheme, '')) {
+    return null;
+  }
+
+  final cut = _trimApi(_cut(whole, maxTitleLength));
+  return cut.isEmpty ? null : cut;
+}
+
+String _trimApi(String text) {
+  bool isSpace(int i) => _apiSpace.hasMatch(text[i]);
+
+  var start = 0;
+  var end = text.length;
+  while (start < end && isSpace(start)) {
+    start++;
+  }
+  while (end > start && isSpace(end - 1)) {
+    end--;
+  }
+
+  return text.substring(start, end);
+}
+
+/// Cuts [text] to at most [max] UTF-16 code units, leaving out a high surrogate the cut would part
+/// from its pair.
+String _cut(String text, int max) {
+  if (text.length <= max) return text;
+  final last = text.codeUnitAt(max - 1);
+  return text.substring(0, last >= 0xD800 && last <= 0xDBFF ? max - 1 : max);
 }
 
 /// The API's longest URL (`SendItemValidation.MaxUrlLength`), in UTF-16 code units, which is what

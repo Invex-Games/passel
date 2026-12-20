@@ -42,15 +42,16 @@ flutter run
 
 ## Sending
 
-The send sheet sends a **link** when its text, trimmed, is one absolute `http` or `https` URL the API takes, and a **note**, exactly as typed, otherwise: words around a URL, two URLs, or a URL the API would refuse. Its heading says which, as the text changes. `Outgoing.fromText` in `lib/api/outgoing.dart` holds the rule, which is the web app's too, but for a stricter host check that the web app has yet to take; its doc comment lists each check. A link is sent with no title.
+The send sheet sends a **link** when its text, trimmed, is one absolute `http` or `https` URL the API takes, and a **note**, exactly as typed, otherwise: words around a URL, two URLs, or a URL the API would refuse. Its heading says which, as the text changes. `Outgoing.fromText` in `lib/api/outgoing.dart` holds the rule, which is the web app's too, but for a stricter host check that the web app has yet to take; its doc comment lists each check. A link typed into the sheet is sent with no title.
 
 Passel is in Android's share sheet for plain text (`ACTION_SEND` of `text/plain`), so sharing a page from Chrome, or text from any app, opens the send sheet with the text in it, for the user to send. Files aren't offered, because the API has no file kind yet.
 
-- **The platform side:** `MainActivity` keeps the shared text until Dart takes it, over the `link.passel.app/share` channel, so a share that starts the app waits for the feed. The activity is `singleTask`, so a share while the app runs goes to the running activity, through `onNewIntent`, rather than starting a second copy in the sharing app's task, and the activity tells Dart there is one to take. Back after sending returns to the app that shared.
+- **The platform side:** `MainActivity` keeps the shared text and its subject until Dart takes them, over the `link.passel.app/share` channel, so a share that starts the app waits for the feed. The activity is `singleTask`, so a share while the app runs goes to the running activity, through `onNewIntent`, rather than starting a second copy in the sharing app's task, and the activity tells Dart there is one to take. Back after sending returns to the app that shared.
+- **The title:** an app may send a subject with the text, as Chrome sends a page's title. When the text is a link, the subject is its title, by the extension's rule for a tab's title (`linkTitle` in `lib/api/outgoing.dart`): null characters dropped, whitespace around it removed as the API counts whitespace, cut to 256 characters without splitting a surrogate pair, and none when nothing is left or it is only the URL again. The sheet shows the title as it will be sent, and only while the text is still the link that was shared: edited into another URL or a note, it has none. A note ignores the subject.
 - **Read once:** an activity restored from saved state, or opened again from recents, doesn't share its text a second time.
 - **The newest share wins:** a share while the sheet is open replaces it, as if the sheet had been dismissed.
 
-Try it without another app: `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com -n link.passel.app/.MainActivity`.
+Try it without another app: `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com --es android.intent.extra.SUBJECT Example -n link.passel.app/.MainActivity`.
 
 ## Error reports
 

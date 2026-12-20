@@ -8,14 +8,15 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    // Text another app shared that Dart hasn't taken yet (lib/share/share_intents.dart)
-    private var pendingShare: String? = null
+    // What another app shared that Dart hasn't taken yet (lib/share/share_intents.dart): the text and
+    // its subject together, so a share with no subject never keeps the last one's
+    private var pendingShare: Map<String, String?>? = null
     private var shareChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored activity, or one opened again from recents, still holds the share it started
         // with, which was handled then
-        if (savedInstanceState == null) pendingShare = sharedText(intent)
+        if (savedInstanceState == null) pendingShare = shared(intent)
 
         super.onCreate(savedInstanceState)
     }
@@ -23,8 +24,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
 
-        val text = sharedText(intent) ?: return
-        pendingShare = text
+        pendingShare = shared(intent) ?: return
         shareChannel?.invokeMethod("shared", null)
     }
 
@@ -45,7 +45,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        // Text shared to Passel: Dart takes it once, at start and each time "shared" says there's more
+        // A share to Passel: Dart takes it once, at start and each time "shared" says there's more
         shareChannel = MethodChannel(messenger, "link.passel.app/share").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -65,8 +65,11 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    /** The text of an ACTION_SEND of plain text, or null for any other intent or one from recents. */
-    private fun sharedText(intent: Intent?): String? {
+    /**
+     * The text of an ACTION_SEND of plain text and its subject, such as the title of a page Chrome shares, or null for
+     * any other intent or one from recents. Dart decides what the subject is worth (lib/api/outgoing.dart).
+     */
+    private fun shared(intent: Intent?): Map<String, String?>? {
         if (intent == null ||
             intent.action != Intent.ACTION_SEND ||
             intent.type?.startsWith("text/plain") != true ||
@@ -74,6 +77,7 @@ class MainActivity : FlutterActivity() {
         ) return null
 
         // Not always a String: some apps share styled text
-        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() } ?: return null
+        return mapOf("text" to text, "subject" to intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString())
     }
 }

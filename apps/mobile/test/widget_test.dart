@@ -16,11 +16,11 @@ import 'support/fake_passel_api.dart';
 
 void main() {
   late FakePasselApi api;
-  late StreamController<String> shares;
+  late StreamController<Share> shares;
 
   Future<void> pumpApp(WidgetTester tester) async {
     api = FakePasselApi();
-    shares = StreamController<String>();
+    shares = StreamController<Share>();
     addTearDown(shares.close);
     await tester.pumpWidget(
       ProviderScope(
@@ -454,7 +454,7 @@ void main() {
     await pumpApp(tester);
     await resyncWith(tester, [('a', 'First')]);
 
-    shares.add('https://example.com/shared');
+    shares.add(const Share('https://example.com/shared'));
     await settle(tester);
 
     expect(find.text('Send a link'), findsOneWidget);
@@ -485,6 +485,156 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a shared link shows its subject as the title, and sends it', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add(
+      const Share(
+        'https://example.com/shared',
+        subject: '  An example page\u0000 ',
+      ),
+    );
+    await settle(tester);
+
+    expect(find.text('Send a link'), findsOneWidget);
+    // As it will be sent: trimmed, without the null character
+    expect(find.text('An example page'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    expect(
+      api.sendRequests.single.argument,
+      const OutgoingLink(
+        'https://example.com/shared',
+        title: 'An example page',
+      ),
+    );
+
+    api.sendRequests.single.succeed(
+      LinkItem(
+        id: 'b',
+        createdAt: DateTime.utc(2026, 12, 20),
+        url: 'https://example.com/shared',
+        title: 'An example page',
+      ),
+    );
+    await settle(tester);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a shared title goes only with the link it was shared with', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add(
+      const Share('https://example.com/shared', subject: 'An example page'),
+    );
+    await settle(tester);
+    expect(find.byKey(const Key('send-sheet-title')), findsOneWidget);
+
+    // A note: no title
+    await tester.enterText(
+      find.byType(TextField),
+      'Look at https://example.com/shared',
+    );
+    await tester.pump();
+    expect(find.text('Send a note'), findsOneWidget);
+    expect(find.byKey(const Key('send-sheet-title')), findsNothing);
+
+    // Another link: no title
+    await tester.enterText(find.byType(TextField), 'https://example.com/other');
+    await tester.pump();
+    expect(find.text('Send a link'), findsOneWidget);
+    expect(find.byKey(const Key('send-sheet-title')), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+    expect(
+      api.sendRequests.single.argument,
+      const OutgoingLink('https://example.com/other'),
+    );
+
+    api.sendRequests.single.succeed(
+      LinkItem(
+        id: 'b',
+        createdAt: DateTime.utc(2026, 12, 20),
+        url: 'https://example.com/other',
+      ),
+    );
+    await settle(tester);
+
+    await unmount(tester);
+  });
+
+  testWidgets('the shared link typed back has its title again', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add(
+      const Share('https://example.com/shared', subject: 'An example page'),
+    );
+    await settle(tester);
+
+    await tester.enterText(find.byType(TextField), 'https://example.com/x');
+    await tester.pump();
+    await tester.enterText(
+      find.byType(TextField),
+      ' https://example.com/shared ',
+    );
+    await tester.pump();
+
+    expect(find.text('An example page'), findsOneWidget);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a shared note shows no title, and sends none', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add(const Share('Some shared words', subject: 'A subject'));
+    await settle(tester);
+
+    expect(find.text('Send a note'), findsOneWidget);
+    expect(find.text('A subject'), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+    expect(
+      api.sendRequests.single.argument,
+      const OutgoingNote('Some shared words'),
+    );
+
+    api.sendRequests.single.succeed(note('b', 'Some shared words'));
+    await settle(tester);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a subject that is only the URL shows no title', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add(
+      const Share(
+        'https://example.com/shared',
+        subject: 'https://example.com/shared',
+      ),
+    );
+    await settle(tester);
+
+    expect(find.byKey(const Key('send-sheet-title')), findsNothing);
+
+    await unmount(tester);
+  });
+
   testWidgets('a share while the sheet is open replaces it', (tester) async {
     await pumpApp(tester);
     await resyncWith(tester, [('a', 'First')]);
@@ -494,7 +644,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'A draft');
     await tester.pump();
 
-    shares.add('Shared text');
+    shares.add(const Share('Shared text'));
     await settle(tester);
 
     expect(find.byType(TextField), findsOneWidget, reason: 'one sheet');
@@ -502,7 +652,7 @@ void main() {
     expect(find.text('A draft'), findsNothing);
 
     // The sheet that closed doesn't count as the open one
-    shares.add('Shared again');
+    shares.add(const Share('Shared again'));
     await settle(tester);
 
     expect(find.byType(TextField), findsOneWidget);
