@@ -110,11 +110,11 @@ public sealed partial class Installations(
         switch (await delete.ExecuteScalarAsync(cancellationToken))
         {
             case true:
-                LogExpired(id);
+                LogExpired(LogName(id));
 
                 break;
             case false:
-                LogReused(id);
+                LogReused(LogName(id));
 
                 break;
         }
@@ -193,10 +193,17 @@ public sealed partial class Installations(
                 : new NpgsqlParameter { Value = value });
     }
 
+    /// <summary>
+    ///     How the logs name an installation: the start of its id's SHA-256. The id itself is half a refresh token, and
+    ///     enough to sign the installation out, so it never reaches the logs.
+    /// </summary>
+    internal static string LogName(Guid installationId) =>
+        Convert.ToHexStringLower(SHA256.HashData(installationId.ToByteArray()))[..12];
+
     [LoggerMessage(LogLevel.Information, "Signed installation {Installation} out: its refresh token had expired")]
-    private partial void LogExpired(Guid installation);
+    private partial void LogExpired(string installation);
 
     [LoggerMessage(LogLevel.Warning,
         "Signed installation {Installation} out: it presented a refresh token that was already rotated")]
-    private partial void LogReused(Guid installation);
+    private partial void LogReused(string installation);
 }

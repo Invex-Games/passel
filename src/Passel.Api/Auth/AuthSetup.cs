@@ -51,11 +51,13 @@ public static class AuthSetup
             options.RefreshTokenLifetime,
             sp.GetRequiredService<ILogger<Installations>>()));
 
+        // One client for the life of the process, so its connections are recycled now and then to follow Google's DNS.
         // Development may fetch the keys over http, from a test's own issuer
-        builder.Services.AddHttpClient<GoogleIdTokens>();
-
         builder.Services.AddSingleton(sp => new GoogleIdTokens(options.Google,
-            sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(GoogleIdTokens)),
+            new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(15) })
+            {
+                Timeout = TimeSpan.FromSeconds(30),
+            },
             isDevelopment,
             sp.GetRequiredService<ILogger<GoogleIdTokens>>()));
 

@@ -57,7 +57,7 @@ public sealed partial class GoogleIdTokens
     /// </remarks>
     public async Task<GoogleIdentity?> Validate(string idToken, string nonce, CancellationToken cancellationToken)
     {
-        // Cached; fetched again once a day, or when a token names a key not seen yet
+        // Cached; fetched again twice a day, or when a token names a key not seen yet
         await _keys.GetConfigurationAsync(cancellationToken);
 
         var result = await Handler.ValidateTokenAsync(idToken, _parameters);
