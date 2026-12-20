@@ -1,7 +1,7 @@
 <!--
-    The popup: sending the tab it opened on, then the feed and the send field. While it is open it holds the event
-    stream; it starts again from `resync` each time it opens, because Chrome stops a Manifest V3 service worker that
-    only holds a stream.
+    The popup: the feed and the send field, with a card at the top that sends the tab it opened on. While it is open
+    it holds the event stream; it starts again from `resync` each time it opens, because Chrome stops a Manifest V3
+    service worker that only holds a stream.
 -->
 <script lang="ts">
     import { FeedStore } from '@passel/core';
@@ -49,23 +49,25 @@
     const shown = $derived(target?.ok && target.request.kind === 'link' ? (target.request.title ?? target.request.url) : null);
 </script>
 
-<section class="bg-tertiary-container text-on-tertiary-container m-3 mb-0 flex items-center gap-3 rounded-xl p-4" aria-label="This tab">
-    <div class="min-w-0 flex-1">
-        <p class="text-label-large font-medium opacity-80">This tab</p>
-        {#if target && !target.ok}
-            <!-- The reason wraps, so it is read in full, and the tooltip says the same. -->
-            <p class="text-title-medium font-semibold" title={target.reason}>{target.reason}</p>
-        {:else}
-            <!-- A tab's title or address can be long, so it is cut to one line, and the tooltip has the address. -->
-            <p class="text-title-medium truncate font-semibold" title={tab?.url}>{shown ?? '…'}</p>
-        {/if}
-    </div>
-    <Button variant="filled" disabled={!target?.ok || sending || sent} onclick={sendTab}>
-        {label}
-    </Button>
-</section>
-
 <FeedScreen {store} user={devUser} size="compact">
+    <!-- The tab card is the popup's quickest action, so it comes first in the content, under the app bar. -->
+    {#snippet top()}
+        <section class="bg-tertiary-container text-on-tertiary-container flex items-center gap-3 rounded-xl p-4" aria-label="This tab">
+            <div class="min-w-0 flex-1">
+                <p class="text-label-large font-medium opacity-80">This tab</p>
+                {#if target && !target.ok}
+                    <!-- The reason wraps, so it is read in full, and the tooltip says the same. -->
+                    <p class="text-title-medium font-semibold" title={target.reason}>{target.reason}</p>
+                {:else}
+                    <!-- A tab's title or address can be long, so it is cut to one line, and the tooltip has the address. -->
+                    <p class="text-title-medium truncate font-semibold" title={tab?.url}>{shown ?? '…'}</p>
+                {/if}
+            </div>
+            <Button variant="filled" disabled={!target?.ok || sending || sent} onclick={sendTab}>
+                {label}
+            </Button>
+        </section>
+    {/snippet}
     {#snippet footer()}
         <LegalLinks origin={websiteOrigin} newTab />
     {/snippet}

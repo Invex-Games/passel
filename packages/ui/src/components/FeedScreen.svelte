@@ -20,11 +20,16 @@
         user: string;
         /** `compact` for the extension's popup, `large` for a page. */
         size?: 'compact' | 'large';
+        /**
+         * Shown first in the screen's content, under the app bar and above the send field, such as the extension's
+         * card that sends the current tab. Without it the screen starts with the send field.
+         */
+        top?: Snippet;
         /** Shown under the feed, such as the links to the privacy policy and the terms. */
         footer?: Snippet;
     }
 
-    let { store, user, size = 'large', footer }: Props = $props();
+    let { store, user, size = 'large', top, footer }: Props = $props();
 
     // svelte-ignore state_referenced_locally
     const feed = fromStore(store);
@@ -73,6 +78,7 @@
     </AppBar>
 
     <main class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 {size === 'large' ? 'p-6' : 'p-4'}">
+        {@render top?.()}
         <ComposeField
             onsend={send}
             disabled={current.status === 'signed-out'}

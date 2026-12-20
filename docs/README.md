@@ -16,7 +16,7 @@ CI builds and tests every part on each pull request and each push to `main`, and
 |-|-|
 | The API | .NET minimal APIs on Marten and PostgreSQL 18. It serves every route under `/api` |
 | The web app | SvelteKit with the static adapter, installable as a PWA. It shares the API's origin |
-| The extension | A Chrome extension (Manifest V3) built with WXT. Its popup shows the feed and sends notes |
+| The extension | A Chrome extension (Manifest V3) built with WXT. Its popup shows the feed, sends notes and links, and sends the current tab. A keyboard shortcut, `Alt+Shift+S` by default, sends the current tab too, and right-click sends a page, a link or the selected text |
 | The Android app | Flutter, with Material 3 and dynamic colour |
 | The design tokens | One set of Material 3 tokens, from the brand colour `#00AAFF`, that the web, the extension and the app are all themed from |
 

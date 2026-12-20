@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiClient, FeedStore } from '@passel/core';
 import { FakePassel } from '@passel/core/testing';
-import { flushSync, mount, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, unmount, type Snippet } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import FeedScreen from '../src/components/FeedScreen.svelte';
 
@@ -22,12 +22,12 @@ vi.hoisted(() => {
 
 let component: ReturnType<typeof mount> | undefined;
 
-function render() {
+function render(top?: Snippet) {
     const fake = new FakePassel();
     const api = new ApiClient({ baseUrl: 'http://passel.test', fetch: fake.fetch, retryDelays: [0], random: () => 0 });
     const store = new FeedStore({ api, random: () => 0 });
     const target = document.body.appendChild(document.createElement('div'));
-    component = mount(FeedScreen, { target, props: { store, user: 'dev' } });
+    component = mount(FeedScreen, { target, props: { store, user: 'dev', ...(top ? { top } : {}) } });
     flushSync();
     const textarea = target.querySelector('textarea')!;
     const send = async (text: string) => {
@@ -37,7 +37,7 @@ function render() {
         target.querySelector('form')!.requestSubmit();
         await vi.waitFor(() => expect(textarea.value).toBe(''));
     };
-    return { fake, send };
+    return { fake, send, target };
 }
 
 afterEach(() => {
@@ -60,5 +60,26 @@ describe('FeedScreen', () => {
                 expect.objectContaining({ kind: 'note', text: 'Read https://example.com later' }),
             ]),
         );
+    });
+
+    it('starts its content with the send field when given nothing to show above it', () => {
+        const { target } = render();
+        const main = target.querySelector('main')!;
+
+        // The screen the web app shows: the app bar, then the send field first in the content.
+        expect(target.querySelector('header')!.nextElementSibling).toBe(main);
+        expect(main.firstElementChild!.querySelector('textarea')).not.toBeNull();
+    });
+
+    it('shows the top content under the app bar and above the send field', () => {
+        const top = createRawSnippet(() => ({ render: () => '<section aria-label="This tab">Send this tab</section>' }));
+        const { target } = render(top);
+        const main = target.querySelector('main')!;
+
+        const section = main.querySelector('section[aria-label="This tab"]')!;
+        expect(section.textContent).toBe('Send this tab');
+        expect(main.firstElementChild).toBe(section);
+        expect(section.nextElementSibling!.querySelector('textarea')).not.toBeNull();
+        expect(target.querySelector('header')!.compareDocumentPosition(section)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 });
