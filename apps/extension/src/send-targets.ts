@@ -48,13 +48,22 @@ const whitespace = /[\s\u0085]/u;
 
 // What .NET's char.IsWhiteSpace counts, which the API's string.IsNullOrWhiteSpace uses. JavaScript's trim() differs:
 // it leaves U+0085 (next line) and removes U+FEFF.
-const apiWhitespace = '[\\p{Zs}\\p{Zl}\\p{Zp}\\t\\n\\v\\f\\r\\u0085]';
-const surroundingApiWhitespace = new RegExp(`^${apiWhitespace}+|${apiWhitespace}+$`, 'gu');
-const onlyApiWhitespace = new RegExp(`^${apiWhitespace}*$`, 'u');
+// Every such character is one UTF-16 code unit, so the text is walked by code unit.
+const apiWhitespaceChar = /^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]$/u;
+const onlyApiWhitespace = /^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]*$/u;
 
-/** Removes the whitespace around text, as the API counts whitespace. */
+const isApiWhitespace = (char: string | undefined) => char !== undefined && apiWhitespaceChar.test(char);
+
+/**
+ * Removes the whitespace around text, as the API counts whitespace. A loop rather than a regular expression, whose
+ * `\s+$` backtracks quadratically over a long run of whitespace that isn't at the end.
+ */
 function trimApiWhitespace(text: string): string {
-    return text.replace(surroundingApiWhitespace, '');
+    let start = 0;
+    let end = text.length;
+    while (start < end && isApiWhitespace(text[start])) start++;
+    while (end > start && isApiWhitespace(text[end - 1])) end--;
+    return text.slice(start, end);
 }
 
 /** Whether the API would count text as empty or whitespace only. */

@@ -74,6 +74,13 @@ describe('linkTitle', () => {
         expect(linkTitle('\u0085Title\u2028', page)).toBe('Title');
     });
 
+    it('trims a long run of inner whitespace quickly', () => {
+        const title = `a${' '.repeat(200_000)}b`;
+        const started = performance.now();
+        expect(linkTitle(title, page)).toBe('a');
+        expect(performance.now() - started).toBeLessThan(1_000);
+    });
+
     it('cuts a long title without splitting a surrogate pair', () => {
         expect(linkTitle('x'.repeat(maxTitleLength + 10), page)).toHaveLength(maxTitleLength);
         const title = `${'x'.repeat(maxTitleLength - 1)}😀`;
