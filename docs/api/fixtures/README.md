@@ -18,6 +18,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `auth/refresh.json` | A `POST /api/auth/refresh` and `POST /api/auth/sign-out` body |
 | `auth/tokens.json` | The answer to a sign-in or a refresh. The two tokens are opaque, and the tests compare them by type only |
 | `problems/validation.json`, `problems/not-found.json`, `problems/unauthorized.json` | A 400 with `errors`, a 404, and the 401 of a refused sign-in or refresh |
+| `problems/full.json` | The 403 of a sign-in that would create an account past the signup cap: the "Passel is full" page |
 
 ## How the API's tests compare
 

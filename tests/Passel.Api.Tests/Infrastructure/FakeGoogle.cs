@@ -42,7 +42,10 @@ internal static class FakeGoogle
     public static string NewSubject() => RandomNumberGenerator.GetInt32(1, int.MaxValue).ToString("D10") +
                                         RandomNumberGenerator.GetInt32(1, int.MaxValue).ToString("D11");
 
-    /// <summary>An ID token, good unless the arguments say otherwise.</summary>
+    /// <summary>
+    ///     An ID token, good unless the arguments say otherwise. <paramref name="emailVerified" /> is written as is
+    ///     (a boolean, a string, or left out when null).
+    /// </summary>
     public static string IdToken(
         string subject,
         string? nonce,
@@ -50,10 +53,18 @@ internal static class FakeGoogle
         string issuer = Issuer,
         DateTime? expires = null,
         string? name = "Test User",
-        SecurityKey? key = null)
+        SecurityKey? key = null,
+        string? email = "someone@example.com",
+        object? emailVerified = null)
     {
         var now = DateTime.UtcNow;
-        var claims = new Dictionary<string, object> { ["sub"] = subject, ["email"] = "someone@example.com" };
+        var claims = new Dictionary<string, object> { ["sub"] = subject };
+
+        if (email is not null)
+            claims["email"] = email;
+
+        if (emailVerified is not null)
+            claims["email_verified"] = emailVerified;
 
         if (nonce is not null)
             claims["nonce"] = nonce;

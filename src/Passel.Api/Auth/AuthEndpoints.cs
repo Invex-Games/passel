@@ -76,7 +76,9 @@ public static class AuthEndpoints
         if (await google.Validate(request.IdToken!, request.Nonce!, cancellationToken) is not { } identity)
             return Refused("Google sign-in was refused.");
 
-        var user = await users.FindOrCreateSignedInUser(identity, cancellationToken);
+        if (await users.FindOrCreateSignedInUser(identity, cancellationToken) is not { } user)
+            return Full();
+
         var (sessionId, refreshToken) = await installations.Create(user.Id, cancellationToken);
 
         return Tokens(user, sessionId, refreshToken, accessTokens, ids);
@@ -164,6 +166,14 @@ public static class AuthEndpoints
             return (null!, TypedResults.Problem(statusCode: ex.StatusCode));
         }
     }
+
+    /// <summary>The <c>type</c> of the problem that refuses a new account past the signup cap (decision 0006).</summary>
+    public const string FullProblemType = "https://passel.link/problems/full";
+
+    /// <summary>A new account past the signup cap: 403, which the clients show as the "Passel is full" page.</summary>
+    private static IResult Full() =>
+        TypedResults.Problem(statusCode: StatusCodes.Status403Forbidden, type: FullProblemType, title: "Passel is full",
+            detail: "Passel has room for no more accounts, so it can't create one for this Google account.");
 
     private static IResult Refused(string detail) =>
         TypedResults.Problem(statusCode: StatusCodes.Status401Unauthorized, detail: detail);
