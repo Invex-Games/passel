@@ -20,6 +20,7 @@ export {
     type ReportOutcome,
     type ReportOptions,
 } from './client-errors.ts';
+export { linkUrl, maxUrlLength, toSendRequest } from './compose.ts';
 export {
     EventStream,
     defaultRetryMs,
