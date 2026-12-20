@@ -19,6 +19,8 @@ void main() {
       'https://example.com./': 'https://example.com./',
       'https://example.com/%zz': 'https://example.com/%zz',
       'https://bücher.example/': 'https://bücher.example/',
+      'https://ex_ample.com/': 'https://ex_ample.com/',
+      'https://-a.com/': 'https://-a.com/',
     };
 
     for (final MapEntry(key: text, value: url) in links.entries) {
@@ -54,6 +56,17 @@ void main() {
       'https://:80/',
       'https://exa mple.com',
       'https://exa%zzmple.com/',
+      'https://exa!mple.com/',
+      r'https://exa$mple.com/',
+      "https://exa'mple.com/",
+      'https://exa(mple).com/',
+      'https://exa*mple.com/',
+      'https://exa+mple.com/',
+      'https://exa,mple.com/',
+      'https://exa;mple.com/',
+      'https://exa=mple.com/',
+      'https://exa~mple.com/',
+      'https://exa&mple.com/',
       'https://ex%41mple.com/',
       'https://a..b/',
       'https://.example.com/',
@@ -77,6 +90,13 @@ void main() {
         expect(Outgoing.fromText('${longest}a'), OutgoingNote('${longest}a'));
       },
     );
+
+    test('trims a long run of spaces quickly', () {
+      final text = 'x${' ' * 200000}x';
+      final watch = Stopwatch()..start();
+      expect(Outgoing.fromText(text), OutgoingNote(text));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
 
     test('keeps a note exactly as typed, spaces and all', () {
       expect(Outgoing.fromText('  Line 1\n'), const OutgoingNote('  Line 1\n'));

@@ -11,15 +11,16 @@ sealed class Outgoing {
   /// - **A link** when the text, trimmed, is one absolute `http` or `https` URL: it starts with
   ///   `http://` or `https://` (in any case), has no whitespace or control character in it, is at most
   ///   2,048 UTF-16 code units, and parses with a host and, if it has one, a port up to 65,535. A
-  ///   host that isn't an IPv6 address in brackets has no `%` and no empty label, though it may end
-  ///   in one dot, because .NET's `Uri` refuses those where Dart's takes them. The URL is the trimmed
+  ///   host that isn't an IPv6 address in brackets has no ASCII character but letters, digits, `-`,
+  ///   `.` and `_`, and no empty label, though it may end in one dot, because .NET's `Uri`
+  ///   refuses those where Dart's takes them. The URL is the trimmed
   ///   text, because the API refuses surrounding whitespace.
   /// - **A note** otherwise, with the text exactly as typed: two URLs, a URL with words around it,
   ///   or a URL the API would refuse as a link.
   factory Outgoing.fromText(String text) {
     // JavaScript's trim, as the web app's: Dart's own also takes U+0085, a control character the
     // rule refuses instead
-    final trimmed = text.replaceAll(_ends, '');
+    final trimmed = _trim(text);
     return isSendableUrl(trimmed) ? OutgoingLink(trimmed) : OutgoingNote(text);
   }
 
@@ -69,7 +70,29 @@ final class OutgoingLink extends Outgoing {
 /// Dart's [String.length] counts too.
 const maxUrlLength = 2048;
 
-final _ends = RegExp(r'^\s+|\s+$');
+// One character that JavaScript's \s matches, which Dart's matches too
+final _space = RegExp(r'^\s$');
+
+/// JavaScript's trim, scanning in from each end, so a long run of spaces inside the text costs
+/// nothing; a regular expression for the trailing run would try it again at every position.
+String _trim(String text) {
+  bool isSpace(int i) => _space.hasMatch(text[i]);
+
+  var start = 0;
+  var end = text.length;
+  while (start < end && isSpace(start)) {
+    start++;
+  }
+  while (end > start && isSpace(end - 1)) {
+    end--;
+  }
+
+  return text.substring(start, end);
+}
+
+// The ASCII characters .NET's Uri takes in a host name: letters, digits, '-', '.' and '_'. It
+// takes any character above ASCII, leaving those to IDN
+final _hostNameRefused = RegExp(r'[^A-Za-z0-9._\-\u0080-\uFFFF]');
 
 final _scheme = RegExp(r'^https?://', caseSensitive: false);
 
@@ -94,7 +117,8 @@ bool isSendableUrl(String url) {
 }
 
 /// Whether the host as written, before Dart decodes or lower-cases it, is one .NET takes: an IPv6
-/// address in brackets, or a name with no `%` and no empty label but a last one after a trailing dot.
+/// address in brackets, or a name with no ASCII character but letters, digits, `-`, `.` and `_`
+/// (so no `%`), and no empty label but a last one after a trailing dot.
 bool _isHostDotNetTakes(String url) {
   final afterScheme = url.substring(url.indexOf('://') + 3);
   final end = afterScheme.indexOf(RegExp(r'[/?#\\]'));
@@ -109,5 +133,6 @@ bool _isHostDotNetTakes(String url) {
       ? host.substring(0, host.length - 1).split('.')
       : host.split('.');
 
-  return !host.contains('%') && labels.every((label) => label.isNotEmpty);
+  return !_hostNameRefused.hasMatch(host) &&
+      labels.every((label) => label.isNotEmpty);
 }
