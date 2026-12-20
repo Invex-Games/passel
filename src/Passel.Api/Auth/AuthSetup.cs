@@ -46,7 +46,6 @@ public static class AuthSetup
             new AccessTokens(key, options.AccessTokenLifetime, sp.GetRequiredService<TimeProvider>()));
 
         builder.Services.AddSingleton(sp => new Installations(sp.GetRequiredService<Npgsql.NpgsqlDataSource>(),
-            sp.GetRequiredService<IdGenerator>(),
             sp.GetRequiredService<TimeProvider>(),
             options.RefreshTokenLifetime,
             sp.GetRequiredService<ILogger<Installations>>()));

@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using Npgsql;
 using NpgsqlTypes;
 using Passel.Api.Database;
-using Passel.Api.Ids;
 using Weasel.Postgresql;
 using Weasel.Postgresql.Tables;
 
@@ -32,7 +31,6 @@ public sealed record Rotated(Guid UserId, Guid InstallationId, string RefreshTok
 /// </remarks>
 public sealed partial class Installations(
     NpgsqlDataSource dataSource,
-    IdGenerator idGenerator,
     TimeProvider time,
     TimeSpan lifetime,
     ILogger<Installations> logger)
@@ -61,7 +59,10 @@ public sealed partial class Installations(
     /// <summary>A new installation for the user, and its first refresh token. Drops the user's expired ones.</summary>
     public async Task<(Guid InstallationId, string RefreshToken)> Create(Guid userId, CancellationToken cancellationToken)
     {
-        var (id, createdAt) = idGenerator.Next();
+        // Random, not version 7: the id is half the refresh token and alone enough to sign the installation out, so
+        // it mustn't be guessable from a neighbour's
+        var id = Guid.NewGuid();
+        var createdAt = time.GetUtcNow();
         var (token, hash) = NewToken(id);
 
         await using var batch = dataSource.CreateBatch();

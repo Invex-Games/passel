@@ -134,6 +134,26 @@ public sealed class AuthTests(ApiFixture fixture)
         Assert.Equal(keys.Split(','), errors.EnumerateObject().Select(p => p.Name).Order());
     }
 
+    [Theory]
+    [InlineData("/api/auth/google")]
+    [InlineData("/api/auth/refresh")]
+    [InlineData("/api/auth/sign-out")]
+    public async Task An_auth_body_over_16_KB_gets_413_and_one_not_JSON_gets_415(string path)
+    {
+        using var anonymous = fixture.Api.CreateClient(null);
+        var large = $"{{ \"idToken\": \"{new string('a', 17 * 1024)}\", \"nonce\": \"n\" }}";
+
+        using var tooLarge = await anonymous.PostAsync(path,
+            new StringContent(large, System.Text.Encoding.UTF8, "application/json"), Ct);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+
+        using var notJson = await anonymous.PostAsync(path,
+            new StringContent("refreshToken=x", System.Text.Encoding.UTF8, "application/x-www-form-urlencoded"), Ct);
+
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, notJson.StatusCode);
+    }
+
     [Fact]
     public async Task A_refresh_rotates_the_refresh_token_and_gives_a_working_access_token()
     {

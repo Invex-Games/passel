@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Passel.Api.Ids;
 using Passel.Api.Users;
@@ -48,7 +49,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> SignInWithGoogle(
-        GoogleSignInRequest request,
+        HttpRequest http,
         GoogleIdTokens google,
         UserAccounts users,
         Installations installations,
@@ -56,10 +57,15 @@ public static class AuthEndpoints
         PublicIds ids,
         CancellationToken cancellationToken)
     {
+        var (request, problem) = await ReadBody<GoogleSignInRequest>(http, cancellationToken);
+
+        if (problem is not null)
+            return problem;
+
         var errors = new Dictionary<string, string[]>();
 
         if (string.IsNullOrWhiteSpace(request.IdToken) || request.IdToken.Length > MaxIdTokenLength)
-            errors["idToken"] = ["The Google ID token is required."];
+            errors["idToken"] = [$"The Google ID token is required, and at most {MaxIdTokenLength} characters."];
 
         if (string.IsNullOrWhiteSpace(request.Nonce) || request.Nonce.Length > MaxNonceLength)
             errors["nonce"] = [$"The nonce is required, and at most {MaxNonceLength} characters."];
@@ -77,13 +83,18 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> Refresh(
-        RefreshRequest request,
+        HttpRequest http,
         UserAccounts users,
         Installations installations,
         AccessTokens accessTokens,
         PublicIds ids,
         CancellationToken cancellationToken)
     {
+        var (request, problem) = await ReadBody<RefreshRequest>(http, cancellationToken);
+
+        if (problem is not null)
+            return problem;
+
         if (string.IsNullOrEmpty(request.RefreshToken))
             return TypedResults.ValidationProblem(new Dictionary<string, string[]>
             {
@@ -100,11 +111,16 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> SignOut(
-        RefreshRequest request,
+        HttpRequest http,
         Installations installations,
         CancellationToken cancellationToken)
     {
-        // Always 204, so a client can clear its tokens whatever state the server had them in
+        var (request, problem) = await ReadBody<RefreshRequest>(http, cancellationToken);
+
+        if (problem is not null)
+            return problem;
+
+        // 204 for any token, so a client can clear its tokens whatever state the server had them in
         await installations.Revoke(request.RefreshToken, cancellationToken);
 
         return TypedResults.NoContent();
@@ -119,6 +135,34 @@ public static class AuthEndpoints
             (int)accessTokens.Lifetime.TotalSeconds,
             refreshToken,
             new(publicId, user.Name)));
+    }
+
+    /// <summary>
+    ///     Reads a JSON body. Read here rather than bound by the framework, whose answer to a body that isn't JSON is a
+    ///     415 endpoint that the fallback policy turns into a 401 on these anonymous routes.
+    /// </summary>
+    private static async Task<(T Body, IResult? Problem)> ReadBody<T>(HttpRequest request,
+        CancellationToken cancellationToken) where T : class
+    {
+        if (!request.HasJsonContentType())
+            return (null!, TypedResults.Problem(statusCode: StatusCodes.Status415UnsupportedMediaType));
+
+        try
+        {
+            return await request.ReadFromJsonAsync<T>(cancellationToken) is { } body
+                ? (body, null)
+                : (null!, TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "The body is null."));
+        }
+        catch (JsonException)
+        {
+            return (null!, TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest,
+                detail: "The body is not valid JSON."));
+        }
+        // The server refused the body itself: over the size limit (413), or malformed framing (400)
+        catch (BadHttpRequestException ex)
+        {
+            return (null!, TypedResults.Problem(statusCode: ex.StatusCode));
+        }
     }
 
     private static IResult Refused(string detail) =>
