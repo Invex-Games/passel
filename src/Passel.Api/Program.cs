@@ -1,6 +1,5 @@
 using JasperFx;
 using Marten;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Npgsql;
 using OpenTelemetry.Trace;
@@ -78,10 +77,9 @@ builder.Services.AddSingleton<UserAccounts>();
 builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<ItemNotificationListener>();
 
-// Authentication: the development scheme, which refuses every request outside Development
-builder.Services
-    .AddAuthentication(DevAuthenticationHandler.SchemeName)
-    .AddScheme<AuthenticationSchemeOptions, DevAuthenticationHandler>(DevAuthenticationHandler.SchemeName, null);
+// Authentication: Passel's own Bearer tokens, from Google sign-in, and the development scheme in Development only.
+// Outside Development the API refuses to start without its signing key
+builder.AddPasselAuthentication(serving: command is null);
 
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
@@ -101,6 +99,7 @@ app.UseAuthorization();
 
 app.MapDefaultEndpoints();
 app.MapHealthEndpoints();
+app.MapAuthEndpoints();
 app.MapMeEndpoints();
 app.MapItemEndpoints();
 app.MapEventEndpoints();
