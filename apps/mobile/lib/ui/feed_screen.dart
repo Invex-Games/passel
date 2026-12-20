@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,21 +25,26 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   // The arrivals whose spring has started, which a rebuilt card shows settled
   final _played = <String>{};
 
-  StreamSubscription<Share>? _shares;
   int _openSheets = 0;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_maybeLoadOlder);
-    _shares = ref.read(sharesProvider).listen(_shared);
+    // A share that waited, for example through signing in, opens the sheet once the feed is up
+    WidgetsBinding.instance.addPostFrameCallback((_) => _takeShare());
   }
 
   @override
   void dispose() {
-    _shares?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _takeShare() {
+    if (!mounted) return;
+    final share = ref.read(shareInboxProvider.notifier).take();
+    if (share != null) _shared(share);
   }
 
   // What another app shared opens the sheet with it, for the user to send. The newest share wins:
@@ -84,6 +87,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   Widget build(BuildContext context) {
     final feed = ref.watch(feedProvider);
     final theme = Theme.of(context);
+    final auth = ref.read(authProvider.notifier);
+
+    ref.listen(shareInboxProvider, (_, next) {
+      if (next != null) _takeShare();
+    });
 
     // A page that doesn't fill the screen can't be scrolled to fetch the next one
     if (feed.firstPageLoaded &&
@@ -117,7 +125,22 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         slivers: [
           SliverAppBar.large(
             title: Text('Passel', style: theme.textTheme.displaySmall),
-            actions: [_StreamBadge(feed.stream), const SizedBox(width: 12)],
+            actions: [
+              _StreamBadge(feed.stream),
+              if (auth.canSignOut)
+                PopupMenuButton<void>(
+                  tooltip: 'More',
+                  icon: const Icon(Icons.more_vert_rounded),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      onTap: auth.signOut,
+                      child: const Text('Sign out'),
+                    ),
+                  ],
+                )
+              else
+                const SizedBox(width: 12),
+            ],
           ),
           if (feed.stream == StreamStatus.signedOut)
             SliverToBoxAdapter(

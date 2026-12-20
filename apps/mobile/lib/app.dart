@@ -1,8 +1,13 @@
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'auth/auth_state.dart';
+import 'providers.dart';
+import 'share/share_intents.dart';
 import 'theme/passel_theme.dart';
 import 'ui/feed_screen.dart';
+import 'ui/sign_in_screen.dart';
 
 /// Whether to take colours from the wallpaper where Android offers them, a build value:
 /// `--dart-define=PASSEL_DYNAMIC_COLOR=false` shows the brand palette on any device.
@@ -34,9 +39,29 @@ class PasselApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: passelTheme(light),
           darkTheme: passelTheme(dark),
-          home: const FeedScreen(),
+          home: const _Home(),
         );
       },
     );
+  }
+}
+
+/// The screen for where signing in stands: the feed once signed in, otherwise the sign-in page or
+/// one of its outcomes.
+class _Home extends ConsumerWidget {
+  const _Home();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Held from the start, so a share that starts the app waits through signing in
+    ref.watch(shareInboxProvider);
+
+    return switch (ref.watch(authProvider)) {
+      AuthStarting() => const StartingScreen(),
+      AuthSignedOut() || AuthSigningIn() => const SignInScreen(),
+      AuthFull(:final detail) => PasselFullScreen(detail: detail),
+      AuthNotConfigured() => const NotConfiguredScreen(),
+      AuthSignedIn() => const FeedScreen(),
+    };
   }
 }

@@ -2,7 +2,7 @@
 
 Passel for Android ships on the Play Store and, signed with the same release key, as an APK on each [GitHub Release](https://github.com/Invex-Games/passel/releases) ([0008](decisions/0008-android-distribution.md)). This page covers the GitHub half: installing from it, and how a release is cut.
 
-Until Google sign-in arrives, after milestone 4 ([0005](decisions/0005-sign-in-providers.md)), the app installs and opens but can't sign in to `passel.link`: the server refuses the development sign-in that the app still uses ([0016](decisions/0016-milestone-3-deploy.md)).
+The app signs in with Google ([0005](decisions/0005-sign-in-providers.md), [Signing in](../apps/mobile/README.md#signing-in)) when its build is given the Google web client's id, `--dart-define=PASSEL_GOOGLE_SERVER_CLIENT_ID`. The release build doesn't pass it yet, so until it does a release APK opens on a "Not set up" page: it never falls back to the development sign-in, which `passel.link` refuses ([0016](decisions/0016-milestone-3-deploy.md)).
 
 ## Installing
 

@@ -1,9 +1,15 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import 'api/passel_api.dart';
+import 'auth/auth_api.dart';
+import 'auth/auth_controller.dart';
+import 'auth/auth_state.dart';
+import 'auth/google_id_tokens.dart';
+import 'auth/token_store.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
 
@@ -15,8 +21,33 @@ const apiUrl = String.fromEnvironment(
 );
 
 /// The development user, a build value: `--dart-define=PASSEL_DEV_USER=dev`. With nothing configured,
-/// every client is the same user, `dev`.
+/// every client is the same user, `dev`. Used only under [SignInMode.dev].
 const devUser = String.fromEnvironment('PASSEL_DEV_USER', defaultValue: 'dev');
+
+/// The Google client id that ID tokens are issued for, a build value:
+/// `--dart-define=PASSEL_GOOGLE_SERVER_CLIENT_ID=<the web client's id>`. Google's Android sign-in calls
+/// it the server client id; it is the `GOOGLE_WEB_CLIENT_ID` repository variable (decision 0014).
+const googleServerClientId = String.fromEnvironment(
+  'PASSEL_GOOGLE_SERVER_CLIENT_ID',
+);
+
+/// Google sign-in when the build has a client id. Without one, a debug or profile build keeps the
+/// development scheme and a release build can't sign in: it never falls back to `Dev`.
+SignInMode signInModeFor({
+  required String serverClientId,
+  required bool release,
+}) => serverClientId.isNotEmpty
+    ? SignInMode.google
+    : release
+    ? SignInMode.notConfigured
+    : SignInMode.dev;
+
+final signInModeProvider = Provider<SignInMode>(
+  (ref) => signInModeFor(
+    serverClientId: googleServerClientId,
+    release: kReleaseMode,
+  ),
+);
 
 final httpClientProvider = Provider<http.Client>((ref) {
   final client = http.Client();
@@ -24,12 +55,49 @@ final httpClientProvider = Provider<http.Client>((ref) {
   return client;
 });
 
+final authApiProvider = Provider<AuthApi>(
+  (ref) => HttpAuthApi(
+    client: ref.watch(httpClientProvider),
+    baseUri: Uri.parse(apiUrl),
+  ),
+);
+
+final tokenStoreProvider = Provider<TokenStore>((ref) => SecureTokenStore());
+
+final googleIdTokensProvider = Provider<GoogleIdTokens>(
+  (ref) => PlatformGoogleIdTokens(serverClientId: googleServerClientId),
+);
+
+final _appClock = Stopwatch()..start();
+
+/// The time since the app started, which the wall clock's changes don't move: access tokens expire
+/// by it. Tests replace it.
+final monotonicClockProvider = Provider<Duration Function()>(
+  (ref) =>
+      () => _appClock.elapsed,
+);
+
+/// The randomness for sign-in nonces.
+final secureRandomProvider = Provider<Random>((ref) => Random.secure());
+
+final authProvider = NotifierProvider<AuthController, AuthState>(
+  AuthController.new,
+);
+
 final passelApiProvider = Provider<PasselApi>(
   (ref) => HttpPasselApi(
     client: ref.watch(httpClientProvider),
     baseUri: Uri.parse(apiUrl),
-    devUser: devUser,
+    credentials: ref.watch(authProvider.notifier),
   ),
+);
+
+/// The session the feed belongs to: null when signed out. The feed starts again when it changes.
+final sessionProvider = Provider<int?>(
+  (ref) => switch (ref.watch(authProvider)) {
+    AuthSignedIn(:final session) => session,
+    _ => null,
+  },
 );
 
 /// The randomness for reconnection jitter and backoff; tests replace it with a seeded one.

@@ -57,3 +57,26 @@ Stream<Share> platformShares({MethodChannel channel = shareChannel}) {
 
 /// The shares to open the send sheet with; tests replace it.
 final sharesProvider = Provider<Stream<Share>>((ref) => platformShares());
+
+/// The share waiting for the send sheet, held for as long as the app runs: the platform's shares are
+/// one stream, listened to once, and a share that arrives while the app is signed out waits here
+/// until the feed is on screen after sign-in. The newest share replaces one still waiting.
+final class ShareInbox extends Notifier<Share?> {
+  @override
+  Share? build() {
+    final subscription = ref.read(sharesProvider).listen((share) {
+      state = share;
+    });
+    ref.onDispose(subscription.cancel);
+    return null;
+  }
+
+  /// The waiting share, which is then no longer waiting.
+  Share? take() {
+    final share = state;
+    if (share != null) state = null;
+    return share;
+  }
+}
+
+final shareInboxProvider = NotifierProvider<ShareInbox, Share?>(ShareInbox.new);
