@@ -368,3 +368,14 @@ export class AuthSession implements Credentials {
         for (const listener of this.#listeners) listener(next);
     }
 }
+
+/**
+ * What a failed sign-in says, for anything but Passel being full, which has its own page (`ApiError.isFull`): the
+ * API refused Google's token, couldn't be reached, or answered something else.
+ */
+export function signInErrorMessage(error: unknown): string {
+    if (!(error instanceof ApiError)) return 'Something went wrong. Try again.';
+    if (error.isUnauthorized) return 'Passel didn’t accept the sign-in from Google. Try again.';
+    if (error.isTransient) return 'Can’t reach Passel. Try again in a moment.';
+    return `Passel refused the sign-in: ${error.message}`;
+}

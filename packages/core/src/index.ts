@@ -16,6 +16,7 @@ export {
     MemoryTokenStorage,
     newNonce,
     parseStoredSession,
+    signInErrorMessage,
     webLock,
     webStorageTokens,
     type AuthSessionOptions,

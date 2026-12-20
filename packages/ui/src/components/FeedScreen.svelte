@@ -16,8 +16,12 @@
 
     interface Props {
         store: FeedStore;
-        /** The development user the client signs in as, shown under the title. */
+        /** Who is signed in, shown under the title: the Google account's name, or the development user. */
         user: string;
+        /** Signs out. Without it there is no sign-out button, as under the development scheme. */
+        onsignout?: () => void;
+        /** What the feed says when the API refuses the credentials. */
+        signedOutMessage?: string;
         /** `compact` for the extension's popup, `large` for a page. */
         size?: 'compact' | 'large';
         /**
@@ -29,7 +33,7 @@
         footer?: Snippet;
     }
 
-    let { store, user, size = 'large', top, footer }: Props = $props();
+    let { store, user, onsignout, signedOutMessage, size = 'large', top, footer }: Props = $props();
 
     // svelte-ignore state_referenced_locally
     const feed = fromStore(store);
@@ -74,6 +78,9 @@
     <AppBar title="Passel" subtitle="Signed in as {user}" {size}>
         {#snippet trailing()}
             <StatusChip connection={current.connection} />
+            {#if onsignout}
+                <Button variant="tonal" onclick={onsignout}>Sign out</Button>
+            {/if}
         {/snippet}
     </AppBar>
 
@@ -91,7 +98,7 @@
         {#if current.status === 'signed-out'}
             <div class="bg-error-container text-on-error-container rounded-xl p-5" role="alert">
                 <p class="text-title-medium font-semibold">Signed out</p>
-                <p class="text-body-large mt-1">Passel refused the development user “{user}”.</p>
+                <p class="text-body-large mt-1">{signedOutMessage ?? `Passel refused the development user “${user}”.`}</p>
             </div>
         {:else if current.status === 'loading'}
             <p class="text-body-large text-on-surface-variant px-1" role="status">
