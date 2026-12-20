@@ -5,8 +5,9 @@ library;
 sealed class Outgoing {
   const Outgoing();
 
-  /// Decides what [text] is sent as. The rule is the web app's too, so the same text is the same
-  /// kind on every client:
+  /// Decides what [text] is sent as. It is the web app's rule (`packages/core/src/compose.ts`), so
+  /// the same text is the same kind on every client, except that this host check is stricter: the web
+  /// app still takes ASCII punctuation such as `!` in a host, until it catches up:
   ///
   /// - **A link** when the text, trimmed, is one absolute `http` or `https` URL: it starts with
   ///   `http://` or `https://` (in any case), has no whitespace or control character in it, is at most

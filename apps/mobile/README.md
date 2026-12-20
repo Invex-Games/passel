@@ -42,7 +42,7 @@ flutter run
 
 ## Sending
 
-The send sheet sends a **link** when its text, trimmed, is one absolute `http` or `https` URL the API takes, and a **note**, exactly as typed, otherwise: words around a URL, two URLs, or a URL the API would refuse. Its heading says which, as the text changes. `Outgoing.fromText` in `lib/api/outgoing.dart` holds the rule, which the web app follows too; its doc comment lists each check. A link is sent with no title.
+The send sheet sends a **link** when its text, trimmed, is one absolute `http` or `https` URL the API takes, and a **note**, exactly as typed, otherwise: words around a URL, two URLs, or a URL the API would refuse. Its heading says which, as the text changes. `Outgoing.fromText` in `lib/api/outgoing.dart` holds the rule, which is the web app's too, but for a stricter host check that the web app has yet to take; its doc comment lists each check. A link is sent with no title.
 
 Passel is in Android's share sheet for plain text (`ACTION_SEND` of `text/plain`), so sharing a page from Chrome, or text from any app, opens the send sheet with the text in it, for the user to send. Files aren't offered, because the API has no file kind yet.
 
