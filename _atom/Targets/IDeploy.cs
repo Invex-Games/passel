@@ -185,6 +185,8 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                     "deploy/test/monitoring-tests.sh",
                     "deploy/test/log-trim-tests.sh",
                     "deploy/test/backup-tests.sh",
+                    "eng/bootstrap.sh",
+                    "eng/cloud-setup.sh",
                 ];
 
                 if (FindOnPath("shellcheck") is not null)
