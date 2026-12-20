@@ -158,15 +158,17 @@ case "$mode" in
         dotnet restore Passel.slnx --verbosity quiet || echo "The restore failed; the first build will restore" >&2
 
         log "Pulling the test images"
-        started_docker=0
-        docker_up || { start_docker && started_docker=1; } || true
+        # Whatever this script starts it stops again, even after a failed start: a dockerd that answered too late may
+        # still be running. A failed stop fails the setup script, so that no snapshot keeps a half-written /var/lib/docker
+        docker_was_up=0
+        docker_up && docker_was_up=1
+        if [ "$docker_was_up" -eq 0 ]; then start_docker || true; fi
         if docker_up; then
             pull_images || true
-            # A failed stop fails the setup script, so that no snapshot keeps a half-written /var/lib/docker
-            if [ "$started_docker" -eq 1 ]; then stop_docker; fi
         else
             echo "Docker is not running, so no images were pulled" >&2
         fi
+        if [ "$docker_was_up" -eq 0 ]; then stop_docker; fi
         log "Cloud setup complete"
         ;;
 
