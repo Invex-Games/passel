@@ -87,11 +87,14 @@ function cut(text: string, max: number): string {
 
 /**
  * A link's title from a tab's title: trimmed, without null characters, cut to 256 characters, and `null` when
- * nothing is left or when it is only the URL again (Chrome's title for a page that has none).
+ * nothing is left or when it is only the URL again, with or without its scheme (Chrome's title for a page that has
+ * none).
  */
 export function linkTitle(title: string | undefined | null, url: string): string | null {
-    const cleaned = trimApiWhitespace(cut(trimApiWhitespace((title ?? '').replaceAll('\0', '')), maxTitleLength));
-    return cleaned.length === 0 || cleaned === url ? null : cleaned;
+    const whole = trimApiWhitespace((title ?? '').replaceAll('\0', ''));
+    // Compared before it is cut, so a long URL standing in for a missing title isn't sent cut short as the title.
+    if (whole.length === 0 || whole === url || whole === url.replace(/^https?:\/\//, '')) return null;
+    return trimApiWhitespace(cut(whole, maxTitleLength));
 }
 
 /** A link to send, or why the URL can't be sent. */

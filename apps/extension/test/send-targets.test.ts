@@ -60,6 +60,9 @@ describe('linkTitle', () => {
         expect(linkTitle('   ', page)).toBeNull();
         expect(linkTitle(undefined, page)).toBeNull();
         expect(linkTitle(page, page)).toBeNull();
+        const long = `https://example.com/${'a'.repeat(300)}`;
+        expect(linkTitle(long, long)).toBeNull();
+        expect(linkTitle('example.com/article?id=1#top', page)).toBeNull();
     });
 
     it('drops null characters', () => {
