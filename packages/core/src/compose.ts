@@ -10,11 +10,15 @@ export const maxUrlLength = 2048;
 const whitespaceOrControl = /[\s\u0000-\u001f\u007f-\u009f]/;
 // The scheme and its two slashes, written out: the URL parser also accepts `http:example.com` and `http:\\example`.
 const httpPrefix = /^https?:\/\//i;
+// An ASCII character .NET's `Uri` refuses in a host name: it takes only letters, digits, `-`, `.` and `_`, and
+// leaves any character above ASCII to IDN. That also refuses a percent sign.
+const hostNameRefused = /[^A-Za-z0-9._\-\u0080-\uffff]/;
 
 /**
- * Whether the host, as written, is one .NET's `Uri` accepts as well as the URL parser: it refuses a percent sign in
- * a host and an empty label (`a..b`, `.a.com`), which the parser takes. One trailing dot is fine. A bracketed
- * IPv6 address is left to the parser.
+ * Whether the host, as written, is one .NET's `Uri` accepts as well as the URL parser: it refuses any ASCII
+ * character in a host but letters, digits, `-`, `.` and `_` (so `exa!mple.com` and a percent sign), and an
+ * empty label (`a..b`, `.a.com`), where the parser takes many of those. One trailing dot is fine. A bracketed IPv6 address
+ * is left to the parser.
  */
 function hostAsWrittenIsSafe(url: string): boolean {
     const afterScheme = url.slice(url.indexOf('://') + 3);
@@ -23,7 +27,7 @@ function hostAsWrittenIsSafe(url: string): boolean {
     if (hostAndPort.startsWith('[')) return true;
     const colon = hostAndPort.indexOf(':');
     const host = colon === -1 ? hostAndPort : hostAndPort.slice(0, colon);
-    if (host.includes('%')) return false;
+    if (hostNameRefused.test(host)) return false;
     const labels = (host.endsWith('.') ? host.slice(0, -1) : host).split('.');
     return labels.every((label) => label.length > 0);
 }
