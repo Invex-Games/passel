@@ -1,76 +1,97 @@
 <!--
-    The popup: the feed and the send field, with a card at the top that sends the tab it opened on. While it is open
-    it holds the event stream; it starts again from `resync` each time it opens, because Chrome stops a Manifest V3
-    service worker that only holds a stream.
+    The popup. With Google sign-in it shows the sign-in page until there is a sign-in, then the feed. Google's sign-in
+    runs in the background service worker, because the popup closes as soon as Google's window takes the focus: the
+    worker stores the tokens, and the popup sees them the next time it opens (or at once, if it is still open). An
+    outcome the popup didn't see, such as "Passel is full", waits for it in storage.session.
 -->
 <script lang="ts">
-    import { FeedStore } from '@passel/core';
-    import { Button, FeedScreen, LegalLinks, Snackbar } from '@passel/ui/components';
+    import { FeedStore, type SessionState } from '@passel/core';
+    import { Button, LegalLinks, SignInScreen } from '@passel/ui/components';
     import { onMount } from 'svelte';
+    import { fromStore } from 'svelte/store';
     import { browser } from 'wxt/browser';
-    import { failureMessage } from '../../src/background-send.ts';
-    import { createApiClient, devUser } from '../../src/api.ts';
+    import { createApiClient, createSession, devUser } from '../../src/api.ts';
     import { websiteOrigin } from '../../src/config.ts';
-    import { tabTarget, type SendTarget, type TabInfo } from '../../src/send-targets.ts';
+    import { outcomeKey, signInMessage, type ExtensionSignInOutcome } from '../../src/google-sign-in.ts';
+    import PopupFeed from './PopupFeed.svelte';
 
-    const store = new FeedStore({ api: createApiClient() });
+    const session = createSession();
+    const devState: SessionState = { status: 'signed-in', user: { id: devUser, name: devUser } };
+    const auth = session ? fromStore(session) : null;
+    const current = $derived(auth?.current ?? devState);
 
-    // Opening the popup grants activeTab, so the active tab's URL and title are filled in.
-    let tab = $state<TabInfo | null>(null);
-    let target = $state<SendTarget | null>(null);
-    let sending = $state(false);
-    let sent = $state(false);
-    let message = $state<string | null>(null);
+    let signingIn = $state(false);
+    let full = $state(false);
+    let error = $state<string | null>(null);
 
-    onMount(() => {
-        browser.tabs
-            .query({ active: true, currentWindow: true })
-            .then(([active]) => {
-                tab = active ?? {};
-                target = tabTarget(active);
-            })
-            .catch(() => {
-                tab = {};
-                target = tabTarget(undefined);
-            });
-    });
-
-    async function sendTab(): Promise<void> {
-        if (!target?.ok || sending) return;
-        sending = true;
-        // Through the store, so the link joins the feed below at once.
-        const result = await store.send(target.request);
-        sending = false;
-        if (result.ok) sent = true;
-        else message = failureMessage(result.error);
+    function show(outcome: ExtensionSignInOutcome | undefined): void {
+        full = outcome?.kind === 'full';
+        error = outcome?.kind === 'failed' ? outcome.message : null;
     }
 
-    const label = $derived(sending ? 'Sending…' : sent ? 'Sent' : 'Send this tab');
-    const shown = $derived(target?.ok && target.request.kind === 'link' ? (target.request.title ?? target.request.url) : null);
+    onMount(() => {
+        if (!session) return;
+        void session.start();
+        void browser.storage.session
+            .get(outcomeKey)
+            .then((stored) => show(stored[outcomeKey] as ExtensionSignInOutcome | undefined))
+            .catch(() => {});
+        return () => session.stop();
+    });
+
+    async function signIn(): Promise<void> {
+        if (signingIn) return;
+        signingIn = true;
+        error = null;
+        try {
+            show((await browser.runtime.sendMessage(signInMessage)) as ExtensionSignInOutcome | undefined);
+        } catch {
+            error = 'Couldn’t start Google’s sign-in. Try again.';
+        } finally {
+            signingIn = false;
+        }
+    }
+
+    function back(): void {
+        show(undefined);
+        void browser.storage.session.remove(outcomeKey).catch(() => {});
+    }
+
+    // One feed per signed-in user.
+    let feed: { readonly id: string; readonly store: FeedStore } | null = null;
+    function feedFor(id: string): FeedStore {
+        if (feed?.id !== id) feed = { id, store: new FeedStore({ api: createApiClient(session) }) };
+        return feed.store;
+    }
 </script>
 
-<FeedScreen {store} user={devUser} size="compact">
-    <!-- The tab card is the popup's quickest action, so it comes first in the content, under the app bar. -->
-    {#snippet top()}
-        <section class="bg-tertiary-container text-on-tertiary-container flex items-center gap-3 rounded-xl p-4" aria-label="This tab">
-            <div class="min-w-0 flex-1">
-                <p class="text-label-large font-medium opacity-80">This tab</p>
-                {#if target && !target.ok}
-                    <!-- The reason wraps, so it is read in full, and the tooltip says the same. -->
-                    <p class="text-title-medium font-semibold" title={target.reason}>{target.reason}</p>
-                {:else}
-                    <!-- A tab's title or address can be long, so it is cut to one line, and the tooltip has the address. -->
-                    <p class="text-title-medium truncate font-semibold" title={tab?.url}>{shown ?? '…'}</p>
-                {/if}
-            </div>
-            <Button variant="filled" disabled={!target?.ok || sending || sent} onclick={sendTab}>
-                {label}
-            </Button>
-        </section>
-    {/snippet}
-    {#snippet footer()}
-        <LegalLinks origin={websiteOrigin} newTab />
-    {/snippet}
-</FeedScreen>
+{#snippet legal()}
+    <LegalLinks origin={websiteOrigin} newTab />
+{/snippet}
 
-<Snackbar {message} onclose={() => (message = null)} />
+{#if current.status === 'signed-in'}
+    {#key current.user.id}
+        <PopupFeed
+            store={feedFor(current.user.id)}
+            user={current.user.name ?? 'your Google account'}
+            onsignout={session ? () => void session.signOut() : undefined}
+        />
+    {/key}
+{:else if current.status === 'signed-out'}
+    <SignInScreen size="compact" {full} {error} onback={back} footer={legal}>
+        {#snippet button()}
+            <Button variant="filled" size="large" disabled={signingIn} onclick={signIn}>
+                <span class="bg-surface-container-lowest grid size-7 place-items-center rounded-full" aria-hidden="true">
+                    <!-- Google's "G", in Google's own colours, as its sign-in branding asks. -->
+                    <svg viewBox="0 0 48 48" class="size-5">
+                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                    </svg>
+                </span>
+                {signingIn ? 'Signing in…' : 'Sign in with Google'}
+            </Button>
+        {/snippet}
+    </SignInScreen>
+{/if}

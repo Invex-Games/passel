@@ -26,7 +26,7 @@ export interface BackgroundSendOptions {
 export function failureMessage(error: unknown): string {
     if (!(error instanceof ApiError)) return "Couldn't send.";
     if (error.outcomeUnknown) return "Couldn't send. It may have arrived anyway, so check the feed before sending again.";
-    if (error.isUnauthorized) return 'Passel refused your sign-in.';
+    if (error.isUnauthorized) return 'You’re signed out of Passel. Open it from the toolbar to sign in.';
     return `Couldn't send: ${error.message}`;
 }
 
