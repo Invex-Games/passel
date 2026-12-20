@@ -7,11 +7,12 @@ import '../providers.dart';
 import '../theme/motion.dart';
 import '../theme/passel_tokens.g.dart';
 
-/// Opens the send sheet, which springs up from the bottom, with [initialText] in it. Answers true
-/// when something was sent.
+/// Opens the send sheet, which springs up from the bottom, with [initialText] in it and
+/// [initialSubject] as the title of a shared link. Answers true when something was sent.
 Future<bool> showSendSheet(
   BuildContext context, {
   String initialText = '',
+  String? initialSubject,
 }) async {
   final spring = SpringCurve(PasselMotion.defaultSpatial, overshoot: false);
   final sent = await showModalBottomSheet<bool>(
@@ -26,7 +27,8 @@ Future<bool> showSendSheet(
             reverseCurve: Curves.easeInCubic,
             reverseDuration: PasselMotion.short4,
           ),
-    builder: (context) => SendSheet(initialText: initialText),
+    builder: (context) =>
+        SendSheet(initialText: initialText, initialSubject: initialSubject),
   );
 
   return sent ?? false;
@@ -35,10 +37,15 @@ Future<bool> showSendSheet(
 /// Writes and sends a note, or a link when the text is one URL ([Outgoing.fromText]). A failed send
 /// isn't retried: the sheet keeps the text and says what went wrong, and the user sends it again.
 class SendSheet extends ConsumerStatefulWidget {
-  const SendSheet({super.key, this.initialText = ''});
+  const SendSheet({super.key, this.initialText = '', this.initialSubject});
 
   /// The text the sheet opens with, such as what another app shared.
   final String initialText;
+
+  /// The subject shared with [initialText], such as a page's title from Chrome. It is the link's
+  /// title, as [Outgoing.fromText] makes it, only while the text is still the link that was shared:
+  /// edited into another URL or a note, it has none.
+  final String? initialSubject;
 
   @override
   ConsumerState<SendSheet> createState() => _SendSheetState();
@@ -61,8 +68,21 @@ class _SendSheetState extends ConsumerState<SendSheet> {
     super.dispose();
   }
 
+  // The link that was shared, if the sheet opened with one, which the subject is the title of
+  late final _sharedUrl = switch (Outgoing.fromText(widget.initialText)) {
+    OutgoingLink(:final url) => url,
+    OutgoingNote() => null,
+  };
+
+  // What Send sends: the subject goes only with the link it was shared with
+  Outgoing get _outgoing {
+    final outgoing = Outgoing.fromText(_text.text);
+    return outgoing is OutgoingLink && outgoing.url == _sharedUrl
+        ? Outgoing.fromText(_text.text, subject: widget.initialSubject)
+        : outgoing;
+  }
+
   // The API's whitespace test decides; this only keeps Send off for an obviously empty note
-  bool get _isLink => Outgoing.fromText(_text.text) is OutgoingLink;
 
   bool get _canSend => !_sending && _text.text.trim().isNotEmpty;
 
@@ -73,7 +93,7 @@ class _SendSheetState extends ConsumerState<SendSheet> {
     });
 
     try {
-      await ref.read(feedProvider.notifier).send(Outgoing.fromText(_text.text));
+      await ref.read(feedProvider.notifier).send(_outgoing);
       // A sheet the user dismissed while it sent is already on its way out; popping again would
       // pop the feed instead
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
@@ -94,6 +114,11 @@ class _SendSheetState extends ConsumerState<SendSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final outgoing = _outgoing;
+    final title = switch (outgoing) {
+      OutgoingLink(:final title) => title,
+      OutgoingNote() => null,
+    };
 
     // Scrolls when the note, the error and the button don't fit above the keyboard
     return Padding(
@@ -105,9 +130,35 @@ class _SendSheetState extends ConsumerState<SendSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              _isLink ? 'Send a link' : 'Send a note',
+              outgoing is OutgoingLink ? 'Send a link' : 'Send a note',
               style: theme.textTheme.headlineMedium,
             ),
+            // The title as it will be sent, after the API's rules, so the user sees what goes
+            if (title != null) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                label: 'Title',
+                child: Container(
+                  key: const Key('send-sheet-title'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    title,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _text,

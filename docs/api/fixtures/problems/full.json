@@ -1,0 +1,7 @@
+{
+  "type": "https://passel.link/problems/full",
+  "title": "Passel is full",
+  "status": 403,
+  "detail": "Passel has room for no more accounts, so it can't create one for this Google account.",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+}

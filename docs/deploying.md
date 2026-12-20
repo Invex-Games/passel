@@ -119,6 +119,19 @@ In that order: the new `compose.yaml` requires the key, so once it is installed,
 
 **The Google client ids** aren't secrets, and nothing on the server sets them: the web, extension and Android client ids ([0014](decisions/0014-owner-only-steps.md)) are in the API's `appsettings.json` as `Auth:Google:ClientIds`, the audiences a Google ID token may name. A new OAuth client whose tokens name it as their audience goes there, in a pull request. The API fetches Google's signing keys from `accounts.google.com` and caches them, so it needs outbound HTTPS, which the `backend` network has.
 
+## The signup cap
+
+Passel has room for 100 accounts, the owner's included ([0006](decisions/0006-signup-cap.md)). A sign-in that would create an account past the cap gets the "Passel is full" page; an existing user always signs in, on any device. A deleted account frees its place. Two optional values in `/opt/passel/.env`, which `compose.yaml` hands the API as `Signup__Cap` and `Signup__AllowList`, change that. With neither set, the cap is 100 and nobody is let past it.
+
+| Value | What it does |
+|-|-|
+| `PASSEL_SIGNUP_CAP` | The cap, a whole number. Lowering it below the accounts there are turns nobody away; it only stops new ones |
+| `PASSEL_SIGNUP_ALLOW_LIST` | Who may create an account past the cap, comma-separated: Google subjects (the ID token's `sub`, digits), or email addresses, which match only when Google says the address is verified and the client asked Google for the email. For example `PASSEL_SIGNUP_ALLOW_LIST=104593827364512345678,someone@example.com` |
+
+To change either, edit `.env` (`sudo nano /opt/passel/.env`), then deploy again, for example by re-running the latest Build run's `Deploy` job: the API reads them at startup. The API never stores or logs the email it checks, and logs a refused sign-in without saying whose.
+
+The first `compose.yaml` with these values needs the server's files updated once (`cd ~/passel && git pull && sudo bash deploy/server/install.sh`, [Changing the server's files](#changing-the-servers-files)). Until then the API runs with the defaults, which are the same as leaving both unset.
+
 ## Deploying
 
 Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment, as does `PublishApk`, which publishes the Android APK ([Android releases](android-releases.md)). Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.

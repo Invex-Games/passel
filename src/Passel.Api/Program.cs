@@ -73,6 +73,8 @@ if (!builder.Environment.IsDevelopment())
 builder.Services.Configure<ClientErrorOptions>(builder.Configuration.GetSection(ClientErrorOptions.SectionName));
 builder.Services.AddSingleton<ClientErrorLimiter>();
 
+// The signup cap and its allow list (decision 0006), read once: a change takes a restart
+builder.Services.AddSingleton(SignupOptions.Read(builder.Configuration));
 builder.Services.AddSingleton<UserAccounts>();
 builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<ItemNotificationListener>();

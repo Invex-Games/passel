@@ -108,6 +108,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         // Google is the fake one, which Development may reach over http
         builder.UseSetting("Auth:Google:MetadataAddress", FakeGoogle.MetadataAddress().GetAwaiter().GetResult());
 
+        // The shared database collects users from every run, so the signup cap is out of the way unless a test sets it
+        builder.UseSetting("Signup:Cap", int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
         for (var i = 0; i < FakeGoogle.ClientIds.Length; i++)
             builder.UseSetting($"Auth:Google:ClientIds:{i}", FakeGoogle.ClientIds[i]);
 

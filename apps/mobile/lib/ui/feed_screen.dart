@@ -27,7 +27,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   // The arrivals whose spring has started, which a rebuilt card shows settled
   final _played = <String>{};
 
-  StreamSubscription<String>? _shares;
+  StreamSubscription<Share>? _shares;
   int _openSheets = 0;
 
   @override
@@ -46,14 +46,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
 
   // What another app shared opens the sheet with it, for the user to send. The newest share wins:
   // a sheet already open closes first, as if dismissed
-  void _shared(String text) {
+  void _shared(Share share) {
     if (!mounted) return;
 
     if (_openSheets > 0) {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
 
-    _openSendSheet(initialText: text);
+    _openSendSheet(initialText: share.text, initialSubject: share.subject);
   }
 
   void _maybeLoadOlder() {
@@ -62,9 +62,16 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
   }
 
-  Future<void> _openSendSheet({String initialText = ''}) async {
+  Future<void> _openSendSheet({
+    String initialText = '',
+    String? initialSubject,
+  }) async {
     _openSheets++;
-    final sent = await showSendSheet(context, initialText: initialText);
+    final sent = await showSendSheet(
+      context,
+      initialText: initialText,
+      initialSubject: initialSubject,
+    );
     _openSheets--;
 
     if (sent && mounted) {

@@ -48,7 +48,7 @@ Every endpoint but `GET /api/health`, `POST /api/client-errors` and the three un
 
 Google is the only sign-in ([0005](../decisions/0005-sign-in-providers.md)). As the proof of concept learned ([notes](../poc-notes.md)), a client exchanges a Google ID token once for Passel's own tokens, and from then on talks to Passel only. The numbers are [0017](../decisions/0017-tokens-and-limits.md)'s.
 
-1. **The client asks Google for an ID token,** passing a nonce it generates: a new random value, such as 16 random bytes in hex, for every sign-in. Each client uses its own OAuth client: the web app and the extension their own, and the Android app the web client id as its server client id, which Google's Android sign-in asks for.
+1. **The client asks Google for an ID token,** passing a nonce it generates: a new random value, such as 16 random bytes in hex, for every sign-in. Each client uses its own OAuth client: the web app and the extension their own, and the Android app the web client id as its server client id, which Google's Android sign-in asks for. Clients ask for the `openid`, `profile` and `email` scopes: the token's verified email is how the owner can let someone past the [signup cap](#the-signup-cap) by address. The API never stores it.
 2. **It sends the token and the nonce** to `POST /api/auth/google`:
 
    ```json
@@ -62,7 +62,23 @@ Google is the only sign-in ([0005](../decisions/0005-sign-in-providers.md)). As 
    { "accessToken": "EXAMPLE.passel-access-token.NOT-REAL", "expiresIn": 900, "refreshToken": "00000000000000000000000000000000.EXAMPLE-refresh-token-NOT-REAL-000000000000", "user": { "id": "Rb4nT8kWq2Lm9Zx3VcP7sYd", "name": "Sam Example" } }
    ```
 
-   A token Google's checks refuse gets **401**; a missing or empty `idToken` or `nonce` gets **400**. When the [signup cap](../decisions/0006-signup-cap.md) arrives, it refuses a new account here, with a problem the clients show as the "Passel is full" page.
+   A token Google's checks refuse gets **401**; a missing or empty `idToken` or `nonce` gets **400**. A sign-in that would create an account past the [signup cap](#the-signup-cap) gets **403** "Passel is full".
+
+#### The signup cap
+
+Passel has room for a fixed number of accounts, 100 unless the owner sets another, and the owner's counts ([0006](../decisions/0006-signup-cap.md)).
+
+- **Only a new account is refused.** A sign-in for an account that exists always succeeds, on any device, even when the owner has lowered the cap below the accounts there are.
+- **The refusal** is **403**, with this problem, and creates nothing: no account, no installation. Clients recognise it by its `type` and show the "Passel is full" page. There is no waitlist, and nothing about the person is kept:
+
+  ```json
+  { "type": "https://passel.link/problems/full", "title": "Passel is full", "status": 403, "detail": "Passel has room for no more accounts, so it can't create one for this Google account.", "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00" }
+  ```
+
+  The `type` is an identifier: nothing is served at that address.
+- **Past the cap,** only the owner's allow list gets in, by Google subject or by a verified email. There are no invites from users and no admin UI; the owner sets both in the server's configuration ([Deploying](../deploying.md#the-signup-cap)).
+- **A deleted account frees its place:** the cap counts the accounts that exist.
+- **Concurrent sign-ins** queue for the last place, so two at once can't both take it.
 
 **The tokens:**
 
@@ -119,7 +135,7 @@ An item is a note or a link. The `kind` property says which, and the other prope
 - **`kind` may come anywhere among the properties** of a request, not only first. (In System.Text.Json this means `AllowOutOfOrderMetadataProperties`.)
 - **Clients skip an item whose `kind` they don't know,** in the list and in events. Files arrive later as another kind, and older app versions must keep working when they do.
 - **Text is stored exactly as sent.** Nothing is trimmed or normalised. Lengths are counted in UTF-16 code units, which is what .NET, Dart and JavaScript all count as a string's length.
-- **Clients choose the kind from what was typed.** When the text, trimmed, is a single absolute URL that starts with `http://` or `https://`, has a host whose ASCII characters are only letters, digits, `-`, `.` and `_` (or a bracketed IPv6 address) and which has no empty label (one trailing dot is fine), is at most 2,048 code units and has no whitespace or control characters inside, the client sends it, trimmed, as a link with no title. Anything else is sent as a note, exactly as typed. The test is stricter than the API's, so text it calls a link is never refused ([`compose.ts`](../../packages/core/src/compose.ts) in the web clients).
+- **Clients choose the kind from what was typed.** When the text, trimmed, is a single absolute URL that starts with `http://` or `https://`, has a host whose ASCII characters are only letters, digits, `-`, `.` and `_` (or a bracketed IPv6 address) and which has no empty label (one trailing dot is fine), is at most 2,048 code units and has no whitespace or control characters inside, the client sends it, trimmed, as a link: with no title when it was typed, and with the page's title when it is a page shared from the Android share sheet or a tab sent from the extension. Anything else is sent as a note, exactly as typed. The test is stricter than the API's, so text it calls a link is never refused ([`compose.ts`](../../packages/core/src/compose.ts) in the web clients).
 - **"Whitespace only" is the API's test,** .NET's `string.IsNullOrWhiteSpace`. Dart's and JavaScript's `trim` treat a few characters differently (U+FEFF, for example). Clients may check first, to disable the Send button, but the API's answer decides.
 
 | Field | Rule |
@@ -153,7 +169,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 }
 ```
 
-- **Clients branch on the HTTP status,** not on `type`. They show `detail`, or `title` when there is no `detail`. Passel-specific `type` URIs arrive with the first error a client must tell apart from others of the same status (the signup cap is likely the first).
+- **Clients branch on the HTTP status,** not on `type`, with one exception so far. They show `detail`, or `title` when there is no `detail`. Passel's own `type` URIs, under `https://passel.link/problems/`, mark the errors a client must tell apart from others of the same status; the only one is `https://passel.link/problems/full`, the [signup cap](#the-signup-cap)'s 403. The URIs are identifiers, and nothing is served at them.
 - **A validation problem** (400) has `errors`, keyed by the field's JSON name, or by the query parameter's name for `cursor` and `limit`. The messages are for people. A body that can't be read at all (malformed JSON, a missing or unknown `kind`) gets a 400 that may have no `errors`.
 
 | Status | When |
@@ -161,6 +177,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 200, 201, 204 | Success. A send answers **201** with the whole item and a `Location` of `/api/items/{id}`; a delete answers **204** with no body |
 | 400 | A request that breaks a rule, or an invalid `cursor` or `limit` |
 | 401 | No credentials, or credentials the API doesn't accept: refresh once, then sign in again. The body may be empty |
+| 403 | A sign-in that would create an account past the [signup cap](#the-signup-cap): show the "Passel is full" page |
 | 404 | A malformed id, a missing item, or another user's item |
 | 413 | A request body over 1 MB, or over 16 KB for an error report or an `/api/auth` request |
 | 415 | A request body that isn't `application/json` |
@@ -287,7 +304,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 
 | Part | One line |
 |-|-|
-| Signup cap | `POST /api/auth/google` refuses a new account past the cap with a problem the clients show as "Passel is full" ([0006](../decisions/0006-signup-cap.md)). Existing accounts always sign in |
 | Files | A third item kind, `file`: an upload endpoint, then a send that names the upload, a download and a thumbnail. Files are served under `Content-Security-Policy: sandbox` ([poc-notes](../poc-notes.md)) |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
 | Devices | `/api/devices`: one per installation, registered idempotently with a client-generated installation id. A send may name the device it came from. Today every sign-in is a new installation, which this ties to a device |

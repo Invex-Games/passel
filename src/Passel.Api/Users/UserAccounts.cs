@@ -1,12 +1,28 @@
 using Marten;
+using MartenSessionOptions = Marten.Services.SessionOptions;
 using Npgsql;
 using Passel.Api.Ids;
 
 namespace Passel.Api.Users;
 
-/// <summary>Finds users, creates a development user on its first request, and a Google user on its first sign-in.</summary>
-public sealed class UserAccounts(IDocumentStore store, IdGenerator idGenerator, ILogger<UserAccounts> logger)
+/// <summary>
+///     Finds users, creates a development user on its first request, and a Google user on its first sign-in, within
+///     the signup cap (decision 0006).
+/// </summary>
+public sealed class UserAccounts(
+    IDocumentStore store,
+    NpgsqlDataSource dataSource,
+    IdGenerator idGenerator,
+    SignupOptions signup,
+    ILogger<UserAccounts> logger)
 {
+    /// <summary>
+    ///     The key of the transaction-level advisory lock that account creation takes, so that creations queue and
+    ///     there is never one account past the cap. Fixed: every API process must use the same one.
+    /// </summary>
+    public const long SignupLockKey = 0x7061_7373_656C_0006; // "passel", then the decision's number
+
+
     // Serialises creation in this process, so the clients that all start as `dev` don't race each other into the
     // unique index on every first run. The index still settles a race between processes.
     private readonly SemaphoreSlim _creating = new(1, 1);
@@ -68,9 +84,10 @@ public sealed class UserAccounts(IDocumentStore store, IdGenerator idGenerator, 
 
     /// <summary>
     ///     The user this sign-in is keyed to, created on its first sign-in. Keeps the name to show up to date with
-    ///     the issuer's.
+    ///     the issuer's. Null when there is no such user yet and Passel is full: the cap is reached, and the identity
+    ///     isn't on the allow list. An existing user always signs in.
     /// </summary>
-    public async Task<UserDocument> FindOrCreateSignedInUser(Auth.GoogleIdentity identity,
+    public async Task<UserDocument?> FindOrCreateSignedInUser(Auth.GoogleIdentity identity,
         CancellationToken cancellationToken)
     {
         if (await FindSignedInUser(identity, cancellationToken) is { } existing)
@@ -92,14 +109,45 @@ public sealed class UserAccounts(IDocumentStore store, IdGenerator idGenerator, 
     }
 
     /// <summary>
-    ///     Creates the account. Only a new account comes here: an existing one always signs in (decision 0006).
+    ///     Creates the account, or returns null when Passel is full. Only a new account comes here: an existing one
+    ///     always signs in (decision 0006).
     /// </summary>
     /// <remarks>
-    ///     The signup cap (decision 0006) belongs here: one transaction that takes the advisory lock, counts the
-    ///     accounts, and inserts only below the cap or for an allow-listed subject.
+    ///     One transaction takes the advisory lock, looks for the user again (another process may have created it
+    ///     while this one waited), counts the accounts from a sign-in, and inserts only below the cap or for an
+    ///     allow-listed identity. Concurrent creations, in any process, queue on the lock, so the count each sees is
+    ///     final until it commits. Development users aren't counted: they exist only in Development, and are created
+    ///     outside the lock.
     /// </remarks>
-    private async Task<UserDocument> CreateSignedInUser(Auth.GoogleIdentity identity, CancellationToken cancellationToken)
+    private async Task<UserDocument?> CreateSignedInUser(Auth.GoogleIdentity identity, CancellationToken cancellationToken)
     {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await using (var lockCommand = new NpgsqlCommand("select pg_advisory_xact_lock($1)", connection, transaction))
+        {
+            lockCommand.Parameters.Add(new() { Value = SignupLockKey });
+            await lockCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using var session = store.LightweightSession(MartenSessionOptions.ForTransaction(transaction, shouldAutoCommit: false));
+
+        if (await session.Query<UserDocument>()
+                .FirstOrDefaultAsync(u => u.Issuer == identity.Issuer && u.Subject == identity.Subject,
+                    cancellationToken) is { } existing)
+            return await KeepNameCurrent(existing, identity.Name, cancellationToken);
+
+        var accounts = await session.Query<UserDocument>().CountAsync(u => u.Issuer != null, cancellationToken);
+
+        if (accounts >= signup.Cap && !signup.Allows(identity))
+        {
+            // Nothing about who: the log says only that someone was turned away
+            logger.LogInformation("Refused a new sign-in: Passel is full ({Accounts} of {Cap} accounts)", accounts,
+                signup.Cap);
+
+            return null;
+        }
+
         var (id, createdAt) = idGenerator.Next();
 
         var user = new UserDocument
@@ -111,12 +159,12 @@ public sealed class UserAccounts(IDocumentStore store, IdGenerator idGenerator, 
             CreatedAt = createdAt,
         };
 
-        await using var session = store.LightweightSession();
         session.Insert(user);
 
         try
         {
             await session.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex) when (IsUniqueViolation(ex))
         {
@@ -126,8 +174,10 @@ public sealed class UserAccounts(IDocumentStore store, IdGenerator idGenerator, 
                    throw new InvalidOperationException("The user for a sign-in vanished after a conflict", ex);
         }
 
-        // Never the subject or the name: the log is kept 14 days and says nothing about who signed up
-        logger.LogInformation("Created a user for a new sign-in");
+        // Never the subject, the name or the email: the log is kept 14 days and says nothing about who signed up
+        logger.LogInformation(accounts >= signup.Cap
+            ? "Created a user for a new sign-in past the cap, from the allow list"
+            : "Created a user for a new sign-in");
 
         return user;
     }

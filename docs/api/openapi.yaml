@@ -95,6 +95,10 @@ paths:
         `nonce` is the one sent here), then finds the user it names by issuer and subject, or
         creates one. Answers with an access token, a refresh token for a new installation, and the
         user. Each sign-in is a new installation. Needs no credentials.
+
+        A new account is created only below the signup cap (100 unless the owner sets another), or
+        for someone on the owner's allow list, by Google subject or verified email. An existing
+        account always signs in, whatever the cap.
       security: []
       requestBody:
         required: true
@@ -113,6 +117,27 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: |
+            Passel is full: the sign-in would create a new account past the signup cap, and the
+            Google account isn't on the owner's allow list. Nothing is created. Its `type` is
+            `https://passel.link/problems/full`, an identifier with nothing served at it, and the
+            clients show the "Passel is full" page. Signing in again won't help until a place
+            frees up.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://passel.link/problems/full
+                title: Passel is full
+                status: 403
+                detail: Passel has room for no more accounts, so it can't create one for this Google account.
         '413':
           $ref: '#/components/responses/AuthTooLarge'
         '415':
@@ -838,7 +863,9 @@ components:
       type: object
       description: |
         An RFC 9457 problem, as ASP.NET Core writes it. Clients branch on the HTTP status and show
-        `detail`, or `title` when there is no `detail`. They don't branch on `type` in milestone 2.
+        `detail`, or `title` when there is no `detail`. They branch on `type` only for Passel's
+        own, under `https://passel.link/problems/`; the only one is `https://passel.link/problems/full`,
+        the signup cap's 403 on `POST /api/auth/google`.
       properties:
         type:
           type: string
