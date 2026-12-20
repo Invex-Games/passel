@@ -12,3 +12,5 @@
 - [Decisions](/decisions/README.md)
   - [The decision agenda](/decisions/agenda.md)
 - [The owner's checklist](/setup/owner-checklist.md)
+- History
+  - [The kickoff brief](/history/kickoff.md)

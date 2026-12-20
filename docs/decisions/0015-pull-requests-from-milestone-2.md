@@ -2,7 +2,7 @@
 
 - **Date:** 17 December 2026
 - **Status:** Accepted
-- **Changes:** "How work lands" in [KICKOFF.md](../../KICKOFF.md), which pushed the repository in milestone 3
+- **Changes:** "How work lands" in [the kickoff brief](../history/kickoff.md), which pushed the repository in milestone 3
 
 ## Context
 

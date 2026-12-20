@@ -87,7 +87,7 @@ Decisions [0003](../decisions/0003-one-origin.md), [0005](../decisions/0005-sign
 - [ ] **Register the Android app,** under Project settings, then General, then Add app, then Android:
   - Package name: `link.passel.app`. Nickname: `Passel`.
   - SHA-1: the same as step 3 (optional for FCM).
-  - Download `google-services.json`, but **don't commit it**. Its values go to CI as variables, and the file is written at build time (see Lessons in KICKOFF.md).
+  - Download `google-services.json`, but **don't commit it**. Its values go to CI as variables, and the file is written at build time ([Gotchas](https://github.com/Invex-Games/passel/blob/main/AGENTS.md#gotchas) in AGENTS.md).
   - **Send to Claude**, from that file: `project_info.project_number`, `project_info.project_id`, `client[0].client_info.mobilesdk_app_id` and `client[0].api_key[0].current_key`. They become variables (*provisional*): `FIREBASE_PROJECT_NUMBER`, `FIREBASE_PROJECT_ID`, `FIREBASE_ANDROID_APP_ID` and `FIREBASE_ANDROID_API_KEY`. These are public identifiers, not secrets.
 - [ ] **Check the FCM API:** under Project settings, then Cloud Messaging, "Firebase Cloud Messaging API (V1)" shows as **Enabled**. The legacy API stays off.
 - [ ] **The service account,** in the Google Cloud console, under IAM and Admin, then Service accounts, then Create:

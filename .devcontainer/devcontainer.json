@@ -30,6 +30,6 @@
   // The tools directory and the new volume start owned by root
   "onCreateCommand": "sudo mkdir -p /opt/passel-tools && sudo chown -R vscode:vscode /opt/passel-tools /home/vscode/.claude",
 
-  // Claude Code from Anthropic's native installer, at a pinned version (KICKOFF.md, Versions)
+  // Claude Code from Anthropic's native installer, at a pinned version (AGENTS.md, Where each version is pinned)
   "postCreateCommand": "bash eng/bootstrap.sh && curl -fsSL https://claude.ai/install.sh | bash -s 2.1.332"
 }

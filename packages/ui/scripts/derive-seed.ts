@@ -1,6 +1,6 @@
 // Works out Passel's brand seed from the icon, with the Material colour utilities' own quantiser and scorer
 // (QuantizerCelebi to 128 colours, then Score), the same pipeline as their sourceColorFromImage. The seed was
-// derived once and recorded in src/tokens/seed.ts and in KICKOFF.md's Design section; this script is kept so the
+// derived once and recorded in src/tokens/seed.ts and in AGENTS.md's Design convention; this script is kept so the
 // derivation can be checked, and test/seed.test.ts runs it again.
 //
 //   npm run derive-seed --workspace @passel/ui

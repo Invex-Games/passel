@@ -2,9 +2,9 @@
 
 **Decided on 17 December 2026.** Every item below was settled in the session; the answers are records 0001 to 0014 in this folder. The owner chose differently from the recommendation on two points: backups go to Azure Blob Storage, not B2 or R2 (0009), and error alerts are log-based with Loki and Grafana, not Sentry (0011). This agenda is kept as the record of what was asked.
 
-Written at the end of milestone 1, on 17 December 2026, for one decision session with the owner. It lists every [open point](../../KICKOFF.md#open-points), every [question to answer before milestone 2](../../KICKOFF.md#questions-to-answer-before-milestone-2) and every [owner-only step](../../KICKOFF.md#2-owner-only-steps-up-front-and-in-order), each with a recommendation.
+Written at the end of milestone 1, on 17 December 2026, for one decision session with the owner. It lists every [open point](../history/kickoff.md#open-points), every [question to answer before milestone 2](../history/kickoff.md#questions-to-answer-before-milestone-2) and every [owner-only step](../history/kickoff.md#2-owner-only-steps-up-front-and-in-order), each with a recommendation.
 
-**How to use it:** for each item, accept the recommendation, pick an alternative, or write your own answer. Each answer becomes a dated decision record in this folder (`0001-...md` onwards), and KICKOFF.md then marks the point as decided, with a link to its record. Items marked **Blocks M2** must be answered before milestone 2 starts.
+**How to use it:** for each item, accept the recommendation, pick an alternative, or write your own answer. Each answer becomes a dated decision record in this folder (`0001-...md` onwards), and [the kickoff brief](../history/kickoff.md) then marked the point as decided, with a link to its record. Items marked **Blocks M2** must be answered before milestone 2 starts.
 
 ## Part 1: open points
 
@@ -19,7 +19,7 @@ It is permanent on Play and registered against the signing key. The Firebase app
 
 ### 2. The repository (blocks M2)
 
-- **Visibility. Recommendation: public.** On GitHub Free a public repository gets environments, environment secrets and required reviewers on `production`, so the deploy gate in [Secrets](../../KICKOFF.md#secrets) works as designed at no cost. A private repository needs GitHub Pro for environment secrets, and even then has no required reviewers. The server's own secrets never go through CI, so publishing the code exposes none of them.
+- **Visibility. Recommendation: public.** On GitHub Free a public repository gets environments, environment secrets and required reviewers on `production`, so the deploy gate in [Secrets](../history/kickoff.md#secrets) works as designed at no cost. A private repository needs GitHub Pro for environment secrets, and even then has no required reviewers. The server's own secrets never go through CI, so publishing the code exposes none of them.
 - **Name. Recommendation: `passel`,** under the same GitHub organisation as Atom. Say which account if that isn't right.
 - **License.** There are two reasonable choices:
   - **Recommendation: MIT,** the same as Atom. It is the simplest, and nobody else is meant to run the service.
@@ -150,8 +150,8 @@ Done all at once, after this session and before milestone 2, in this order, sinc
 | 8. Email forwarding (new) | Sets up `privacy@` and `abuse@passel.link` forwarding at the registrar or mail host | Nothing | Question 3 |
 | 9. Off-site backup storage (new) | Creates the bucket and an access key scoped to it, and stores the restic password | The restic and cron setup, in milestone 3 | Question 2 |
 
-Steps 8 and 9 aren't in KICKOFF.md's list. They come from the recommendations above, and fall away if those are declined.
+Steps 8 and 9 aren't in the kickoff brief's list. They come from the recommendations above, and fall away if those are declined.
 
 ## Not on this agenda
 
-These are already decided, in KICKOFF.md, and aren't reopened: the stack, secrets in GitHub until Azure, the brand palette on the web with dynamic colour on Android, no shadcn-svelte, and no `@material/web`.
+These are already decided, in [the kickoff brief](../history/kickoff.md), and aren't reopened: the stack, secrets in GitHub until Azure, the brand palette on the web with dynamic colour on Android, no shadcn-svelte, and no `@material/web`.

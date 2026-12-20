@@ -1,5 +1,7 @@
 # Passel: kickoff brief
 
+> **History.** This is Passel's original brief, kept for the record and no longer maintained. Milestones 1 to 4 are done. [AGENTS.md](../../AGENTS.md), the [docs](../README.md) and the [decisions](../decisions/README.md) are what is current; where they disagree with this brief, they win. Its notes on cloud sessions in particular are out of date: [Claude Code cloud sessions](../cloud-sessions.md) has what was measured.
+
 Read this first. It hands Passel over from a proof of concept to a fresh start, and was written on 26 and 27 November 2026. Keep it until milestone 4 is done, then fold what still matters into the real docs and delete it.
 
 ## What Passel is
@@ -8,9 +10,9 @@ Passel sends things between your own devices. A **link**, a **note** or a **file
 
 ## The shape of the new project
 
-- **One service, run by the owner.** It is hosted on the `passel.link` domain on the owner's own Linux server, with Docker Compose behind Caddy. Nobody else self-hosts it. The app and the extension talk only to Passel's own server, so its address and the sign-in client ids can be build values. The API shares the web app's origin, under `passel.link/api` ([0003](docs/decisions/0003-one-origin.md)).
+- **One service, run by the owner.** It is hosted on the `passel.link` domain on the owner's own Linux server, with Docker Compose behind Caddy. Nobody else self-hosts it. The app and the extension talk only to Passel's own server, so its address and the sign-in client ids can be build values. The API shares the web app's origin, under `passel.link/api` ([0003](../decisions/0003-one-origin.md)).
 - **At most 100 users.** Registration closes once 100 accounts exist, and a new sign-in after that sees a "Passel is full" page. When the count gets close, the plan is to move to Azure and ask for donations, so keep hosting choices portable ([The path to Azure](#the-path-to-azure)).
-- **Clean slate.** The old GitHub repository, the Google Cloud and Firebase projects, the Key Vault and every credential are being retired. Nothing carries over except this brief, [the proof-of-concept notes](docs/poc-notes.md) and the files kept in this folder.
+- **Clean slate.** The old GitHub repository, the Google Cloud and Firebase projects, the Key Vault and every credential are being retired. Nothing carries over except this brief, [the proof-of-concept notes](../poc-notes.md) and the files kept in this folder.
 
 ## How we work: decide early, then build autonomously
 
@@ -24,7 +26,7 @@ Record each answer as a decision record in `docs/decisions/`, dated. Then mark t
 
 ### 2. Owner-only steps, up front and in order
 
-Some steps need the owner's accounts, money or identity. Do them all in one go after the decision session and before milestone 2, in this order, since each needs what comes before it. The session added email forwarding and Azure Blob Storage for backups as steps 8 and 9 ([0014](docs/decisions/0014-owner-only-steps.md)):
+Some steps need the owner's accounts, money or identity. Do them all in one go after the decision session and before milestone 2, in this order, since each needs what comes before it. The session added email forwarding and Azure Blob Storage for backups as steps 8 and 9 ([0014](../decisions/0014-owner-only-steps.md)):
 
 1. **Identifiers and keys:**
    - **The Android application id** is decided in the session. It is permanent on Play, and developer verification registers it against the signing key.
@@ -64,7 +66,7 @@ Anything else, Claude does and verifies itself.
 **How work lands:**
 
 - **Until there is a remote,** commit straight to `main` with conventional-commit messages.
-- **From milestone 2,** every change is a draft pull request to `main`, which only the owner merges. The repository was pushed at the start of milestone 2, not milestone 3 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)).
+- **From milestone 2,** every change is a draft pull request to `main`, which only the owner merges. The repository was pushed at the start of milestone 2, not milestone 3 ([0015](../decisions/0015-pull-requests-from-milestone-2.md)).
 
 **Permissions:** a shared `.claude/settings.json` in the repository allows the routine commands, so a session isn't stopped by prompts for everyday work. Those are the Atom targets, `dotnet`, `npm`, `flutter`, `adb`, `docker` and `git`. Rules are per tool, and sessions on this machine use both shells, so list each command twice: as a `Bash(...)` rule and as a `PowerShell(...)` rule.
 
@@ -88,7 +90,7 @@ Chosen for small bundles, so the popup opens at once, and for polished UI with l
 - **Layout of the workspace:**
   - `packages/core`: plain TypeScript with no framework (the feed store, server-sent events, parsing and the API client), tested with vitest.
   - `packages/ui`: Passel's Material 3 Svelte components, and the design tokens that the app's theme is generated from too.
-  - `apps/web`: SvelteKit with the static adapter served by Caddy, with `@vite-pwa/sveltekit` for install and the share target ([0004](docs/decisions/0004-web-app-base.md)).
+  - `apps/web`: SvelteKit with the static adapter served by Caddy, with `@vite-pwa/sveltekit` for install and the share target ([0004](../decisions/0004-web-app-base.md)).
   - `apps/extension`: **WXT**, using `ui` and `core`. It is built on Vite and Manifest V3, hot-reloads the popup, the side panel and the service worker, and generates the manifest from the entry points. It ships its own browser types (`@wxt-dev/browser`), so `@types/chrome` isn't needed.
 - **Styling:** Tailwind CSS v4 on the Material 3 tokens ([Design](#design)). Components are built on **Bits UI**, which is headless and accessible.
 - **Build:** Vite (on Rolldown) for both apps, and vitest for tests.
@@ -163,7 +165,7 @@ A .NET SDK is not on the list: the bootstrap installs the one `global.json` name
 | This machine | `eng/bootstrap.ps1` | Docker Desktop must be running. The Android emulator and device runs happen here, and so does the fallback release APK build |
 | GitHub Codespaces, and dev containers in VS Code or Rider | `.devcontainer/devcontainer.json` ([Dev container](#dev-container)) | Check locally with `npx @devcontainers/cli up --workspace-folder .` |
 | Claude Code cloud sessions | The cloud environment's setup script runs `bash eng/bootstrap.sh`. A `SessionStart` hook in the repo's `.claude/settings.json` does the per-session part | [Cloud sessions](#claude-code-cloud-sessions) |
-| GitHub Actions | The workflows Atom generates set up the .NET SDK from `global.json`, run `bash eng/bootstrap.sh --headless` and then the Atom target ([AGENTS.md](AGENTS.md#ci)) | Not run inside the dev container: building the image on every run is slower, and Atom on the runner is enough |
+| GitHub Actions | The workflows Atom generates set up the .NET SDK from `global.json`, run `bash eng/bootstrap.sh --headless` and then the Atom target ([AGENTS.md](../../AGENTS.md#ci)) | Not run inside the dev container: building the image on every run is slower, and Atom on the runner is enough |
 
 ### Getting tools onto the PATH
 
@@ -172,7 +174,7 @@ A tool installed by a child process doesn't reach the shell that called it, so e
 | Host | How |
 |---|---|
 | Dev container | `containerEnv` sets `PASSEL_TOOLS_DIR=/opt/passel-tools`. `remoteEnv` puts `/opt/passel-tools/node/bin`, `/opt/passel-tools/flutter/bin` and `~/.dotnet` first on the `PATH`, and sets `DOTNET_ROOT` |
-| Cloud session | The setup script sets `PASSEL_TOOLS_DIR=/opt/passel-tools` and links the tools into `/usr/local/bin`, or the `SessionStart` hook writes them to `CLAUDE_ENV_FILE` |
+| Cloud session | The setup script sets `PASSEL_TOOLS_DIR=/opt/passel-tools` and links the tools into `/usr/local/bin`, or the `SessionStart` hook writes them to `CLAUDE_ENV_FILE`. **Superseded:** sessions set no `CLAUDE_ENV_FILE`, the Bash tool reads no `.bashrc`, and `/opt/node22/bin` comes before `/usr/local/bin`, so the bootstrap links the tools into `~/.local/bin` instead ([Claude Code cloud sessions](../cloud-sessions.md)) |
 | Actions | The target appends to `$GITHUB_PATH` |
 | Windows | The bootstrap prints the line to add to the user's `PATH` |
 
@@ -204,7 +206,7 @@ Don't install .NET, Node or Flutter through features, or the versions will drift
 
 ### Claude Code cloud sessions
 
-From code.claude.com/docs/en/cloud-environments, read on 27 November 2026:
+From code.claude.com/docs/en/cloud-environments, read on 27 November 2026. A real session later showed some of this wrong: the snapshot lasts about 2 days, not 7, and the image has Node 22 and 24, not 20 to 22 ([Claude Code cloud sessions](../cloud-sessions.md)):
 
 - **Machine:** an Ubuntu 24.04 VM with about 4 vCPUs, 16 GB of RAM and 30 GB of disk; the docs say these are approximate and may change.
 - **Preinstalled:** Docker and Compose, Node 20 to 22, OpenJDK 21, and PostgreSQL 16 (not running). .NET and Flutter are not.
@@ -251,7 +253,7 @@ These files are kept:
 - **Updated:** `dotnet-tools.json`, now Atom 5.3.1 and the Aspire CLI 17.0.0. Atom installs the GitVersion it needs by itself.
 - **New:** `global.json`, which pins .NET 11.
 
-[docs/poc-notes.md](docs/poc-notes.md) lists the ideas worth taking from the proof of concept, for milestone 2 onwards.
+[docs/poc-notes.md](../poc-notes.md) lists the ideas worth taking from the proof of concept, for milestone 2 onwards.
 
 ## Versions
 
@@ -325,44 +327,44 @@ Docker Desktop isn't running on this machine at the moment, and points 2, 3 and 
 
 Before milestone 2: **the decision session and the owner-only steps.**
 
-2. **Every part running end to end, on the owner's machine.** **Done** on 18 December 2026: [the check](docs/end-to-end-check.md), with screenshots.
+2. **Every part running end to end, on the owner's machine.** **Done** on 18 December 2026: [the check](../end-to-end-check.md), with screenshots.
    - **Build:** the API, its tests, the AppHost, the Flutter app and the npm workspace with the web app and the extension. Each gets a build and a test target in Atom, and a thin first version of the feed and of sending.
    - **Done when:** `aspire run` starts everything, and a note sent from any of the web app, the extension (loaded unpacked) and the app on the emulator appears live on the other two.
    - **Also:** work out the brand seed as a hex value ([Design](#design)). Add `README.md` and a `docs/` site.
 3. **CI, the repository and the deploy.** **Done** on 20 December 2026.
-   - Generate the workflows from Atom. The repository was already pushed in milestone 2 ([0015](docs/decisions/0015-pull-requests-from-milestone-2.md)). **Done** on 18 December 2026: every pull request and every push to `main` builds and tests everything ([CI](AGENTS.md#ci)).
+   - Generate the workflows from Atom. The repository was already pushed in milestone 2 ([0015](../decisions/0015-pull-requests-from-milestone-2.md)). **Done** on 18 December 2026: every pull request and every push to `main` builds and tests everything ([CI](../../AGENTS.md#ci)).
    - Deploy to the owner's server, with a new deploy user and gate, and the Caddy site blocks back in place.
    - Publish the privacy policy at `passel.link/privacy`.
    - **Delivered:**
-     - **CI:** the `Validate` and `Build` workflows, generated from Atom, with every action pinned to a commit ([CI](AGENTS.md#ci)).
-     - **The deploy:** each push to `main` publishes the images and, once the owner approves in `production`, deploys them to the owner's server through the SSH deploy gate over Tailscale, then smoke tests the site; `Rollback` goes back one release ([0016](docs/decisions/0016-milestone-3-deploy.md), [docs/deploying.md](docs/deploying.md)).
-     - **The privacy policy and terms** at `passel.link/privacy` and `passel.link/terms`, prerendered, and linked from the extension ([0010](docs/decisions/0010-privacy-and-deletion.md)).
-     - **The signed APK:** `PublishApk` signs the release APK with the release key, checks it with `apksigner`, and attaches it to the GitHub Release ([0008](docs/decisions/0008-android-distribution.md), [docs/android-releases.md](docs/android-releases.md)).
-     - **Backups:** a nightly restic backup of the database and files to Azure Blob Storage, watched by Healthchecks.io, with a scratch and a production restore ([0009](docs/decisions/0009-backups.md), [docs/backups.md](docs/backups.md)).
-     - **Monitoring:** Alloy ships Passel's logs to Loki, and Grafana alerts on them to Telegram ([0011](docs/decisions/0011-monitoring.md), [docs/monitoring.md](docs/monitoring.md)).
-     - **Log retention:** Loki keeps 14 days, and an hourly trim keeps the Docker logs of Passel's containers within that too ([docs/monitoring.md](docs/monitoring.md#log-retention)).
+     - **CI:** the `Validate` and `Build` workflows, generated from Atom, with every action pinned to a commit ([CI](../../AGENTS.md#ci)).
+     - **The deploy:** each push to `main` publishes the images and, once the owner approves in `production`, deploys them to the owner's server through the SSH deploy gate over Tailscale, then smoke tests the site; `Rollback` goes back one release ([0016](../decisions/0016-milestone-3-deploy.md), [docs/deploying.md](../deploying.md)).
+     - **The privacy policy and terms** at `passel.link/privacy` and `passel.link/terms`, prerendered, and linked from the extension ([0010](../decisions/0010-privacy-and-deletion.md)).
+     - **The signed APK:** `PublishApk` signs the release APK with the release key, checks it with `apksigner`, and attaches it to the GitHub Release ([0008](../decisions/0008-android-distribution.md), [docs/android-releases.md](../android-releases.md)).
+     - **Backups:** a nightly restic backup of the database and files to Azure Blob Storage, watched by Healthchecks.io, with a scratch and a production restore ([0009](../decisions/0009-backups.md), [docs/backups.md](../backups.md)).
+     - **Monitoring:** Alloy ships Passel's logs to Loki, and Grafana alerts on them to Telegram ([0011](../decisions/0011-monitoring.md), [docs/monitoring.md](../monitoring.md)).
+     - **Log retention:** Loki keeps 14 days, and an hourly trim keeps the Docker logs of Passel's containers within that too ([docs/monitoring.md](../monitoring.md#log-retention)).
      - **Client error reports:** the web app, the extension and the Android app report unhandled errors to `POST /api/client-errors`, which logs them at Error so the alert fires. A report carries only the error's type and its stack frames.
    - **Still the owner's to do:**
-     - The server steps for monitoring and the log trim ([docs/monitoring.md](docs/monitoring.md#the-owners-one-time-setup)): re-run `install.sh`, fill in `monitoring.env` with the Telegram bot, start the stack, reach Grafana over the tailnet and send a test alert, set up UptimeRobot, and check that `passel-log-trim` runs each hour. Outside the repository: keep the owner's own Caddy error log, and the repository's Actions logs, within 14 days.
-     - The first restore drill ([docs/backups.md](docs/backups.md#the-restore-drill)).
+     - The server steps for monitoring and the log trim ([docs/monitoring.md](../monitoring.md#the-owners-one-time-setup)): re-run `install.sh`, fill in `monitoring.env` with the Telegram bot, start the stack, reach Grafana over the tailnet and send a test alert, set up UptimeRobot, and check that `passel-log-trim` runs each hour. Outside the repository: keep the owner's own Caddy error log, and the repository's Actions logs, within 14 days.
+     - The first restore drill ([docs/backups.md](../backups.md#the-restore-drill)).
      - The open privacy and retention questions: those raised with the privacy policy that it leaves out (such as what a push message carries, link previews and a minimum age), and whether the policy should still say server logs record IP addresses, when Passel's own logs don't.
-     - Confirm the version-code scheme before the first Play release, since it can't change after ([docs/android-releases.md](docs/android-releases.md#version-names-and-codes)).
-4. **The cloud environment's setup script,** with Testcontainers confirmed there.
+     - Confirm the version-code scheme before the first Play release, since it can't change after ([docs/android-releases.md](../android-releases.md#version-names-and-codes)).
+4. **The cloud environment's setup script,** with Testcontainers confirmed there. **Done** on 20 December 2026: the setup script and the session hook landed in pull request #26, and a fresh cloud session ran `dotnet atom TestApi --headless` on Testcontainers with PostgreSQL 18 ([Claude Code cloud sessions](../cloud-sessions.md)).
 
 After milestone 4, the product's features are built on top of this skeleton, and the decisions already recorded let that run with little input from the owner.
 
 ## Open points
 
-Each is tagged with the milestone it would block. **All were settled in the decision session on 17 December 2026**; the records are in [docs/decisions/](docs/decisions/).
+Each is tagged with the milestone it would block. **All were settled in the decision session on 17 December 2026**; the records are in [docs/decisions/](../decisions/).
 
-- **The Android application id (before milestone 2):** **Decided:** `link.passel.app` ([0001](docs/decisions/0001-android-application-id.md)). it is permanent on Play and is registered against the signing key, and the Firebase app and the Android OAuth client need it. The proof of concept used `com.invex.passel.mobileapp`.
-- **The repository (before milestone 2):** **Decided:** public, named `passel`, MIT ([0002](docs/decisions/0002-repository.md)). public or private, its name, and the license (MIT, AGPL or none). Visibility sets the deploy gate ([Secrets](#secrets)): a private repository needs GitHub Pro for environment secrets, and gets no required reviewers below Enterprise.
-- **One origin or two (milestone 2):** **Decided:** one origin, the API at `passel.link/api` ([0003](docs/decisions/0003-one-origin.md)). the web app and the API both on `passel.link`, or the API on its own host, `api.passel.link`. This sets CORS, the OAuth origins and the extension's host permissions.
-- **The web app's base (milestone 2):** **Decided:** SvelteKit with the static adapter ([0004](docs/decisions/0004-web-app-base.md)). SvelteKit with the static adapter, or a plain Vite single-page app.
-- **Sign-in providers for launch (milestone 2):** **Decided:** Google only ([0005](docs/decisions/0005-sign-in-providers.md)). Google only, or Microsoft too.
-- **The signup cap's rules (milestone 2):** **Decided:** no waitlist, owner-only invites, a deleted account frees its place ([0006](docs/decisions/0006-signup-cap.md)). whether there is a waitlist, how invites work under it, and whether a deleted account frees a place. Its mechanics are under [questions to answer](#questions-to-answer-before-milestone-2).
-- **Pre-prod (milestone 3):** **Decided:** none at launch ([0007](docs/decisions/0007-no-pre-prod.md)). whether there is one, and where it runs. If it shares the production server, its deploys need production's approval, because a deploy gets the whole Docker daemon.
-- **Android distribution (milestone 3):** **Decided:** Play with a full account, plus signed APKs on GitHub Releases ([0008](docs/decisions/0008-android-distribution.md)). the Play Store, or signed APKs on GitHub Releases installed with Obtainium. These facts are from developer.android.com/developer-verification, with its FAQ updated 10 November 2026:
+- **The Android application id (before milestone 2):** **Decided:** `link.passel.app` ([0001](../decisions/0001-android-application-id.md)). it is permanent on Play and is registered against the signing key, and the Firebase app and the Android OAuth client need it. The proof of concept used `com.invex.passel.mobileapp`.
+- **The repository (before milestone 2):** **Decided:** public, named `passel`, MIT ([0002](../decisions/0002-repository.md)). public or private, its name, and the license (MIT, AGPL or none). Visibility sets the deploy gate ([Secrets](#secrets)): a private repository needs GitHub Pro for environment secrets, and gets no required reviewers below Enterprise.
+- **One origin or two (milestone 2):** **Decided:** one origin, the API at `passel.link/api` ([0003](../decisions/0003-one-origin.md)). the web app and the API both on `passel.link`, or the API on its own host, `api.passel.link`. This sets CORS, the OAuth origins and the extension's host permissions.
+- **The web app's base (milestone 2):** **Decided:** SvelteKit with the static adapter ([0004](../decisions/0004-web-app-base.md)). SvelteKit with the static adapter, or a plain Vite single-page app.
+- **Sign-in providers for launch (milestone 2):** **Decided:** Google only ([0005](../decisions/0005-sign-in-providers.md)). Google only, or Microsoft too.
+- **The signup cap's rules (milestone 2):** **Decided:** no waitlist, owner-only invites, a deleted account frees its place ([0006](../decisions/0006-signup-cap.md)). whether there is a waitlist, how invites work under it, and whether a deleted account frees a place. Its mechanics are under [questions to answer](#questions-to-answer-before-milestone-2).
+- **Pre-prod (milestone 3):** **Decided:** none at launch ([0007](../decisions/0007-no-pre-prod.md)). whether there is one, and where it runs. If it shares the production server, its deploys need production's approval, because a deploy gets the whole Docker daemon.
+- **Android distribution (milestone 3):** **Decided:** Play with a full account, plus signed APKs on GitHub Releases ([0008](../decisions/0008-android-distribution.md)). the Play Store, or signed APKs on GitHub Releases installed with Obtainium. These facts are from developer.android.com/developer-verification, with its FAQ updated 10 November 2026:
   - **When:** enforcement started on 30 September 2026 in Brazil, Indonesia, Singapore and Thailand, for apps from participating stores. It goes global in 2027, sideloaded apps included, with no date yet.
   - **Exempt:** installs over ADB.
   - **The free account** is a "limited distribution" account for a few devices that end users authorise. Google's own pages disagree on the limit: 20 devices on the main page and in the FAQ, 50 in the limited-distribution guide. Either way it is fewer than 100.
@@ -373,30 +375,30 @@ Each is tagged with the milestone it would block. **All were settled in the deci
 
 A one-owner service capped at 100 users needs these settled early, in the same decision session:
 
-- **The signup cap:** **Decided** ([0006](docs/decisions/0006-signup-cap.md)).
+- **The signup cap:** **Decided** ([0006](../decisions/0006-signup-cap.md)).
   - Count accounts under a lock or a unique sequence, so two sign-ins at the same moment can't make account 101.
   - Decide whether the owner's account counts.
   - A new device for an existing user must still work past the cap; only new accounts are refused.
   - Keep an admin override.
-- **Backups and restore:** **Decided:** restic to Azure Blob Storage ([0009](docs/decisions/0009-backups.md)).
+- **Backups and restore:** **Decided:** restic to Azure Blob Storage ([0009](../decisions/0009-backups.md)).
   - an encrypted copy off the server (the proof of concept dumped onto the same host)
   - a stated recovery point and retention
   - a restore drill as a milestone task
 
   The retention also sets how long a deleted account's data survives.
-- **Privacy and deletion:** **Decided** ([0010](docs/decisions/0010-privacy-and-deletion.md)).
+- **Privacy and deletion:** **Decided** ([0010](../decisions/0010-privacy-and-deletion.md)).
   - **Legal:** the owner is the data controller, so the service needs a privacy policy and terms. Google's OAuth consent screen, the Chrome Web Store and Play all require a privacy policy.
   - **Play's rules:** Play also requires account deletion both in the app and on the web.
   - **What deletion covers:** an export of the user's data, and deletion of their files, devices and push tokens, with a stated time for backups.
   - **Contact:** an address for abuse reports.
-- **Monitoring:** **Decided:** Loki and Grafana, UptimeRobot, Healthchecks.io ([0011](docs/decisions/0011-monitoring.md)). nothing replaces the Application Insights that was left behind. Name the tools for:
+- **Monitoring:** **Decided:** Loki and Grafana, UptimeRobot, Healthchecks.io ([0011](../decisions/0011-monitoring.md)). nothing replaces the Application Insights that was left behind. Name the tools for:
   - an external uptime check
   - disk-usage alerts, since files have a quota
   - error alerts
   - log retention
   - an alert when certificate renewal fails
-- **How the server authenticates to FCM.** **Decided:** a no-organisation project and a scoped key ([0012](docs/decisions/0012-fcm-authentication.md)). Where secrets live is decided ([Secrets](#secrets)). A Google Cloud organisation created after May 2024 blocks service-account keys by default, so choose between workload identity federation and a project outside the organisation.
-- **Cost:** **Decided:** donations through GitHub Sponsors ([0013](docs/decisions/0013-cost-and-donations.md)). domain renewal, Play ($25 once), the Chrome Web Store ($5 once), GitHub Pro if the repository is private, and off-site backup storage. Also the donation channel, and any tax or terms it brings.
+- **How the server authenticates to FCM.** **Decided:** a no-organisation project and a scoped key ([0012](../decisions/0012-fcm-authentication.md)). Where secrets live is decided ([Secrets](#secrets)). A Google Cloud organisation created after May 2024 blocks service-account keys by default, so choose between workload identity federation and a project outside the organisation.
+- **Cost:** **Decided:** donations through GitHub Sponsors ([0013](../decisions/0013-cost-and-donations.md)). domain renewal, Play ($25 once), the Chrome Web Store ($5 once), GitHub Pro if the repository is private, and off-site backup storage. Also the donation channel, and any tax or terms it brings.
 
 ### The path to Azure
 
@@ -429,7 +431,7 @@ The parcel store interface and configuration from the environment are not enough
 
 **Milestone 3:**
 
-- **Tailscale's trust credential and GitHub's OIDC subject.** The repository uses GitHub's immutable OIDC subject, which names the owner and the repository with their numeric ids (`repo:Invex-Games@<id>/passel@<id>:environment:production`). A credential set to the usual `repo:Invex-Games/passel:...` never matches: the first deploy failed with a 403 ([0014](docs/decisions/0014-owner-only-steps.md)). `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` shows which one a repository uses.
+- **Tailscale's trust credential and GitHub's OIDC subject.** The repository uses GitHub's immutable OIDC subject, which names the owner and the repository with their numeric ids (`repo:Invex-Games@<id>/passel@<id>:environment:production`). A credential set to the usual `repo:Invex-Games/passel:...` never matches: the first deploy failed with a 403 ([0014](../decisions/0014-owner-only-steps.md)). `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` shows which one a repository uses.
 - **Build tools 37 changed `apksigner verify --print-certs`.** It labels the certificate lines `V2 Signer:` or `V3.0 Signer:` instead of `Signer #1`, so the first `PublishApk` on `main` found no signer. `ApksignerOutput` reads both forms, and its tests use output captured from both versions.
 - **Scrubbing error messages lost to type-only reports.** The first client error reports scrubbed URLs, tokens and quoted text out of the error's message, and each review round found another gap. Sending only the error's type and its stack frames, and never the message, closed the whole class at once.
 - **Docker's json-file logs rotate by size only.** A quiet container's log can hold lines for months, so keeping a retention period needs a trim of its own, not smaller limits.

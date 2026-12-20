@@ -1,6 +1,8 @@
 # Passel: notes for agents
 
-Passel sends links, notes and files between your own devices. Until milestone 4 is done, [KICKOFF.md](KICKOFF.md) is the brief: what Passel is, the stack, the plan and the milestones. Read it before starting work. Decisions are recorded in [docs/decisions/](docs/decisions/).
+Passel sends links, notes and files between your own devices. Decisions are recorded in [docs/decisions/](docs/decisions/), and the topic pages are in [docs/](docs/README.md). The original brief, with milestones 1 to 4, is kept for history in [docs/history/kickoff.md](docs/history/kickoff.md) and is no longer maintained.
+
+Passel is one service, run by the owner at `passel.link` on the owner's server for at most 100 users; nobody else self-hosts it. Keep hosting choices portable: the plan, when the user count gets close to the cap, is to move to Azure. The words are fixed: the verb is **Send**, a thing sent is a **link**, a **note** or a **file**, "item" is the word when the kind is unknown, and the feed is newest first on every client.
 
 ## Set up
 
@@ -125,6 +127,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `docs/` | The docs site: `index.html` (Docsify, with no build step), `_sidebar.md` and the pages |
 | `docs/api/` | The API contract (`openapi.yaml` and its README), and the JSON fixtures in `fixtures/` that test suites share |
 | `docs/decisions/` | Decision records, and the decision agenda |
+| `docs/history/` | The original kickoff brief, kept for history and no longer maintained |
 | `resources/` | Icons, and the banner and icon sources |
 
 ## Running the web clients without Aspire
@@ -147,3 +150,18 @@ Start the stub API, in memory, and then either client:
 - **Design tokens:** edit the data in `packages/ui/src/tokens/`, then run `npm run generate --workspace @passel/ui`, which rewrites the colour roles (`colors.g.ts`), the CSS (`src/theme/tokens.css` and the Tailwind theme `theme.css`) and the Dart constants. Commit them together: `TestWeb` fails when a generated file is stale. Components use the Tailwind utilities (`bg-primary-container`), never a raw colour.
 - **npm install scripts:** npm 12 runs a dependency's install script only when `allowScripts` in the root `package.json` allows it. The workspace needs none; `fsevents` (macOS only, shipped prebuilt) is denied. After adding a dependency, `npm approve-scripts --allow-scripts-pending` lists new scripts to review, but only of packages installed on this platform: check `package-lock.json` for new `hasInstallScript` entries too.
 - **GitVersion** can't read a worktree's `.git` file, so run version-dependent targets from a normal clone.
+- **Permissions:** `.claude/settings.json` allows the routine commands. Rules are per tool, and sessions on Windows use both shells, so add each command twice: as a `Bash(...)` rule and as a `PowerShell(...)` rule.
+- **TypeScript stays on 6** (`~6.0.3` in the root `package.json`): `svelte-check` and the Svelte language server accept only TypeScript 5 and 6 as peers, and a bare `npm i -D typescript` installs 7. Move only when `npm view svelte-check peerDependencies` accepts 7.
+- **Design:** bold Material You, the same on every client: strong tonal colour on large surfaces, big type, large rounded shapes and pill buttons, and spring motion that honours reduced motion. A quiet neutral UI with one accent is the wrong result. The colour roles are computed once, in `packages/ui`, from the seed `#00AAFF` (`src/tokens/seed.ts`); the Flutter app uses the generated Dart constants and never recomputes them with Dart's own colour library, which can drift. On Android 12 and later the app takes dynamic colour, with the brand palette as the fallback; the web app and the extension always use the brand palette. The web components are Passel's own, on Bits UI: not shadcn-svelte (the owner's decision) and not `@material/web`, which is in maintenance mode.
+- **Secrets:** CI holds only the deploy and signing credentials, as environment secrets of `production`; public values such as the Google client ids and the Firebase app options are repository variables. The server's own secrets (database passwords, the Sqids alphabet, and later the FCM key) never go through CI and stay in the server's root-only `.env`. Every secret is a named Atom parameter, which the workflows map secrets onto and local release builds read from .NET user secrets on `_atom`. GitHub's secrets can't be read back, so the owner keeps the keys in the password manager too.
+
+## Gotchas
+
+These cost time once; the fixes are in place, but they bite again in new code.
+
+- **Marten 10** generates no code at runtime, and logs a lost optimistic-concurrency race at Error even when the code handles it, which an Error alert then sees.
+- **A test that starts its own server** copies the API's `appsettings.json`, whose `AllowedHosts` answers every request with 400 unless the test overrides it, as `ApiFixture` does.
+- **Driving the AppHost from a script:** `dotnet aspire start` runs it in the background, `dotnet aspire logs <resource>` reads a resource's output, including the command line it started, and `dotnet aspire stop` stops everything it started.
+- **Aspire's JavaScript resources** run the first `npm` on the `PATH` and install packages before starting unless told not to. The AppHost names the pinned `npm` by its full path in the package-manager annotation; `AddViteApp` and `WithNpm` each add one, so remove both before adding your own, since `WithAnnotation` with `Replace` throws when there are two.
+- **Flutter 3.50** needs Gradle 9.3.1, AGP 9.1.1 and Kotlin 2.4.10 or later. AGP 9 turns `resValue` off unless it is turned back on, and Material comes from the `material_ui` package.
+- **The Firebase options:** keep `google-services.json` and `flutterfire configure`'s generated files out of git. Their values are repository variables ([0014](docs/decisions/0014-owner-only-steps.md)), and the files are to be written at build time.

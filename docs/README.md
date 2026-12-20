@@ -6,9 +6,9 @@ Passel is one service, run by its owner at `passel.link`, for at most 100 users.
 
 ## Where it is
 
-Milestone 2 is done: a thin version of the whole product runs on one machine. `aspire run` starts PostgreSQL, the API, the web app and the extension's dev build, and the Android app runs on the emulator. A note sent from any of the three clients appears live on the other two ([the check](end-to-end-check.md)).
+Milestones 1 to 4 are done ([the kickoff brief](history/kickoff.md)): a thin version of the whole product runs on one machine. `aspire run` starts PostgreSQL, the API, the web app and the extension's dev build, and the Android app runs on the emulator. A note sent from any of the three clients appears live on the other two ([the check](end-to-end-check.md)).
 
-CI builds and tests every part on each pull request and each push to `main`. Sign-in is a development stand-in (`Authorization: Dev <user>`). Google sign-in, files, push notifications and the deploy come in later milestones.
+CI builds and tests every part on each pull request and each push to `main`, and each push to `main` is deployed to `passel.link` once the owner approves it ([Deploying Passel](deploying.md)). Claude Code cloud sessions are ready to build and test when they start ([Claude Code cloud sessions](cloud-sessions.md)). Sign-in is a development stand-in (`Authorization: Dev <user>`). Google sign-in, files and push notifications come next.
 
 ## The parts
 
@@ -28,6 +28,7 @@ CI builds and tests every part on each pull request and each push to `main`. Sig
 - [The API contract](api/README.md), with [`openapi.yaml`](api/openapi.yaml) and its [fixtures](api/fixtures/README.md)
 - [Decisions](decisions/README.md): every decision recorded so far
 - [The owner's checklist](setup/owner-checklist.md): the steps only the owner can take
+- [The kickoff brief](history/kickoff.md): the original brief and milestones 1 to 4, kept for history and no longer maintained
 
 ## Viewing these docs
 

@@ -16,7 +16,7 @@ Visibility sets the deploy gate. On GitHub Free, a public repository gets enviro
 
 ## Consequences
 
-- The deploy gate in KICKOFF.md's Secrets section works as designed, at no cost.
+- The deploy gate in the kickoff brief's [Secrets](../history/kickoff.md#secrets) section works as designed, at no cost.
 - The server's own secrets never go through CI, so publishing the code exposes none of them.
 - Workflows never use `pull_request_target`; forks run CI on public values only.
 - Add `LICENSE` (MIT) with the first push in milestone 3.

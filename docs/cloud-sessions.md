@@ -16,7 +16,7 @@ The environment, "Passel", belongs to the Invex-Games organisation. Anyone who u
 | Setting | Value |
 |-|-|
 | Network access | Limited, with the package managers plus `builds.dotnet.microsoft.com` and `ci.dot.net`, where `dotnet-install` downloads the SDK |
-| Variables | `PASSEL_TOOLS_DIR=/opt/passel-tools`, `PASSEL_SETUP_MOBILE=0` and `BASH_DEFAULT_TIMEOUT_MS=600000`, plus `DOTNET_CLI_TELEMETRY_OPTOUT=1`, an owner step still to do |
+| Variables | `PASSEL_TOOLS_DIR=/opt/passel-tools`, `PASSEL_SETUP_MOBILE=0`, `BASH_DEFAULT_TIMEOUT_MS=600000` and `DOTNET_CLI_TELEMETRY_OPTOUT=1` |
 | Setup script | The one-line stub below |
 
 The setup script is a stub that calls the reviewed script in the repository:
@@ -49,6 +49,11 @@ These were measured in a session of the environment on 19 December 2026. The doc
 - **Docker.** The daemon isn't running when a session starts. `service docker start` fails, since the `ulimit` call in its init script isn't permitted, but `dockerd` on its own answers in about 2 seconds. Running processes aren't kept in the snapshot, so the setup script stops `dockerd` cleanly after the pulls, and fails if it hasn't stopped within 30 seconds rather than leave a half-written `/var/lib/docker` in the snapshot. The hook starts `dockerd` in every session. Docker Hub sometimes answers 429, so each pull is retried with a backoff, and the setup script gives all its pulls 2 minutes in all. A pull that still fails isn't fatal: Testcontainers pulls what is missing when the tests run.
 - **The bootstrap** takes about 40 seconds from cold, and `dotnet atom TestApi --headless` passed all 136 tests in about a minute on Testcontainers with PostgreSQL 18. With `--headless` the bootstrap prints only progress, which is why the hook reports the versions itself.
 - **The machine** has 4 vCPUs, 15 GiB of memory and 60 GB of free disk, and `/opt` is writable.
+- **The image has Node 22 and 24 of its own,** not the 20 to 22 that the documentation listed, and the snapshot is rebuilt after about 2 days, not 7.
+
+## Known issues
+
+- **Atom's console output shows only ellipsis characters** in a cloud session, both in a `dotnet atom` run such as `dotnet atom TestApi --headless` and in the hook's `SetupDevEnvironment` step, so the test counts can't be read from it. Its exit code is reliable: on 20 December 2026 a fresh session ran `dotnet atom TestApi --headless` twice, and both runs exited 0 in about 27 seconds. To see the counts, run `dotnet test` directly.
 
 ## Changing it
 

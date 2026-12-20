@@ -1,6 +1,6 @@
 /**
  * Passel's brand seed, derived once from `resources/icon-512.png` with the Material colour utilities' quantiser and
- * scorer (`scripts/derive-seed.ts`), and recorded in KICKOFF.md's Design section. Every colour role comes from it.
+ * scorer (`scripts/derive-seed.ts`), and recorded in AGENTS.md's Design convention. Every colour role comes from it.
  */
 export const seed = '#00AAFF';
 
