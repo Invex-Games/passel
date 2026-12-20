@@ -4,7 +4,7 @@ Passel sends links, notes and files between your own devices. Send something fro
 
 Passel is one service, run by its owner at `passel.link` for at most 100 users. This repository holds all of it: the API, the web app, the Chrome extension and the Android app. It is MIT licensed ([License](#license)).
 
-**Status:** milestones 1 to 4 are done ([the kickoff brief](docs/history/kickoff.md)). A thin version of the whole product runs on one machine, and a note sent from any client appears live on the others. CI builds and tests every part on each pull request, and each push to `main` is deployed to `passel.link` once the owner approves it. Claude Code cloud sessions are ready to build and test when they start. Sign-in is a development stand-in for now; Google sign-in, files and push notifications come next.
+**Status:** milestones 1 to 4 are done ([the kickoff brief](docs/history/kickoff.md)). A thin version of the whole product runs on one machine, and a note sent from any client appears live on the others. CI builds and tests every part on each pull request, and each push to `main` is deployed to `passel.link` once the owner approves it. Claude Code cloud sessions are ready to build and test when they start. The web app and the extension sign in with Google; the Android app's Google sign-in, files and push notifications come next.
 
 ## Set up
 
@@ -29,7 +29,7 @@ This starts PostgreSQL 18, the API on `http://localhost:5080`, the web app on `h
 - **The extension:** in `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `apps/extension/.output/chrome-mv3-dev`.
 - **The Android app:** start an emulator, then run `flutter run` in `apps/mobile`. It reaches the API at `http://10.0.2.2:5080`.
 
-Every client signs in as the development user `dev`, so all three share one feed. [Running Passel locally](docs/running-locally.md) has the details.
+Local runs sign every client in as the development user `dev`, so all three share one feed. [Running Passel locally](docs/running-locally.md) has the details.
 
 ## Build and test
 
