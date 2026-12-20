@@ -1,3 +1,10 @@
+column installation.created_at timestamp with time zone not null
+column installation.expires_at timestamp with time zone not null
+column installation.id uuid not null
+column installation.last_used_at timestamp with time zone not null
+column installation.session_id uuid not null
+column installation.token_hash bytea not null
+column installation.user_id uuid not null
 column mt_doc_item.data jsonb not null
 column mt_doc_item.id uuid not null
 column mt_doc_item.mt_dotnet_type character varying
@@ -7,9 +14,11 @@ column mt_doc_item.user_id uuid
 column mt_doc_user.data jsonb not null
 column mt_doc_user.dev_name character varying
 column mt_doc_user.id uuid not null
+column mt_doc_user.issuer character varying
 column mt_doc_user.mt_dotnet_type character varying
 column mt_doc_user.mt_last_modified timestamp with time zone
 column mt_doc_user.mt_version uuid not null
+column mt_doc_user.subject character varying
 function mt_grams_array(words text, use_unaccent boolean) returns text[]
 function mt_grams_query(text, use_unaccent boolean) returns tsquery
 function mt_grams_vector(text, use_unaccent boolean) returns tsvector
@@ -30,10 +39,15 @@ function mt_jsonb_path_to_array(text, character) returns text[]
 function mt_jsonb_remove(jsonb, text[], jsonb) returns jsonb
 function mt_jsonb_remove_key(jsonb, text[], text) returns jsonb
 function mt_safe_unaccent(use_unaccent boolean, word text) returns text
+index installation.installation_idx_session_id: CREATE UNIQUE INDEX installation_idx_session_id ON passel.installation USING btree (session_id)
+index installation.installation_idx_user_id: CREATE INDEX installation_idx_user_id ON passel.installation USING btree (user_id)
+index installation.pkey_installation_id: CREATE UNIQUE INDEX pkey_installation_id ON passel.installation USING btree (id)
 index mt_doc_item.mt_doc_item_idx_user_id: CREATE INDEX mt_doc_item_idx_user_id ON passel.mt_doc_item USING btree (user_id)
 index mt_doc_item.mt_doc_item_idx_user_idid: CREATE INDEX mt_doc_item_idx_user_idid ON passel.mt_doc_item USING btree (user_id, id)
 index mt_doc_item.pkey_mt_doc_item_id: CREATE UNIQUE INDEX pkey_mt_doc_item_id ON passel.mt_doc_item USING btree (id)
 index mt_doc_user.mt_doc_user_idx_dev_name: CREATE UNIQUE INDEX mt_doc_user_idx_dev_name ON passel.mt_doc_user USING btree (dev_name)
+index mt_doc_user.mt_doc_user_idx_issuer_subject: CREATE UNIQUE INDEX mt_doc_user_idx_issuer_subject ON passel.mt_doc_user USING btree (issuer, subject)
 index mt_doc_user.pkey_mt_doc_user_id: CREATE UNIQUE INDEX pkey_mt_doc_user_id ON passel.mt_doc_user USING btree (id)
+table installation
 table mt_doc_item
 table mt_doc_user

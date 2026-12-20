@@ -27,15 +27,24 @@ public static class EventEndpoints
         HttpContext context,
         EventHub hub,
         IOptions<EventOptions> options,
-        IHostApplicationLifetime lifetime)
+        IHostApplicationLifetime lifetime,
+        TimeProvider time)
     {
         // Subscribe before the resync is written, so every change after it is either in the client's fetch of the
-        // first page or arrives as an event. The milestone 2 server keeps no log, so it ignores Last-Event-ID and
+        // first page or arrives as an event. The server keeps no log of events, so it ignores Last-Event-ID and
         // always starts with resync.
         using var subscription = hub.Subscribe(context.User.UserId());
+
+        // A stream ends when the access token that opened it expires, and the client reconnects with a fresh one.
+        // The development scheme's streams have no token, so they don't
+        using var expired = context.User.AccessTokenExpiresAt() is { } expiresAt
+            ? new CancellationTokenSource(TimeSpan.FromTicks(Math.Max(0, (expiresAt - time.GetUtcNow()).Ticks)), time)
+            : new CancellationTokenSource();
+
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
             lifetime.ApplicationStopping,
-            subscription.Overflowed);
+            subscription.Overflowed,
+            expired.Token);
 
         var response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;
@@ -77,7 +86,7 @@ public static class EventEndpoints
         }
         catch (OperationCanceledException) when (ended.IsCancellationRequested)
         {
-            // The client left, the server is stopping, or the stream fell behind
+            // The client left, the server is stopping, the stream fell behind, or its access token expired
         }
     }
 

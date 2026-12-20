@@ -42,6 +42,8 @@ public sealed class ApiFixture : IAsyncLifetime
             ConnectionString = _postgres.GetConnectionString();
         }
 
+        await FakeGoogle.MetadataAddress();
+
         Api = new(ConnectionString, "Development");
         Api.StartServer();
     }
@@ -100,8 +102,26 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         // Outside Development the alphabet is a secret; any valid one does here
         builder.UseSetting("Ids:Alphabet", "byYM6I1L4wosteTuPHmzrg9J78QdBUx5Gv3fiklEShjDVncXANqa2ZW0OCpFRK");
 
+        // Outside Development the signing key is a secret; a new one per API here
+        builder.UseSetting("Auth:SigningKey", Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48)));
+
+        // Google is the fake one, which Development may reach over http
+        builder.UseSetting("Auth:Google:MetadataAddress", FakeGoogle.MetadataAddress().GetAwaiter().GetResult());
+
+        for (var i = 0; i < FakeGoogle.ClientIds.Length; i++)
+            builder.UseSetting($"Auth:Google:ClientIds:{i}", FakeGoogle.ClientIds[i]);
+
         foreach (var (key, value) in _settings ?? new Dictionary<string, string>())
             builder.UseSetting(key, value);
+    }
+
+    /// <summary>A client that sends this access token as <c>Authorization: Bearer</c>.</summary>
+    public HttpClient CreateBearerClient(string accessToken)
+    {
+        var client = CreateClient(null);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", accessToken);
+
+        return client;
     }
 
     /// <summary>A client signed in as development user <paramref name="user" />, or not signed in when null.</summary>

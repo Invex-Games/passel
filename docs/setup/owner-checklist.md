@@ -198,6 +198,16 @@ The deploy path from [the proof-of-concept notes](../poc-notes.md): CI joins the
   | `RESTIC_REPOSITORY` | `azure:restic:/` |
   | `RESTIC_PASSWORD` | The password above |
 
+## After milestone 4: the API's signing key
+
+Not one of 0014's steps: Google sign-in added it on 20 December 2026.
+
+- [ ] **The access token signing key,** before approving the first deploy with Google sign-in ([Deploying Passel](../deploying.md#google-sign-in)):
+  - Generate it on the server: `openssl rand -base64 48`.
+  - Add it to `/opt/passel/.env` as `PASSEL_AUTH_SIGNING_KEY=<that value>`, then update the server's files with `install.sh`, in that order.
+  - Put it in the password manager. It never goes into GitHub or the repository.
+  - The Google client ids need nothing on the server: they are public, and in the API's `appsettings.json`.
+
 ## When you're done
 
 Tell Claude which steps are done, and paste the values marked **Send to Claude**: the project id, the two OAuth client ids, the four Firebase values, and the Play account type. Milestone 2 starts after that. It needs only steps 2 to 4's public values: everything runs locally, with the `Dev <user>` sign-in. Steps 5 to 9 are only needed by milestone 3, but doing them now means milestone 3 doesn't wait on store verification.

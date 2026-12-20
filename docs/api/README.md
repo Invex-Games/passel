@@ -2,13 +2,16 @@
 
 [`openapi.yaml`](openapi.yaml) is the HTTP contract that the API, the web app, the extension and the Android app are built against. This page covers what OpenAPI expresses badly: authentication, the conventions every endpoint shares, ordering and paging, and the live event stream. Where the two disagree, fix whichever is wrong in the same pull request.
 
-**Scope: milestone 2's thin slice.** Sign in as a development user, read the current user, send a note or a link, read the feed, delete an item, and see changes live. Milestone 3's monitoring adds the anonymous [error reports](#client-error-reports). Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
+**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), and [Google sign-in](#google-sign-in) with Passel's own tokens. The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
 
 ## Endpoints
 
 | Endpoint | What it does |
 |-|-|
 | `GET /api/health` | Whether the API can reach its database, and its version. Needs no credentials |
+| `POST /api/auth/google` | Exchanges a Google ID token for Passel's tokens. Needs no credentials |
+| `POST /api/auth/refresh` | Swaps a refresh token for new tokens. Needs no credentials |
+| `POST /api/auth/sign-out` | Signs the installation out. Needs no credentials |
 | `GET /api/me` | The signed-in user |
 | `GET /api/items` | The feed: one page of items, newest first |
 | `POST /api/items` | Sends a note or a link |
@@ -31,31 +34,64 @@ The API sends no CORS headers in milestone 2.
 
 ## Authentication
 
-### Milestone 2: the development scheme
+Every endpoint but `GET /api/health`, `POST /api/client-errors` and the three under `/api/auth` needs an `Authorization` header, of one of two schemes:
 
-Every endpoint but `GET /api/health` needs an `Authorization` header:
+| Scheme | Header | Where |
+|-|-|-|
+| Passel's access token | `Authorization: Bearer <access token>` | Everywhere |
+| The development scheme | `Authorization: Dev <user>` | Development only, so local runs and tests need no Google |
+
+- **401:** a missing header, a scheme the environment doesn't take, or credentials the API refuses get **401**. Its body may be empty, so clients must not require a problem body on a 401. Outside Development its `WWW-Authenticate` names `Bearer`.
+- **The event stream needs the header too.** A browser's `EventSource` can't send one, so the web app and the extension read the stream with `fetch` ([Live events](#live-events)).
+
+### Google sign-in
+
+Google is the only sign-in ([0005](../decisions/0005-sign-in-providers.md)). As the proof of concept learned ([notes](../poc-notes.md)), a client exchanges a Google ID token once for Passel's own tokens, and from then on talks to Passel only. The numbers are [0017](../decisions/0017-tokens-and-limits.md)'s.
+
+1. **The client asks Google for an ID token,** passing a nonce it generates: a new random value, such as 16 random bytes in hex, for every sign-in. Each client uses its own OAuth client: the web app and the extension their own, and the Android app the web client id as its server client id, which Google's Android sign-in asks for.
+2. **It sends the token and the nonce** to `POST /api/auth/google`:
+
+   ```json
+   { "idToken": "EXAMPLE.google-id-token.NOT-REAL", "nonce": "example-nonce-0123456789" }
+   ```
+
+   The API checks the token's signature against Google's published keys, its issuer, that its audience is one of Passel's three client ids, its expiry, and that its `nonce` equals the one sent. It finds the user by the token's issuer and subject, never by email, and creates the account on its first sign-in. The user's `name` is the Google profile's name, kept up to date at each sign-in.
+3. **It answers 200 with Passel's tokens:**
+
+   ```json
+   { "accessToken": "EXAMPLE.passel-access-token.NOT-REAL", "expiresIn": 900, "refreshToken": "00000000000000000000000000000000.EXAMPLE-refresh-token-NOT-REAL-000000000000", "user": { "id": "Rb4nT8kWq2Lm9Zx3VcP7sYd", "name": "Sam Example" } }
+   ```
+
+   A token Google's checks refuse gets **401**; a missing or empty `idToken` or `nonce` gets **400**. When the [signup cap](../decisions/0006-signup-cap.md) arrives, it refuses a new account here, with a problem the clients show as the "Passel is full" page.
+
+**The tokens:**
+
+- **The access token** is sent as `Authorization: Bearer <accessToken>` on every other request. It lasts 15 minutes; `expiresIn` says how many seconds it has from the response, so clients don't depend on their own clock. It is opaque to clients.
+- **The refresh token** belongs to one installation: each sign-in is a new one. It lasts until 90 days pass without it being used. Clients keep it in the platform's secure storage and never log it.
+- **Responses that carry tokens** have `Cache-Control: no-store`.
+
+**Refreshing.** `POST /api/auth/refresh` with `{ "refreshToken": "..." }` answers like the sign-in, with a new access token and a **new refresh token**. The one sent stops working.
+
+- **Refresh before the access token expires,** or when a request gets 401, then retry that request once with the new token.
+- **One refresh at a time.** Sending a refresh token that was already rotated is taken as a stolen copy in use: the API signs that installation out, and every token it holds stops working. So a client never runs two refreshes at once, and always stores the new refresh token before it uses the new access token. The web app's tabs share one refresh token, so they must take turns, for example with a Web Lock.
+- **A refresh whose response is lost** leaves the client holding a refresh token the server has already rotated. Sending it again signs the installation out, so the user signs in again. That is the price of reuse detection.
+- **A 401 from refresh** means the installation is signed out (expired, reused, signed out, or its account gone). The client clears its tokens and shows the sign-in page.
+
+**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens are refused from the next request on. An event stream it already has open isn't closed; it ends when its access token expires, within 15 minutes. It answers **204** for any refresh token, known, rotated or not, so a client can sign out without checking anything first; only a body that isn't JSON gets a 400 or 415.
+
+**Event streams** end when the access token that opened them expires: the server closes the stream, and the client reconnects with a fresh token as after any other close. A stream opened with the development scheme has no token and doesn't end on its own.
+
+### The development scheme
 
 ```
 Authorization: Dev dev
 ```
 
 - **The user name** after `Dev ` is 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. Names are case-sensitive.
-- **Users are created on first use:** the first request with a new name creates that user, and every later request with the same name is the same user. Each name is its own user with its own items.
+- **Users are created on first use:** the first request with a new name creates that user, and every later request with the same name is the same user. Each name is its own user with its own items. A development user is never the same user as a Google one.
 - **Development only:** the API accepts the scheme only when its environment is Development. In any other environment, the request gets 401.
 - **Every client takes the name from its development configuration, and defaults to `dev`.** With nothing configured, all three clients are the same user, so a note sent from one appears on the others.
-- **401:** a missing header, another scheme, or a name that breaks the rules gets **401**. Its body may be empty, so clients must not require a problem body on a 401.
-
-The event stream needs the header too. A browser's `EventSource` can't send one, so the web app and the extension read the stream with `fetch` ([Live events](#live-events)).
-
-### Later: Google sign-in
-
-Google sign-in ([0005](../decisions/0005-sign-in-providers.md)) replaces the development scheme in production. As the proof of concept learned ([notes](../poc-notes.md)), the client exchanges a Google ID token once for Passel's own tokens. Its contract is written when it is built; at the level of endpoints, the change is:
-
-- **New:** `POST /api/auth/google` takes a Google ID token and the nonce the client gave Google, and answers with an access token, a rotating refresh token for that installation, and the user. Users are keyed by issuer and subject. This is where the [signup cap](../decisions/0006-signup-cap.md) refuses a new account, with a problem the clients show as the "Passel is full" page.
-- **New:** `POST /api/auth/refresh` swaps a refresh token for a new pair. `POST /api/auth/sign-out` revokes the installation's refresh token.
-- **Changed:** every other request sends `Authorization: Bearer <access token>` instead of `Dev <user>`. Nothing else about them changes: `GET /api/me` and the item and event endpoints keep their shapes.
-- **Changed:** an event stream also ends when the access token that opened it expires, and the client reconnects with a fresh one.
-- **Kept:** the development scheme stays, in Development only, so local runs and tests need no Google.
+- **A name that breaks the rules** gets 401.
 
 ## Conventions
 
@@ -124,9 +160,9 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 |-|-|
 | 200, 201, 204 | Success. A send answers **201** with the whole item and a `Location` of `/api/items/{id}`; a delete answers **204** with no body |
 | 400 | A request that breaks a rule, or an invalid `cursor` or `limit` |
-| 401 | No credentials, or credentials the API doesn't accept. The body may be empty |
+| 401 | No credentials, or credentials the API doesn't accept: refresh once, then sign in again. The body may be empty |
 | 404 | A malformed id, a missing item, or another user's item |
-| 413 | A request body over 1 MB, or over 16 KB for an error report |
+| 413 | A request body over 1 MB, or over 16 KB for an error report or an `/api/auth` request |
 | 415 | A request body that isn't `application/json` |
 | 429 | Too many error reports: wait the seconds in `Retry-After` |
 | 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
@@ -212,11 +248,12 @@ Other responses can also arrive after events that change the same items. The rul
 
 ### Event ids and reconnecting
 
-- **`Last-Event-ID`:** an event may carry an `id:`, which is opaque to clients. A client remembers the last id it received, and sends it as the `Last-Event-ID` header when it reconnects. When the server can replay what was missed after that id, it does, without a `resync`; when it can't, it starts with `resync`.
-- **The milestone 2 server sends no ids,** keeps no log of events, and starts every stream with `resync`. Clients still implement `Last-Event-ID`, so that replay can arrive later without a client change.
+- **`Last-Event-ID`:** an event may carry an `id:`, which is opaque to clients. A client remembers the last id it received, and sends it as the `Last-Event-ID` header when it reconnects.
+- **Today the server sends no ids,** keeps no log of events, ignores `Last-Event-ID`, and starts every stream with `resync`. Clients still implement `Last-Event-ID`, so that replay ([Later](#later)) can arrive without a client change: a server that can replay what was missed after the id will do so without a `resync`, and start with `resync` when it can't.
 - **Reconnect delay:** the server's first frame carries a `retry:` field, in milliseconds (3,000 in milestone 2). After a stream ends, a client waits that long, or 3,000 ms when no `retry:` arrived, plus up to 50% of it again at random. After consecutive failed attempts it doubles the wait each time, up to 60 seconds, and goes back to the `retry:` value once a stream opens.
 - **The server may close a stream at any time,** for example when it restarts. That is normal, and the client reconnects.
-- **401** means the credentials are wrong. The client doesn't retry, and shows the user that they are signed out.
+- **401** means the credentials are wrong. With a Bearer token, the client refreshes once and reconnects; if the refresh gets 401 too, or under the development scheme, it doesn't retry, and shows the user that they are signed out.
+- **The access token's expiry** closes the stream ([Google sign-in](#google-sign-in)); that is a normal close.
 
 ### Heartbeat
 
@@ -250,14 +287,13 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 
 | Part | One line |
 |-|-|
-| Google sign-in | Token exchange, refresh and sign-out, as [above](#later-google-sign-in) |
 | Signup cap | `POST /api/auth/google` refuses a new account past the cap with a problem the clients show as "Passel is full" ([0006](../decisions/0006-signup-cap.md)). Existing accounts always sign in |
 | Files | A third item kind, `file`: an upload endpoint, then a send that names the upload, a download and a thumbnail. Files are served under `Content-Security-Policy: sandbox` ([poc-notes](../poc-notes.md)) |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
-| Devices | `/api/devices`: one per installation, registered idempotently with a client-generated installation id. A send may name the device it came from |
+| Devices | `/api/devices`: one per installation, registered idempotently with a client-generated installation id. A send may name the device it came from. Today every sign-in is a new installation, which this ties to a device |
 | Push tokens | An FCM token per Android device, set and removed under `/api/devices/{id}/push`, never returned or logged. A push goes to the sender's other devices only ([0012](../decisions/0012-fcm-authentication.md)) |
 | Account export | From the web app: the user's items as JSON, and their files as a zip ([0010](../decisions/0010-privacy-and-deletion.md)) |
 | Account deletion | `DELETE /api/me`, immediate, covering the account, items, files, devices and push tokens. Backups keep data for up to 90 days ([0010](../decisions/0010-privacy-and-deletion.md)) |
-| Limits | Per-user rate limits beyond the error reports' (**429** with `Retry-After`), item and storage quotas, and caps on open event streams |
+| Limits | Per-user rate limits beyond the error reports': sends at 60 a minute ([0017](../decisions/0017-tokens-and-limits.md)), answered with **429** and `Retry-After`. Item and storage quotas (files at 100 MB each and 1 GB a user), and caps on open event streams |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

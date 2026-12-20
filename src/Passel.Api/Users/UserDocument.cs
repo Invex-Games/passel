@@ -11,6 +11,15 @@ public sealed class UserDocument
     /// </summary>
     public string? DevName { get; set; }
 
+    /// <summary>
+    ///     The issuer of the sign-in this user is keyed by, such as https://accounts.google.com, or null for a
+    ///     development user. Unique with <see cref="Subject" /> (decision 0005: never by email).
+    /// </summary>
+    public string? Issuer { get; set; }
+
+    /// <summary>The issuer's own id for the user (the ID token's sub), or null for a development user.</summary>
+    public string? Subject { get; set; }
+
     /// <summary>The name to show.</summary>
     public string? Name { get; set; }
 

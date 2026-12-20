@@ -14,7 +14,10 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `events/stream.txt` | The example stream from the README, byte for byte |
 | `client-errors/web.json`, `client-errors/extension.json`, `client-errors/android.json` | `POST /api/client-errors` bodies that are accepted, one per client. The extension's has no stack (`null`) |
 | `client-errors/rejected.json` | Reports that are refused, in the same shape as `send/rejected.json` |
-| `problems/validation.json`, `problems/not-found.json` | A 400 with `errors`, and a 404 |
+| `auth/google.json` | A `POST /api/auth/google` body. Its token is only an example, which the API refuses |
+| `auth/refresh.json` | A `POST /api/auth/refresh` and `POST /api/auth/sign-out` body |
+| `auth/tokens.json` | The answer to a sign-in or a refresh. The two tokens are opaque, and the tests compare them by type only |
+| `problems/validation.json`, `problems/not-found.json`, `problems/unauthorized.json` | A 400 with `errors`, a 404, and the 401 of a refused sign-in or refresh |
 
 ## How the API's tests compare
 

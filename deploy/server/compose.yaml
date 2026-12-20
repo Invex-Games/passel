@@ -129,6 +129,8 @@ services:
       ConnectionStrings__passel: Host=postgres;Database=passel;Username=passel_api;Password=${PASSEL_API_DB_PASSWORD:?set PASSEL_API_DB_PASSWORD in /opt/passel/.env}
       # Every public id depends on it, so it never changes once set
       Ids__Alphabet: ${PASSEL_IDS_ALPHABET:?set PASSEL_IDS_ALPHABET in /opt/passel/.env}
+      # Signs and checks Passel's access tokens; the API refuses to start without it
+      Auth__SigningKey: ${PASSEL_AUTH_SIGNING_KEY:?set PASSEL_AUTH_SIGNING_KEY in /opt/passel/.env}
       # localhost is the Host the health check sends
       AllowedHosts: ${PASSEL_HOST:-passel.link};localhost
     volumes:

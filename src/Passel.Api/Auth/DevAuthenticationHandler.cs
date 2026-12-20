@@ -22,7 +22,7 @@ public sealed partial class DevAuthenticationHandler(
 {
     public const string SchemeName = "Dev";
 
-    /// <summary>The claim that holds the user's Guid.</summary>
+    /// <summary>The claim that holds the user's Guid, which the Bearer scheme sets too.</summary>
     public const string UserIdClaim = "passel:user-id";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -73,4 +73,10 @@ public static class ClaimsPrincipalExtensions
     /// <summary>The signed-in user's Guid. Only called on endpoints that require a signed-in user.</summary>
     public static Guid UserId(this ClaimsPrincipal principal) =>
         Guid.Parse(principal.FindFirstValue(DevAuthenticationHandler.UserIdClaim)!);
+
+    /// <summary>When the caller's access token expires, or null for the development scheme, which has none.</summary>
+    public static DateTimeOffset? AccessTokenExpiresAt(this ClaimsPrincipal principal) =>
+        principal.FindFirstValue(AuthSetup.ExpiresClaim) is { } value
+            ? DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(value, System.Globalization.CultureInfo.InvariantCulture))
+            : null;
 }

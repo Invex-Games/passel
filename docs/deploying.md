@@ -68,8 +68,9 @@ In this order, once this change is merged: its Build run publishes the images an
    |-|-|
    | `POSTGRES_PASSWORD`, `PASSEL_OWNER_DB_PASSWORD`, `PASSEL_API_DB_PASSWORD` | `openssl rand -hex 32`, each different. Hex only: they go into connection strings |
    | `PASSEL_IDS_ALPHABET` | `printf '%s\n' {0..9} {A..Z} {a..z} \| shuf --random-source=/dev/urandom \| tr -d '\n'; echo`. Set it once and never change it: every public id depends on it |
+   | `PASSEL_AUTH_SIGNING_KEY` | `openssl rand -base64 48`. It signs Passel's access tokens, and the API refuses to start without it ([Google sign-in](#google-sign-in)) |
 
-   Put all four in the password manager. `POSTGRES_PASSWORD` is fixed when PostgreSQL first creates its data; the two role passwords can change later: edit `.env`, then deploy, for example by re-running the latest Build run's `Deploy` job, which deploys the running release again. `db-roles` sets them on every deploy; a rollback doesn't run it, so it would start the API with a password PostgreSQL doesn't have yet. Check the file stays root's with mode 600; the gate refuses to run otherwise.
+   Put all five in the password manager. `POSTGRES_PASSWORD` is fixed when PostgreSQL first creates its data; the two role passwords can change later: edit `.env`, then deploy, for example by re-running the latest Build run's `Deploy` job, which deploys the running release again. `db-roles` sets them on every deploy; a rollback doesn't run it, so it would start the API with a password PostgreSQL doesn't have yet. Check the file stays root's with mode 600; the gate refuses to run otherwise.
 
 4. **Connect the owner's Caddy.** In the compose file of the stack that runs Caddy, add the network to the Caddy service and declare it external:
 
@@ -96,6 +97,27 @@ In this order, once this change is merged: its Build run publishes the images an
 6. **Backups.** Set them up as [Backups and restore](backups.md#the-owners-one-time-setup) says: until then the database has no off-site copy.
 
 7. **Monitoring.** Set it up as [Monitoring](monitoring.md#the-owners-one-time-setup) says: until then nothing alerts but the smoke test after a deploy.
+
+## Google sign-in
+
+The API signs its own access tokens with `PASSEL_AUTH_SIGNING_KEY` from `/opt/passel/.env`, which `compose.yaml` hands it as `Auth__SigningKey`. Outside Development the API stops at startup without it, with an error that names it, rather than run without sign-in.
+
+**Before approving the first deploy with Google sign-in,** on a server that already runs Passel:
+
+1. Add the key to `/opt/passel/.env` (`sudo nano /opt/passel/.env`), and put it in the password manager:
+
+   ```
+   PASSEL_AUTH_SIGNING_KEY=<the output of: openssl rand -base64 48>
+   ```
+
+   Base64 of 48 random bytes; the API refuses fewer than 32. The file stays root's, mode 600. The running release ignores it.
+2. Then update the server's files, since `compose.yaml` changed: `cd ~/passel && git pull && sudo bash deploy/server/install.sh` ([Changing the server's files](#changing-the-servers-files)).
+
+In that order: the new `compose.yaml` requires the key, so once it is installed, every command that runs through Compose fails until `.env` has it: the gate's deploy, rollback and status, and the backup's restore. A deploy that fails that way stops at starting PostgreSQL, before `db-roles`, so the running release stays as it was.
+
+**Changing the key** later signs every device out of its access tokens, which each client then refreshes within 15 minutes; refresh tokens are kept in the database, not signed, so they keep working. Edit `.env`, then deploy again.
+
+**The Google client ids** aren't secrets, and nothing on the server sets them: the web, extension and Android client ids ([0014](decisions/0014-owner-only-steps.md)) are in the API's `appsettings.json` as `Auth:Google:ClientIds`, the audiences a Google ID token may name. A new OAuth client whose tokens name it as their audience goes there, in a pull request. The API fetches Google's signing keys from `accounts.google.com` and caches them, so it needs outbound HTTPS, which the `backend` network has.
 
 ## Deploying
 
@@ -147,8 +169,9 @@ The compose file and the gate are root's configuration, so they stay in the owne
 - **The deploy key** is in GitHub's `production` environment only. Its `authorized_keys` line accepts it only from Tailscale addresses, with no pty, forwarding or agent, and runs only the gate. The tailnet's policy lets the CI node reach only the server's port 22.
 - **The gate** accepts three fixed requests. Versions must be semantic versions and digests `sha256:` with 64 hex digits; the images always come from `ghcr.io/invex-games`. As the deploy user it only checks and logs the request; it then runs itself as root through one sudoers rule, which resets the environment, and checks everything again. It takes a lock, so deploys and rollbacks run one at a time and status never reads a release half-swapped, and it checks each release file it reads, so nothing else reaches Compose.
 - **The deploy user** is not in the `docker` group, and can't read `/opt/passel`.
-- **Secrets** are only in `/opt/passel/.env`, root's with mode 600. CI sends digests and a version, nothing else.
+- **Secrets** are only in `/opt/passel/.env`, root's with mode 600: the database passwords, the ids alphabet and the access token signing key. CI sends digests and a version, nothing else.
 - **Development sign-in** is refused outside Development by the API itself, and the smoke test checks it on every deploy.
+- **Tokens:** only the SHA-256 of each refresh token is stored, and neither token is ever logged.
 
 ## What the local run covers
 

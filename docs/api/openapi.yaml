@@ -1,14 +1,14 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.1.0-milestone2
+  version: 0.2.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
-    built against. This version covers **milestone 2's thin slice** only: the development sign-in,
-    the current user, sending a note or a link, the feed, deleting an item and the live event stream,
-    and the anonymous health check that deploys use. Milestone 3 adds the anonymous client error
-    reports that monitoring alerts on.
+    built against. It covers milestone 2's thin slice (the current user, sending a note or a link,
+    the feed, deleting an item and the live event stream), the anonymous health check that deploys
+    use, milestone 3's anonymous client error reports, and Google sign-in with Passel's own access
+    and refresh tokens. The development sign-in stays, in Development only.
 
     Read [README.md](README.md) alongside this document. It covers what OpenAPI expresses badly:
     the event stream's frames and reconnection, authentication, the error format, ids, ordering
@@ -29,10 +29,13 @@ servers:
         default: '5080'
         description: Fixed by the AppHost (LocalPorts.Api).
 security:
+  - bearer: []
   - dev: []
 tags:
   - name: Health
     description: Whether the API is up and can reach its database.
+  - name: Auth
+    description: Google sign-in, refreshing Passel's tokens, and signing out.
   - name: Me
     description: The signed-in user.
   - name: Items
@@ -81,6 +84,96 @@ paths:
               example:
                 status: unhealthy
                 version: 1.2.3
+  /api/auth/google:
+    post:
+      tags: [Auth]
+      operationId: signInWithGoogle
+      summary: Exchange a Google ID token for Passel's tokens
+      description: |
+        Checks the Google ID token (its signature against Google's keys, its issuer, that its
+        audience is one of Passel's web, extension or Android client ids, its expiry, and that its
+        `nonce` is the one sent here), then finds the user it names by issuer and subject, or
+        creates one. Answers with an access token, a refresh token for a new installation, and the
+        user. Each sign-in is a new installation. Needs no credentials.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleSignInRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Tokens'
+        '400':
+          $ref: '#/components/responses/ValidationProblem'
+        '401':
+          description: Google's ID token was refused. Sign in with Google again.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshTokens
+      summary: Swap a refresh token for new tokens
+      description: |
+        Rotates the installation's refresh token: the one sent stops working, and the answer
+        carries its replacement and a new access token. A refresh token expires after 90 days
+        unused. Sending one that was already rotated signs that installation out, so a client runs
+        one refresh at a time and always keeps the newest token. Needs no credentials.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Tokens'
+        '400':
+          $ref: '#/components/responses/ValidationProblem'
+        '401':
+          description: |
+            The refresh token is unknown, expired or already rotated, or its account is gone. The
+            installation is signed out: sign in with Google again.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/auth/sign-out:
+    post:
+      tags: [Auth]
+      operationId: signOut
+      summary: Sign this installation out
+      description: |
+        Revokes the installation the refresh token names, and with it every access token it was
+        given. Answers 204 for any refresh token, known or not, so a client can clear its tokens without
+        checking first. Needs no credentials.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '204':
+          description: The installation is signed out, or never existed.
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/me:
     get:
       tags: [Me]
@@ -247,8 +340,9 @@ paths:
           required: false
           description: |
             The `id` of the last event the client received on a previous stream, if it received one
-            with an id. The server replays what was missed after it, or starts with `resync` when it
-            can't. The milestone 2 server sends no ids and always starts with `resync`.
+            with an id. Reserved for event replay: the server sends no ids today, ignores this header,
+            and starts every stream with `resync`. Clients still send it, so that replay can arrive
+            later without a client change.
           schema:
             type: string
             maxLength: 128
@@ -334,16 +428,26 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        `Authorization: Bearer <access token>`, with the access token from `POST /api/auth/google`
+        or `POST /api/auth/refresh`. It lasts 15 minutes (`expiresIn`); refresh it before then, or
+        on a 401. The token is opaque to clients. It is refused from the next request on once its
+        installation signs out or is signed out by a reused refresh token; an event stream already
+        open ends only when the token expires.
     dev:
       type: apiKey
       in: header
       name: Authorization
       description: |
-        **Milestone 2 only.** `Authorization: Dev <user>`, where `<user>` is a development user
+        **Development only.** `Authorization: Dev <user>`, where `<user>` is a development user
         name of 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, for example
         `Authorization: Dev dev`. The user is created on its first request. The API accepts this
-        scheme only when its environment is Development, and answers 401 to it anywhere else.
-        Google sign-in replaces it with `Authorization: Bearer <access token>`; see the README.
+        scheme only when its environment is Development, and answers 401 to it anywhere else,
+        where clients use `bearer`.
   parameters:
     ItemId:
       name: id
@@ -402,6 +506,23 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    AuthTooLarge:
+      description: The request body is larger than 16 KB.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Tokens:
+      description: Passel's tokens, and the user they are for. Never cached.
+      headers:
+        Cache-Control:
+          description: Always `no-store`.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Tokens'
     ClientErrorTooLarge:
       description: The error report's body is larger than 16 KB.
       content:
@@ -471,6 +592,56 @@ components:
       example:
         id: Rb4nT8kWq2Lm9Zx3VcP7sYd
         name: dev
+    GoogleSignInRequest:
+      type: object
+      description: A Google ID token, and the nonce the client gave Google when it asked for it.
+      required: [idToken, nonce]
+      properties:
+        idToken:
+          type: string
+          description: The ID token Google returned, as it returned it.
+          minLength: 1
+          maxLength: 8192
+        nonce:
+          type: string
+          description: |
+            The nonce the client generated and passed to Google for this sign-in. The token's
+            `nonce` claim must equal it exactly. A new random value for every sign-in.
+          minLength: 1
+          maxLength: 256
+      example:
+        idToken: EXAMPLE.google-id-token.NOT-REAL
+        nonce: example-nonce-0123456789
+    RefreshRequest:
+      type: object
+      description: A refresh token, to refresh or to sign out with.
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          $ref: '#/components/schemas/RefreshToken'
+    RefreshToken:
+      type: string
+      description: |
+        Opaque to clients. Kept in the platform's secure storage, never logged, and replaced by
+        every refresh.
+      maxLength: 128
+      example: 00000000000000000000000000000000.EXAMPLE-refresh-token-NOT-REAL-000000000000
+    Tokens:
+      type: object
+      description: Passel's own tokens, and the user they are for.
+      required: [accessToken, expiresIn, refreshToken, user]
+      properties:
+        accessToken:
+          type: string
+          description: 'Sent as `Authorization: Bearer <accessToken>`. Opaque to clients.'
+        expiresIn:
+          type: integer
+          description: Seconds until the access token expires, counted from the response. 900.
+          minimum: 1
+        refreshToken:
+          $ref: '#/components/schemas/RefreshToken'
+        user:
+          $ref: '#/components/schemas/User'
     Item:
       description: |
         An item as the API returns it: a list entry, the send response, the single-item response

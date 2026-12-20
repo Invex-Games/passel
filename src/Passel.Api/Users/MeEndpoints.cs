@@ -15,9 +15,9 @@ public static class MeEndpoints
         PublicIds ids,
         CancellationToken cancellationToken)
     {
-        // The authentication handler just found or created the user, so it exists
-        var user = await users.Find(context.User.UserId(), cancellationToken) ??
-                   throw new InvalidOperationException("The signed-in user doesn't exist");
+        // An access token can outlive its user by up to its lifetime: then the caller is signed out
+        if (await users.Find(context.User.UserId(), cancellationToken) is not { } user)
+            return TypedResults.Unauthorized();
 
         return TypedResults.Ok(new UserResponse(ids.Encode(user.Id), user.Name));
     }
