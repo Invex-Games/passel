@@ -89,7 +89,25 @@ public sealed partial class GoogleIdTokens
 
         token.TryGetPayloadValue<string>("name", out var name);
 
-        return new(CanonicalIssuer(issuer), subject, string.IsNullOrWhiteSpace(name) ? null : name);
+        return new(CanonicalIssuer(issuer), subject, Shown(name));
+    }
+
+    /// <summary>The longest name the contract allows.</summary>
+    private const int MaxNameLength = 256;
+
+    /// <summary>The profile's name as the contract allows it: null when blank, and cut to 256 code units.</summary>
+    internal static string? Shown(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        if (name.Length <= MaxNameLength)
+            return name;
+
+        // Never split a surrogate pair
+        var cut = char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength;
+
+        return name[..cut];
     }
 
     /// <summary>Google's issuer with or without its scheme is one issuer: users are keyed by the <c>https://</c> form.</summary>
