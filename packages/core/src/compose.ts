@@ -12,6 +12,23 @@ const whitespaceOrControl = /[\s\u0000-\u001f\u007f-\u009f]/;
 const httpPrefix = /^https?:\/\//i;
 
 /**
+ * Whether the host, as written, is one .NET's `Uri` accepts as well as the URL parser: it refuses a percent sign in
+ * a host and an empty label (`a..b`, `.a.com`), which the parser takes. One trailing dot is fine. A bracketed
+ * IPv6 address is left to the parser.
+ */
+function hostAsWrittenIsSafe(url: string): boolean {
+    const afterScheme = url.slice(url.indexOf('://') + 3);
+    const authority = afterScheme.split(/[/?#\\]/, 1)[0]!;
+    const hostAndPort = authority.slice(authority.lastIndexOf('@') + 1);
+    if (hostAndPort.startsWith('[')) return true;
+    const colon = hostAndPort.indexOf(':');
+    const host = colon === -1 ? hostAndPort : hostAndPort.slice(0, colon);
+    if (host.includes('%')) return false;
+    const labels = (host.endsWith('.') ? host.slice(0, -1) : host).split('.');
+    return labels.every((label) => label.length > 0);
+}
+
+/**
  * The URL to send as a link, when the text, trimmed, is a single absolute http or https URL that the API's link
  * rules accept; otherwise `null`. The check is stricter than the API's, so that anything doubtful becomes a note
  * rather than a refused send.
@@ -19,7 +36,7 @@ const httpPrefix = /^https?:\/\//i;
 export function linkUrl(text: string): string | null {
     const url = text.trim();
     if (url.length === 0 || url.length > maxUrlLength) return null;
-    if (whitespaceOrControl.test(url) || !httpPrefix.test(url)) return null;
+    if (whitespaceOrControl.test(url) || !httpPrefix.test(url) || !hostAsWrittenIsSafe(url)) return null;
 
     let parsed: URL;
     try {
