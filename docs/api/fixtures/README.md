@@ -18,6 +18,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `auth/refresh.json` | A `POST /api/auth/refresh` and `POST /api/auth/sign-out` body |
 | `auth/tokens.json` | The answer to a sign-in or a refresh. The two tokens are opaque, and the tests compare them by type only |
 | `problems/validation.json`, `problems/not-found.json`, `problems/unauthorized.json` | A 400 with `errors`, a 404, and the 401 of a refused sign-in or refresh |
+| `compose/link-or-note.json` | Not a payload: the clients' rule for whether typed text is sent as a link or a note. Each case has a `name` and the `text` typed; a link has the `url` it is sent with, the text trimmed, and a note is sent with the text exactly as typed. The web app's and the Android app's tests both read it ([below](#the-link-or-note-cases)) |
 
 ## How the API's tests compare
 
@@ -28,3 +29,7 @@ A response matches a fixture when both have the same properties, recursively, wi
 - A problem's `errors` must have the same keys; the messages are for people and may differ.
 
 The ids in these files are examples in the right format. They don't decode with the server's alphabet.
+
+## The link-or-note cases
+
+The web app (`packages/core/src/compose.ts`) and the Android app (`apps/mobile/lib/api/outgoing.dart`) each have their own copy of the rule, so `compose/link-or-note.json` holds the cases both must agree on, and `packages/core/test/compose.test.ts` and `apps/mobile/test/outgoing_test.dart` run every one. Add a case here, not in one suite, so the two rules can't drift apart. The cases that stay in each suite are the ones JSON can't hold or that test only one client: the URL of exactly 2,048 characters and the one longer, the long run of inner spaces, which is a timing test, and how each client writes the send body.
