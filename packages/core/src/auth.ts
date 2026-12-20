@@ -3,7 +3,7 @@
 // and its own storage; this is the part they share.
 
 import { ApiError, readProblem, type Credentials } from './api.ts';
-import { isAbort } from './timing.ts';
+import { globalTimers, type Timers } from './timing.ts';
 import { parseTokens, type Tokens, type User } from './types.ts';
 
 /** What a client keeps of a sign-in. */
@@ -150,7 +150,17 @@ export interface AuthSessionOptions {
     readonly now?: () => number;
     /** How long before the access token expires that the next request refreshes it first. One minute by default. */
     readonly refreshMarginMs?: number;
+    /**
+     * How long a request to `/api/auth` may take, response body included, before it counts as no answer. A refresh
+     * holds the lock that every context's refreshes and sign-outs wait for, so it must not wait forever. 30 s by
+     * default.
+     */
+    readonly requestTimeoutMs?: number;
+    readonly timers?: Timers;
 }
+
+/** How many access tokens a session remembers the user of, so a late 401 can't be retried as another user. */
+const rememberedTokens = 32;
 
 type Listener = (state: SessionState) => void;
 
@@ -172,6 +182,10 @@ export class AuthSession implements Credentials {
     readonly #now: () => number;
     readonly #marginMs: number;
     readonly #listeners = new Set<Listener>();
+    readonly #timeoutMs: number;
+    readonly #timers: Timers;
+    /** The user each recent access token belongs to, by its `Authorization` header. */
+    readonly #tokenUsers = new Map<string, string>();
     #state: SessionState = { status: 'loading' };
     #session: StoredSession | null = null;
     #loaded: Promise<void> | null = null;
@@ -186,6 +200,8 @@ export class AuthSession implements Credentials {
         this.#fetch = (input, init) => f(input, init);
         this.#now = options.now ?? Date.now;
         this.#marginMs = options.refreshMarginMs ?? 60_000;
+        this.#timeoutMs = options.requestTimeoutMs ?? 30_000;
+        this.#timers = options.timers ?? globalTimers;
     }
 
     get state(): SessionState {
@@ -287,6 +303,13 @@ export class AuthSession implements Credentials {
             this.#set(null);
             return null;
         }
+        // Another context signed in as someone else since the request was made: it must not be retried as them.
+        // Its 401 stands, and the new sign-in is left as it is.
+        const rejectedUser = this.#tokenUsers.get(rejected);
+        if (rejectedUser !== undefined && rejectedUser !== stored.user.id) {
+            this.#set(stored);
+            return null;
+        }
         // Another context refreshed while this one waited for the lock: its tokens are the ones to use. Refreshing
         // again with the refresh token it already rotated would sign the installation out.
         if (bearer(stored) !== rejected && this.#now() < stored.accessTokenExpiresAt - this.#marginMs) {
@@ -338,24 +361,43 @@ export class AuthSession implements Credentials {
         }
     }
 
+    /** One request to `/api/auth`, given up as no answer (status 0) after the timeout, body included. */
     async #post(path: string, body: unknown): Promise<Tokens> {
-        let response: Response;
+        const controller = new AbortController();
+        const timeout = this.#timers.setTimeout(() => controller.abort(), this.#timeoutMs);
         try {
-            response = await this.#fetch(`${this.#baseUrl}${path}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                cache: 'no-store',
-            });
-        } catch (error) {
-            if (isAbort(error)) throw error;
-            throw new ApiError(0, null);
-        }
-        if (!response.ok) throw new ApiError(response.status, await readProblem(response));
-        try {
-            return parseTokens(await response.json());
-        } catch {
-            throw new ApiError(response.status, null, 'Passel sent a response that could not be read');
+            let response: Response;
+            try {
+                response = await this.#fetch(`${this.#baseUrl}${path}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                    cache: 'no-store',
+                    signal: controller.signal,
+                });
+            } catch {
+                throw new ApiError(0, null);
+            }
+            if (!response.ok) {
+                const problem = await readProblem(response);
+                if (controller.signal.aborted) throw new ApiError(0, null);
+                throw new ApiError(response.status, problem);
+            }
+            let value: unknown;
+            try {
+                value = await response.json();
+            } catch {
+                // A body cut off by the timeout is no answer; one that arrived but isn't JSON is a broken answer.
+                if (controller.signal.aborted) throw new ApiError(0, null);
+                throw new ApiError(response.status, null, 'Passel sent a response that could not be read');
+            }
+            try {
+                return parseTokens(value);
+            } catch {
+                throw new ApiError(response.status, null, 'Passel sent a response that could not be read');
+            }
+        } finally {
+            this.#timers.clearTimeout(timeout);
         }
     }
 
@@ -370,6 +412,12 @@ export class AuthSession implements Credentials {
 
     #set(session: StoredSession | null): void {
         this.#session = session;
+        if (session) {
+            const header = bearer(session);
+            this.#tokenUsers.delete(header);
+            this.#tokenUsers.set(header, session.user.id);
+            while (this.#tokenUsers.size > rememberedTokens) this.#tokenUsers.delete(this.#tokenUsers.keys().next().value!);
+        }
         const next: SessionState = session ? { status: 'signed-in', user: session.user } : { status: 'signed-out' };
         const prev = this.#state;
         const same =

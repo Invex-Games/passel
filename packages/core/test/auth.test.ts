@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClient, ApiError, fullProblemType } from '../src/api.ts';
-import { AuthSession, localLock, MemoryTokenStorage, newNonce, signInOutcome, webStorageTokens, type SessionState } from '../src/auth.ts';
+import { AuthSession, type AuthSessionOptions, localLock, MemoryTokenStorage, newNonce, signInOutcome, webStorageTokens, type SessionState } from '../src/auth.ts';
 import { EventStream, type ConnectionState } from '../src/events.ts';
 import { parseTokens } from '../src/types.ts';
 import { FakePassel } from '../testing/fake-server.ts';
@@ -17,8 +17,8 @@ function setup(options: { accessTokenSeconds?: number; retryMs?: number } = {}) 
     const fake = new FakePassel({ now, accessTokenSeconds: options.accessTokenSeconds, retryMs: options.retryMs });
     const storage = new MemoryTokenStorage();
     const lock = localLock();
-    const session = (fetch: typeof globalThis.fetch = fake.fetch) =>
-        new AuthSession({ baseUrl: origin, storage, lock, fetch, now });
+    const session = (fetch: typeof globalThis.fetch = fake.fetch, extra: Partial<AuthSessionOptions> = {}) =>
+        new AuthSession({ baseUrl: origin, storage, lock, fetch, now, ...extra });
     const client = (credentials: AuthSession) =>
         new ApiClient({ baseUrl: origin, credentials, fetch: fake.fetch, retryDelays: [0, 0, 0], random: () => 0 });
     const signIn = async (auth: AuthSession, subject = 'sam') => {
@@ -229,6 +229,45 @@ describe('AuthSession', () => {
         expect(auth.state.status).toBe('signed-out');
         expect(await storage.load()).toBeNull();
         await expect(auth.authorization()).rejects.toMatchObject({ status: 401 });
+    });
+
+    it('never retries a request as another account that signed in meanwhile', async () => {
+        const { fake, session, client, signIn, storage } = setup();
+        const tabA = session();
+        await signIn(tabA, 'alice');
+        const tabB = session();
+        await tabB.start();
+
+        // Alice's send is held until after tab B signs out and signs in as Bob.
+        const send = hold(fake, (request) => request.method === 'POST' && new URL(request.url).pathname === '/api/items');
+        const sending = client(tabA).sendItem({ kind: 'note', text: 'Alice’s note' });
+        await settle();
+        await tabB.signOut();
+        await signIn(tabB, 'bob');
+        storage.notify();
+        await settle();
+        send.release();
+
+        await expect(sending).rejects.toMatchObject({ status: 401 });
+        expect(fake.items('google:bob')).toHaveLength(0);
+        expect(fake.items('google:alice')).toHaveLength(0);
+        // Bob's sign-in is left as it is, and tab A follows it.
+        const bob = (await storage.load())!.user;
+        expect(tabA.state).toEqual({ status: 'signed-in', user: bob });
+        expect(fake.installations('google:bob')).toBe(1);
+    });
+
+    it('gives up a refresh that gets no answer, so the lock is released and sign-out still works', async () => {
+        const { fake, session, client, signIn, storage } = setup();
+        const auth = session(fake.fetch, { requestTimeoutMs: 20 });
+        await signIn(auth);
+        fake.expireAccessTokens();
+        fake.intercept = (request) => (isRefresh(request) ? new Promise<Response>(() => {}) : undefined);
+
+        await expect(client(auth).me()).rejects.toMatchObject({ status: 0, isTransient: true });
+        expect(await storage.load()).not.toBeNull();
+        await auth.signOut();
+        expect(auth.state.status).toBe('signed-out');
     });
 
     it('signs out when the request is refused again with the refreshed token', async () => {

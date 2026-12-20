@@ -36,7 +36,16 @@
             .get(outcomeKey)
             .then((stored) => show(stored[outcomeKey] as ExtensionSignInOutcome | undefined))
             .catch(() => {});
-        return () => session.stop();
+        // A popup opened while a sign-in started by an earlier one is still running hears its outcome here.
+        const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+            if (area === 'session' && outcomeKey in changes)
+                show(changes[outcomeKey]!.newValue as ExtensionSignInOutcome | undefined);
+        };
+        browser.storage.onChanged.addListener(onChanged);
+        return () => {
+            browser.storage.onChanged.removeListener(onChanged);
+            session.stop();
+        };
     });
 
     async function signIn(): Promise<void> {
