@@ -4,11 +4,15 @@
 import { ApiError, type ApiClient } from '@passel/core';
 import type { SendTarget } from './send-targets.ts';
 
-/** How a send from the background shows on the toolbar button of the tab it came from. */
+/**
+ * How a send from the background shows on the toolbar button of the tab it came from. Each send begins with a token
+ * that its updates carry, so that a newer send on the same tab can supersede an older one still in flight.
+ */
 export interface SendFeedback {
-    sending(tabId: number | undefined): Promise<void>;
-    sent(tabId: number | undefined): Promise<void>;
-    failed(tabId: number | undefined, message: string): Promise<void>;
+    begin(tabId: number | undefined): number;
+    sending(tabId: number | undefined, token: number): Promise<void>;
+    sent(tabId: number | undefined, token: number): Promise<void>;
+    failed(tabId: number | undefined, token: number, message: string): Promise<void>;
 }
 
 export interface BackgroundSendOptions {
@@ -51,18 +55,19 @@ export async function sendFromBackground(
         }
     };
 
+    const token = feedback.begin(tabId);
     if (!target.ok) {
-        await show(() => feedback.failed(tabId, `Couldn't send: ${target.reason}.`));
+        await show(() => feedback.failed(tabId, token, `Couldn't send: ${target.reason}.`));
         return false;
     }
-    await show(() => feedback.sending(tabId));
+    await show(() => feedback.sending(tabId, token));
     try {
         await api.sendItem(target.request);
     } catch (error) {
         if (isReportable(error)) report(error);
-        await show(() => feedback.failed(tabId, failureMessage(error)));
+        await show(() => feedback.failed(tabId, token, failureMessage(error)));
         return false;
     }
-    await show(() => feedback.sent(tabId));
+    await show(() => feedback.sent(tabId, token));
     return true;
 }

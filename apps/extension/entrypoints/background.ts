@@ -4,7 +4,7 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { createApiClient } from '../src/api.ts';
-import { badgeFeedback } from '../src/badge.ts';
+import { createBadgeFeedback } from '../src/badge.ts';
 import { sendFromBackground } from '../src/background-send.ts';
 import { startErrorReporting } from '../src/error-reporting.ts';
 import { httpUrlPatterns, menuItems, menuTarget, sendTabCommand, tabTarget, type SendTarget } from '../src/send-targets.ts';
@@ -24,6 +24,7 @@ export default defineBackground(() => {
     };
 
     const api = createApiClient();
+    const badgeFeedback = createBadgeFeedback({ action: browser.action });
     const send = (target: SendTarget, tabId: number | undefined) =>
         sendFromBackground(target, tabId, { api, feedback: badgeFeedback, report });
 

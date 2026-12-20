@@ -66,6 +66,11 @@ describe('linkTitle', () => {
         expect(linkTitle('A\0B', page)).toBe('AB');
     });
 
+    it('trims and drops whitespace as the API counts it, including U+0085', () => {
+        expect(linkTitle('\u0085 \u00a0', page)).toBeNull();
+        expect(linkTitle('\u0085Title\u2028', page)).toBe('Title');
+    });
+
     it('cuts a long title without splitting a surrogate pair', () => {
         expect(linkTitle('x'.repeat(maxTitleLength + 10), page)).toHaveLength(maxTitleLength);
         const title = `${'x'.repeat(maxTitleLength - 1)}😀`;
@@ -133,6 +138,7 @@ describe('noteTarget', () => {
     it('refuses an empty or whitespace selection', () => {
         expect(noteTarget(undefined).ok).toBe(false);
         expect(noteTarget(' \n\t').ok).toBe(false);
+        expect(noteTarget('\u0085\u3000\u2029').ok).toBe(false);
     });
 
     it('drops null characters', () => {
@@ -153,6 +159,7 @@ describe('what the stub API accepts', () => {
         ['a long URL', tabTarget({ url: `https://example.com/${'a'.repeat(maxUrlLength - 20)}`, title: '' })],
         ['a link', menuTarget({ menuItemId: menuItems.link, linkUrl: 'http://example.org/x?y=1' }, undefined)],
         ['a selection', noteTarget('x'.repeat(maxTextLength))],
+        ['a link whose title is only U+0085', tabTarget({ url: page, title: '\u0085' })],
     ])('accepts %s', async (_, target) => {
         const fake = new FakePassel();
         await expect(api(fake).sendItem(request(target))).resolves.toBeDefined();

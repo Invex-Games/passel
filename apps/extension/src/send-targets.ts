@@ -46,6 +46,22 @@ export interface MenuClick {
 
 const whitespace = /[\s\u0085]/u;
 
+// What .NET's char.IsWhiteSpace counts, which the API's string.IsNullOrWhiteSpace uses. JavaScript's trim() differs:
+// it leaves U+0085 (next line) and removes U+FEFF.
+const apiWhitespace = '[\\p{Zs}\\p{Zl}\\p{Zp}\\t\\n\\v\\f\\r\\u0085]';
+const surroundingApiWhitespace = new RegExp(`^${apiWhitespace}+|${apiWhitespace}+$`, 'gu');
+const onlyApiWhitespace = new RegExp(`^${apiWhitespace}*$`, 'u');
+
+/** Removes the whitespace around text, as the API counts whitespace. */
+function trimApiWhitespace(text: string): string {
+    return text.replace(surroundingApiWhitespace, '');
+}
+
+/** Whether the API would count text as empty or whitespace only. */
+export function isApiBlank(text: string): boolean {
+    return onlyApiWhitespace.test(text);
+}
+
 /**
  * Whether the API accepts the URL as a link: an absolute http or https URL with a host, at most 2,048 characters,
  * with no whitespace or null character. The API allows whitespace inside a URL; the stub API doesn't, and a URL
@@ -74,7 +90,7 @@ function cut(text: string, max: number): string {
  * nothing is left or when it is only the URL again (Chrome's title for a page that has none).
  */
 export function linkTitle(title: string | undefined | null, url: string): string | null {
-    const cleaned = cut((title ?? '').replaceAll('\0', '').trim(), maxTitleLength).trim();
+    const cleaned = trimApiWhitespace(cut(trimApiWhitespace((title ?? '').replaceAll('\0', '')), maxTitleLength));
     return cleaned.length === 0 || cleaned === url ? null : cleaned;
 }
 
@@ -90,7 +106,7 @@ export function linkTarget(url: string | undefined | null, title?: string | null
 /** A note from selected text, or why it can't be sent. Null characters, which the API refuses, are dropped. */
 export function noteTarget(text: string | undefined | null): SendTarget {
     const cleaned = (text ?? '').replaceAll('\0', '');
-    if (cleaned.trim().length === 0) return { ok: false, reason: 'Nothing is selected' };
+    if (isApiBlank(cleaned)) return { ok: false, reason: 'Nothing is selected' };
     if (cleaned.length > maxTextLength) return { ok: false, reason: 'The selection is longer than 65,536 characters' };
     return { ok: true, request: { kind: 'note', text: cleaned } };
 }

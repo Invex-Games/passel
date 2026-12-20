@@ -14,9 +14,10 @@ function setup(options: { fetch?: typeof globalThis.fetch; feedbackFails?: boole
         if (options.feedbackFails) throw new Error('No tab with id 7');
     };
     const feedback: SendFeedback = {
+        begin: () => 1,
         sending: (tabId) => record(`sending ${tabId}`)(),
         sent: (tabId) => record(`sent ${tabId}`)(),
-        failed: (tabId, message) => record(`failed ${tabId}: ${message}`)(),
+        failed: (tabId, _, message) => record(`failed ${tabId}: ${message}`)(),
     };
     return { fake, shown, reported, options: { api, feedback, report: (error: unknown) => reported.push(error) } };
 }
