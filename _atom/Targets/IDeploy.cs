@@ -205,6 +205,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
                         ["PASSEL_OWNER_DB_PASSWORD"] = "x",
                         ["PASSEL_API_DB_PASSWORD"] = "x",
                         ["PASSEL_IDS_ALPHABET"] = "x",
+                        ["PASSEL_AUTH_SIGNING_KEY"] = "x",
                         ["PASSEL_API_IMAGE"] = "ghcr.io/invex-games/passel-api@sha256:" + new string('0', 64),
                         ["PASSEL_WEB_IMAGE"] = "ghcr.io/invex-games/passel-web@sha256:" + new string('0', 64),
                     },

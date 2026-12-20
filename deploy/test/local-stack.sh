@@ -108,6 +108,7 @@ if [[ ! -f $root/.env ]]; then
         echo "PASSEL_OWNER_DB_PASSWORD=$(openssl rand -hex 32)"
         echo "PASSEL_API_DB_PASSWORD=$(openssl rand -hex 32)"
         echo "PASSEL_IDS_ALPHABET=$(printf '%s\n' {0..9} {A..Z} {a..z} | shuf | tr -d '\n')"
+        echo "PASSEL_AUTH_SIGNING_KEY=$(openssl rand -base64 48)"
         echo "PASSEL_HOST=passel.link"
     } >"$root/.env"
 fi
