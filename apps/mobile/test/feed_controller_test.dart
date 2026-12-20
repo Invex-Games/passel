@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/api_exception.dart';
 import 'package:passel/api/items.dart';
 import 'package:passel/feed/feed_controller.dart';
@@ -229,7 +230,7 @@ void main() {
         api.stream.resync();
         async.flushMicrotasks();
 
-        controller().sendNote('Hi').ignore();
+        controller().send(const OutgoingNote('Hi')).ignore();
         async.flushMicrotasks();
         api.sendRequests.single.fail(unauthorized);
         async.flushMicrotasks();
@@ -491,9 +492,12 @@ void main() {
       run(() {
         resyncWith([note('a')]);
 
-        final sent = controller().sendNote('Pick up milk');
+        final sent = controller().send(const OutgoingNote('Pick up milk'));
         async.flushMicrotasks();
-        expect(api.sendRequests.single.argument, 'Pick up milk');
+        expect(
+          api.sendRequests.single.argument,
+          const OutgoingNote('Pick up milk'),
+        );
 
         api.sendRequests.single.succeed(note('b', 'Pick up milk'));
         async.flushMicrotasks();
@@ -509,7 +513,7 @@ void main() {
       run(() {
         resyncWith([note('a')]);
 
-        controller().sendNote('Hi');
+        controller().send(const OutgoingNote('Hi'));
         async.flushMicrotasks();
         api.stream.created(note('b', 'Hi'));
         async.flushMicrotasks();
@@ -524,7 +528,7 @@ void main() {
       run(() {
         resyncWith([note('a')]);
 
-        controller().sendNote('Hi');
+        controller().send(const OutgoingNote('Hi'));
         async.flushMicrotasks();
         api.stream.created(note('b', 'Hi'));
         api.stream.deleted('b');
@@ -542,7 +546,7 @@ void main() {
         run(() {
           resyncWith([note('a')]);
 
-          final sent = controller().sendNote('Hi');
+          final sent = controller().send(const OutgoingNote('Hi'));
           async.flushMicrotasks();
 
           // The stream drops and comes back; the item was deleted while it was down
@@ -565,7 +569,7 @@ void main() {
         resyncWith([note('a')]);
 
         Object? error;
-        controller().sendNote('Hi').catchError((Object e) {
+        controller().send(const OutgoingNote('Hi')).catchError((Object e) {
           error = e;
           return note('never');
         });

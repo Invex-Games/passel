@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../feed/feed_state.dart';
 import '../providers.dart';
+import '../share/share_intents.dart';
 import 'item_card.dart';
 import 'send_sheet.dart';
 
@@ -24,16 +27,33 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   // The arrivals whose spring has started, which a rebuilt card shows settled
   final _played = <String>{};
 
+  StreamSubscription<String>? _shares;
+  int _openSheets = 0;
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_maybeLoadOlder);
+    _shares = ref.read(sharesProvider).listen(_shared);
   }
 
   @override
   void dispose() {
+    _shares?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  // What another app shared opens the sheet with it, for the user to send. The newest share wins:
+  // a sheet already open closes first, as if dismissed
+  void _shared(String text) {
+    if (!mounted) return;
+
+    if (_openSheets > 0) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+
+    _openSendSheet(initialText: text);
   }
 
   void _maybeLoadOlder() {
@@ -42,8 +62,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
   }
 
-  Future<void> _openSendSheet() async {
-    final sent = await showSendSheet(context);
+  Future<void> _openSendSheet({String initialText = ''}) async {
+    _openSheets++;
+    final sent = await showSendSheet(context, initialText: initialText);
+    _openSheets--;
 
     if (sent && mounted) {
       ScaffoldMessenger.of(context)

@@ -2,12 +2,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_exception.dart';
+import '../api/outgoing.dart';
 import '../providers.dart';
 import '../theme/motion.dart';
 import '../theme/passel_tokens.g.dart';
 
-/// Opens the send sheet, which springs up from the bottom. Answers true when a note was sent.
-Future<bool> showSendSheet(BuildContext context) async {
+/// Opens the send sheet, which springs up from the bottom, with [initialText] in it. Answers true
+/// when something was sent.
+Future<bool> showSendSheet(
+  BuildContext context, {
+  String initialText = '',
+}) async {
   final spring = SpringCurve(PasselMotion.defaultSpatial, overshoot: false);
   final sent = await showModalBottomSheet<bool>(
     context: context,
@@ -21,23 +26,26 @@ Future<bool> showSendSheet(BuildContext context) async {
             reverseCurve: Curves.easeInCubic,
             reverseDuration: PasselMotion.short4,
           ),
-    builder: (context) => const SendSheet(),
+    builder: (context) => SendSheet(initialText: initialText),
   );
 
   return sent ?? false;
 }
 
-/// Writes and sends a note. A failed send isn't retried: the sheet keeps the text and says what went
-/// wrong, and the user sends it again.
+/// Writes and sends a note, or a link when the text is one URL ([Outgoing.fromText]). A failed send
+/// isn't retried: the sheet keeps the text and says what went wrong, and the user sends it again.
 class SendSheet extends ConsumerStatefulWidget {
-  const SendSheet({super.key});
+  const SendSheet({super.key, this.initialText = ''});
+
+  /// The text the sheet opens with, such as what another app shared.
+  final String initialText;
 
   @override
   ConsumerState<SendSheet> createState() => _SendSheetState();
 }
 
 class _SendSheetState extends ConsumerState<SendSheet> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.initialText);
   bool _sending = false;
   String? _error;
 
@@ -54,6 +62,8 @@ class _SendSheetState extends ConsumerState<SendSheet> {
   }
 
   // The API's whitespace test decides; this only keeps Send off for an obviously empty note
+  bool get _isLink => Outgoing.fromText(_text.text) is OutgoingLink;
+
   bool get _canSend => !_sending && _text.text.trim().isNotEmpty;
 
   Future<void> _send() async {
@@ -63,7 +73,7 @@ class _SendSheetState extends ConsumerState<SendSheet> {
     });
 
     try {
-      await ref.read(feedProvider.notifier).sendNote(_text.text);
+      await ref.read(feedProvider.notifier).send(Outgoing.fromText(_text.text));
       // A sheet the user dismissed while it sent is already on its way out; popping again would
       // pop the feed instead
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
@@ -94,7 +104,10 @@ class _SendSheetState extends ConsumerState<SendSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Send a note', style: theme.textTheme.headlineMedium),
+            Text(
+              _isLink ? 'Send a link' : 'Send a note',
+              style: theme.textTheme.headlineMedium,
+            ),
             const SizedBox(height: 16),
             TextField(
               controller: _text,

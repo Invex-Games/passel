@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:passel/api/api_exception.dart';
 import 'package:passel/api/items.dart';
+import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/passel_api.dart';
 
 /// A fake of the API that follows the contract, driven step by step by a test: every request waits
@@ -40,8 +41,8 @@ final class FakePasselApi implements PasselApi {
   }
 
   @override
-  Future<Item> sendNote(String text) {
-    final request = PendingRequest<Item>(text);
+  Future<Item> send(Outgoing outgoing) {
+    final request = PendingRequest<Item>(outgoing);
     sendRequests.add(request);
     return request.future;
   }
@@ -63,8 +64,8 @@ final class FakePasselApi implements PasselApi {
 final class PendingRequest<T> {
   PendingRequest(this.argument);
 
-  /// The cursor of a list request, or the text of a send.
-  final String? argument;
+  /// The cursor of a list request, or the [Outgoing] of a send.
+  final Object? argument;
 
   final Completer<T> _completer = Completer<T>();
   bool isAnswered = false;

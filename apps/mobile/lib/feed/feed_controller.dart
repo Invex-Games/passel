@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
 import '../api/items.dart';
+import '../api/outgoing.dart';
 import '../api/passel_api.dart';
 import '../api/sse.dart';
 import '../providers.dart';
@@ -153,15 +154,15 @@ final class FeedController extends Notifier<FeedState> {
     }
   }
 
-  /// Sends a note. Never retried on its own: a failed send may still have been stored, so the
+  /// Sends a note or a link. Never retried on its own: a failed send may still have been stored, so the
   /// caller shows it as failed and lets the user send it again. Throws an [ApiException].
-  Future<Item> sendNote(String text) async {
+  Future<Item> send(Outgoing outgoing) async {
     final generation = _generation;
     final deleted = <String>{};
     _deletedWhileInFlight.add(deleted);
 
     try {
-      final item = await _api.sendNote(text).timeout(requestTimeout);
+      final item = await _api.send(outgoing).timeout(requestTimeout);
 
       // Across a resync, the item comes with the resync's page or as `item-created` instead
       if (!_disposed &&
