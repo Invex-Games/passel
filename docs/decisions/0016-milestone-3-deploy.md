@@ -2,7 +2,7 @@
 
 - **Date:** 18 December 2026
 - **Status:** Accepted
-- **Settles:** The scope of milestone 3's deploy ([KICKOFF.md](https://github.com/Invex-Games/passel/blob/main/KICKOFF.md), milestone 3)
+- **Settles:** The scope of milestone 3's deploy ([the kickoff brief](../history/kickoff.md), milestone 3)
 
 ## Context
 

@@ -58,7 +58,7 @@ Every build and test step is an Atom target, run the same way locally and in CI:
 - [The API contract](docs/api/README.md)
 - [Decisions](docs/decisions/README.md)
 - [AGENTS.md](AGENTS.md): how to work in this repository, for people and agents
-- [KICKOFF.md](KICKOFF.md): the brief, the plan and the milestones, until milestone 4 is done
+- [The kickoff brief](docs/history/kickoff.md): the original brief and milestones 1 to 4, kept for history
 
 ## License
 

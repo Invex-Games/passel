@@ -10,7 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # Pinned in KICKOFF.md's Versions table
+  # Pinned versions, first chosen in docs/history/kickoff.md (Versions)
   material_ui: 1.11.1
   dynamic_color: 2.1.0
   flutter_riverpod: ^3.5.0

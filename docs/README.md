@@ -28,6 +28,7 @@ CI builds and tests every part on each pull request and each push to `main`. Sig
 - [The API contract](api/README.md), with [`openapi.yaml`](api/openapi.yaml) and its [fixtures](api/fixtures/README.md)
 - [Decisions](decisions/README.md): every decision recorded so far
 - [The owner's checklist](setup/owner-checklist.md): the steps only the owner can take
+- [The kickoff brief](history/kickoff.md): the original brief and milestones 1 to 4, kept for history and no longer maintained
 
 ## Viewing these docs
 
