@@ -1,0 +1,370 @@
+// Google sign-in's tokens, as docs/api/README.md ("Google sign-in") describes them: the exchange of a Google ID
+// token for Passel's tokens, the refresh that rotates them, and signing out. Each client brings its own Google flow
+// and its own storage; this is the part they share.
+
+import { ApiError, readProblem, type Credentials } from './api.ts';
+import { isAbort } from './timing.ts';
+import { parseTokens, type Tokens, type User } from './types.ts';
+
+/** What a client keeps of a sign-in. */
+export interface StoredSession {
+    readonly accessToken: string;
+    /** When the access token expires, in ms since the epoch, by this device's clock when it arrived. */
+    readonly accessTokenExpiresAt: number;
+    readonly refreshToken: string;
+    readonly user: User;
+}
+
+/**
+ * Where a client keeps its sign-in: the web app's `localStorage`, or the extension's `chrome.storage.local`. Every
+ * context of a client (the web app's tabs, the extension's popup and service worker) shares one.
+ */
+export interface TokenStorage {
+    load(): Promise<StoredSession | null>;
+    save(session: StoredSession): Promise<void>;
+    clear(): Promise<void>;
+    /** Calls `onChange` when another context changes what is stored. Answers the function that stops it. */
+    watch?(onChange: () => void): () => void;
+}
+
+/**
+ * Runs a task while no other context of the client runs one under the same lock, such as with a Web Lock. Refreshes
+ * take turns under it: two at once with one refresh token would sign the installation out.
+ */
+export type Lock = <T>(task: () => Promise<T>) => Promise<T>;
+
+/** A lock within one context only, for a client that has just one, and for tests. */
+export function localLock(): Lock {
+    let tail: Promise<unknown> = Promise.resolve();
+    return <T>(task: () => Promise<T>): Promise<T> => {
+        const run = tail.then(task, task);
+        tail = run.catch(() => {});
+        return run;
+    };
+}
+
+/**
+ * A Web Lock, which every same-origin context shares: a browser's tabs, or an extension's pages and its service
+ * worker. Falls back to a lock within this context where the Web Locks API is missing.
+ */
+export function webLock(name: string, locks: LockManager | undefined = globalThis.navigator?.locks): Lock {
+    if (!locks) return localLock();
+    return <T>(task: () => Promise<T>) => locks.request(name, task) as Promise<T>;
+}
+
+/** Keeps the sign-in in memory: for tests, and for a client that keeps nothing between runs. */
+export class MemoryTokenStorage implements TokenStorage {
+    #session: StoredSession | null = null;
+    readonly #listeners = new Set<() => void>();
+
+    load(): Promise<StoredSession | null> {
+        return Promise.resolve(this.#session);
+    }
+
+    save(session: StoredSession): Promise<void> {
+        this.#session = session;
+        return Promise.resolve();
+    }
+
+    clear(): Promise<void> {
+        this.#session = null;
+        return Promise.resolve();
+    }
+
+    /** Called by another context's storage to tell this one's watchers it changed. */
+    notify(): void {
+        for (const listener of this.#listeners) listener();
+    }
+
+    watch(onChange: () => void): () => void {
+        this.#listeners.add(onChange);
+        return () => this.#listeners.delete(onChange);
+    }
+}
+
+/** Reads a stored session, or `null` for anything that isn't one, such as a value an older version stored. */
+export function parseStoredSession(value: unknown): StoredSession | null {
+    if (typeof value !== 'object' || value === null) return null;
+    const { accessToken, accessTokenExpiresAt, refreshToken, user } = value as Record<string, unknown>;
+    if (typeof accessToken !== 'string' || typeof refreshToken !== 'string' || typeof accessTokenExpiresAt !== 'number')
+        return null;
+    if (typeof user !== 'object' || user === null || typeof (user as User).id !== 'string') return null;
+    const name = (user as User).name;
+    return { accessToken, accessTokenExpiresAt, refreshToken, user: { id: (user as User).id, name: typeof name === 'string' ? name : null } };
+}
+
+/**
+ * Keeps the sign-in in a `Storage` such as `localStorage`, under one key, and hears other tabs change it through the
+ * `storage` event.
+ */
+export function webStorageTokens(storage: Storage, key = 'passel.session', events?: Pick<Window, 'addEventListener' | 'removeEventListener'>): TokenStorage {
+    return {
+        load: () => {
+            try {
+                const text = storage.getItem(key);
+                return Promise.resolve(text === null ? null : parseStoredSession(JSON.parse(text)));
+            } catch {
+                return Promise.resolve(null);
+            }
+        },
+        save: (session) => {
+            storage.setItem(key, JSON.stringify(session));
+            return Promise.resolve();
+        },
+        clear: () => {
+            storage.removeItem(key);
+            return Promise.resolve();
+        },
+        watch: events
+            ? (onChange) => {
+                  const listener = (event: Event) => {
+                      const changed = (event as StorageEvent).key;
+                      if (changed === key || changed === null) onChange();
+                  };
+                  events.addEventListener('storage', listener);
+                  return () => events.removeEventListener('storage', listener);
+              }
+            : undefined,
+    };
+}
+
+/** A new nonce for a Google sign-in: 16 random bytes in hex. */
+export function newNonce(): string {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Where a session is: reading storage, signed out, or signed in as a user. */
+export type SessionState =
+    | { readonly status: 'loading' }
+    | { readonly status: 'signed-out' }
+    | { readonly status: 'signed-in'; readonly user: User };
+
+export interface AuthSessionOptions {
+    /** The API's origin, as `ApiClient` takes it. Empty calls relative `/api/...` paths. */
+    readonly baseUrl?: string;
+    readonly storage: TokenStorage;
+    /** The lock refreshes and sign-outs take turns under. Defaults to one within this context only. */
+    readonly lock?: Lock;
+    readonly fetch?: typeof globalThis.fetch;
+    /** The clock, in ms since the epoch. */
+    readonly now?: () => number;
+    /** How long before the access token expires that the next request refreshes it first. One minute by default. */
+    readonly refreshMarginMs?: number;
+}
+
+type Listener = (state: SessionState) => void;
+
+const bearer = (session: StoredSession) => `Bearer ${session.accessToken}`;
+
+/**
+ * A Google sign-in's tokens, kept in the client's storage and shared by all its contexts. It is the `credentials` of
+ * an `ApiClient`: it refreshes the access token shortly before it expires, and after a 401, one refresh at a time,
+ * storing the new refresh token before the new access token is used. Only a 401 from the refresh signs out; a
+ * refresh that fails for any other reason leaves the tokens, to try again later.
+ *
+ * It follows Svelte's store contract: `subscribe` calls the listener at once and on every change.
+ */
+export class AuthSession implements Credentials {
+    readonly #baseUrl: string;
+    readonly #storage: TokenStorage;
+    readonly #lock: Lock;
+    readonly #fetch: typeof globalThis.fetch;
+    readonly #now: () => number;
+    readonly #marginMs: number;
+    readonly #listeners = new Set<Listener>();
+    #state: SessionState = { status: 'loading' };
+    #session: StoredSession | null = null;
+    #loaded: Promise<void> | null = null;
+    #refreshing: Promise<string | null> | null = null;
+    #unwatch: (() => void) | null = null;
+
+    constructor(options: AuthSessionOptions) {
+        this.#baseUrl = options.baseUrl ?? '';
+        this.#storage = options.storage;
+        this.#lock = options.lock ?? localLock();
+        const f = options.fetch ?? globalThis.fetch;
+        this.#fetch = (input, init) => f(input, init);
+        this.#now = options.now ?? Date.now;
+        this.#marginMs = options.refreshMarginMs ?? 60_000;
+    }
+
+    get state(): SessionState {
+        return this.#state;
+    }
+
+    subscribe(listener: Listener): () => void {
+        this.#listeners.add(listener);
+        listener(this.#state);
+        return () => this.#listeners.delete(listener);
+    }
+
+    /** Reads the stored sign-in, and starts hearing other contexts change it. Safe to call more than once. */
+    start(): Promise<void> {
+        if (!this.#unwatch && this.#storage.watch) this.#unwatch = this.#storage.watch(() => void this.#reload());
+        this.#loaded ??= this.#reload();
+        return this.#loaded;
+    }
+
+    /** Stops hearing other contexts. */
+    stop(): void {
+        this.#unwatch?.();
+        this.#unwatch = null;
+    }
+
+    /**
+     * Exchanges a Google ID token, and the nonce that was passed to Google for it, for Passel's tokens, and stores
+     * them. Rejects with an `ApiError`: `isFull` when Passel has no room for a new account, 401 when the API refused
+     * the token.
+     */
+    async signInWithGoogle(idToken: string, nonce: string): Promise<User> {
+        await this.start();
+        const tokens = await this.#post('/api/auth/google', { idToken, nonce });
+        const session = this.#toSession(tokens);
+        const previous = await this.#lock(async () => {
+            const old = await this.#storage.load();
+            await this.#storage.save(session);
+            return old;
+        });
+        this.#set(session);
+        // A sign-in over an earlier one leaves that installation orphaned: sign it out as well.
+        if (previous && previous.refreshToken !== session.refreshToken) void this.#signOutToken(previous.refreshToken);
+        return session.user;
+    }
+
+    /**
+     * Signs this installation out: forgets the tokens, then tells the API, which answers 204 for any refresh token. A
+     * sign-out the API never hears of still leaves this device signed out.
+     */
+    async signOut(): Promise<void> {
+        const stored = await this.#lock(async () => {
+            const session = await this.#storage.load();
+            await this.#storage.clear();
+            return session;
+        });
+        this.#set(null);
+        if (stored) await this.#signOutToken(stored.refreshToken);
+    }
+
+    async authorization(signal?: AbortSignal): Promise<string> {
+        await this.start();
+        const session = this.#session;
+        if (!session) throw new ApiError(401, null, 'Not signed in');
+        if (this.#now() < session.accessTokenExpiresAt - this.#marginMs) return bearer(session);
+        const refreshed = await this.refreshAfter(bearer(session), signal);
+        if (refreshed === null) throw new ApiError(401, null, 'Signed out');
+        return refreshed;
+    }
+
+    /**
+     * Refreshes after `rejected` was refused or is about to expire, once for every caller in this context and one
+     * context at a time. Answers the header to use, or `null` once the sign-in is gone. Rejects with a transient
+     * `ApiError` when the refresh got no answer, keeping the tokens.
+     */
+    refreshAfter(rejected: string, _signal?: AbortSignal): Promise<string | null> {
+        // Not aborted by one caller's signal: other callers wait on the same refresh, and its answer must be stored.
+        this.#refreshing ??= this.#lock(() => this.#refreshLocked(rejected)).finally(() => {
+            this.#refreshing = null;
+        });
+        return this.#refreshing;
+    }
+
+    async #refreshLocked(rejected: string): Promise<string | null> {
+        const stored = await this.#storage.load();
+        if (!stored) {
+            this.#set(null);
+            return null;
+        }
+        // Another context refreshed while this one waited for the lock: its tokens are the ones to use. Refreshing
+        // again with the refresh token it already rotated would sign the installation out.
+        if (bearer(stored) !== rejected && this.#now() < stored.accessTokenExpiresAt - this.#marginMs) {
+            this.#set(stored);
+            return bearer(stored);
+        }
+
+        let tokens: Tokens;
+        try {
+            tokens = await this.#post('/api/auth/refresh', { refreshToken: stored.refreshToken });
+        } catch (error) {
+            if (error instanceof ApiError && error.isUnauthorized) {
+                // Expired, reused, signed out, or the account is gone: this installation is over. Nothing else
+                // changes the storage while this holds the lock.
+                await this.#storage.clear();
+                this.#set(null);
+                return null;
+            }
+            throw error;
+        }
+        const session = this.#toSession(tokens);
+        // The new refresh token is stored before the new access token is used: the old one no longer works.
+        await this.#storage.save(session);
+        this.#set(session);
+        return bearer(session);
+    }
+
+    async #reload(): Promise<void> {
+        let session: StoredSession | null = null;
+        try {
+            session = await this.#storage.load();
+        } catch {
+            session = null;
+        }
+        this.#set(session);
+    }
+
+    async #signOutToken(refreshToken: string): Promise<void> {
+        try {
+            const response = await this.#fetch(`${this.#baseUrl}/api/auth/sign-out`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ refreshToken }),
+                cache: 'no-store',
+            });
+            await response.body?.cancel().catch(() => {});
+        } catch {
+            // The device is signed out either way; the installation expires after 90 days unused.
+        }
+    }
+
+    async #post(path: string, body: unknown): Promise<Tokens> {
+        let response: Response;
+        try {
+            response = await this.#fetch(`${this.#baseUrl}${path}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                cache: 'no-store',
+            });
+        } catch (error) {
+            if (isAbort(error)) throw error;
+            throw new ApiError(0, null);
+        }
+        if (!response.ok) throw new ApiError(response.status, await readProblem(response));
+        try {
+            return parseTokens(await response.json());
+        } catch {
+            throw new ApiError(response.status, null, 'Passel sent a response that could not be read');
+        }
+    }
+
+    #toSession(tokens: Tokens): StoredSession {
+        return {
+            accessToken: tokens.accessToken,
+            accessTokenExpiresAt: this.#now() + tokens.expiresIn * 1000,
+            refreshToken: tokens.refreshToken,
+            user: tokens.user,
+        };
+    }
+
+    #set(session: StoredSession | null): void {
+        this.#session = session;
+        const next: SessionState = session ? { status: 'signed-in', user: session.user } : { status: 'signed-out' };
+        const prev = this.#state;
+        const same =
+            prev.status === next.status &&
+            (next.status !== 'signed-in' ||
+                (prev.status === 'signed-in' && prev.user.id === next.user.id && prev.user.name === next.user.name));
+        if (same) return;
+        this.#state = next;
+        for (const listener of this.#listeners) listener(next);
+    }
+}

@@ -107,3 +107,32 @@ export function parseProblem(value: unknown): Problem | null {
 export function isBlank(text: string): boolean {
     return text.trim().length === 0;
 }
+
+/** Passel's tokens, as `POST /api/auth/google` and `POST /api/auth/refresh` answer them. */
+export interface Tokens {
+    readonly accessToken: string;
+    /** Seconds the access token has from the response. */
+    readonly expiresIn: number;
+    readonly refreshToken: string;
+    readonly user: User;
+}
+
+/** Reads a token response. */
+export function parseTokens(value: unknown): Tokens {
+    if (
+        !isRecord(value) ||
+        typeof value.accessToken !== 'string' ||
+        value.accessToken === '' ||
+        typeof value.refreshToken !== 'string' ||
+        value.refreshToken === '' ||
+        typeof value.expiresIn !== 'number' ||
+        !Number.isFinite(value.expiresIn)
+    )
+        throw new TypeError('The response is not a set of tokens');
+    return {
+        accessToken: value.accessToken,
+        expiresIn: value.expiresIn,
+        refreshToken: value.refreshToken,
+        user: parseUser(value.user),
+    };
+}

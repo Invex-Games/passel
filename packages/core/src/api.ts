@@ -11,6 +11,32 @@ import {
     type User,
 } from './types.ts';
 
+/** The problem `type` of the signup cap's 403: Passel has room for no more accounts. */
+export const fullProblemType = 'https://passel.link/problems/full';
+
+/**
+ * Where the `Authorization` header comes from. The development scheme has a fixed header and nothing to refresh;
+ * an `AuthSession` supplies Passel's access tokens and refreshes them.
+ */
+export interface Credentials {
+    /** The header for the next request. Rejects with a 401 `ApiError` when there is no sign-in. */
+    authorization(signal?: AbortSignal): Promise<string>;
+    /**
+     * Called after a request with `rejected` got a 401. Answers the header to retry that request with, once, or
+     * `null` when the sign-in is gone and the 401 stands.
+     */
+    refreshAfter(rejected: string, signal?: AbortSignal): Promise<string | null>;
+}
+
+/** The development scheme, `Authorization: Dev <user>`, which only an API in Development accepts. */
+export function devCredentials(user: string = defaultDevUser): Credentials {
+    const header = `Dev ${user}`;
+    return {
+        authorization: () => Promise.resolve(header),
+        refreshAfter: () => Promise.resolve(null),
+    };
+}
+
 /** The development user every client signs in as when nothing else is configured. */
 export const defaultDevUser = 'dev';
 
@@ -27,8 +53,13 @@ export interface ApiClientOptions {
      * relative `/api/...` paths, which is what the web app does: it shares the API's origin.
      */
     readonly baseUrl?: string;
-    /** The development user to sign in as (`Authorization: Dev <user>`). Defaults to `dev`. */
+    /**
+     * The development user to sign in as (`Authorization: Dev <user>`). Defaults to `dev`. Ignored when
+     * `credentials` is given.
+     */
     readonly user?: string;
+    /** Where the `Authorization` header comes from, such as an `AuthSession`. Defaults to the development scheme. */
+    readonly credentials?: Credentials;
     /** The `fetch` to call. Defaults to the global one. */
     readonly fetch?: typeof globalThis.fetch;
     readonly timers?: Timers;
@@ -58,6 +89,11 @@ export class ApiError extends Error {
         return this.status === 401;
     }
 
+    /** A sign-in that would have created an account past the signup cap: show the "Passel is full" page. */
+    get isFull(): boolean {
+        return this.status === 403 && this.problem?.type === fullProblemType;
+    }
+
     /**
      * Whether the request may have taken effect anyway: no response, a server fault, or a success whose body
      * couldn't be read. A send that fails this way may have been stored.
@@ -81,11 +117,13 @@ interface RequestOptions {
 
 /**
  * The Passel API, as docs/api describes it. `GET` and `DELETE` are retried with backoff after a 5xx or no
- * response; a send never is, because it isn't idempotent yet.
+ * response; a send never is, because it isn't idempotent yet. A request that gets a 401 is retried once with
+ * refreshed credentials, when the credentials can refresh: the API refused it without acting on it.
  */
 export class ApiClient {
     readonly baseUrl: string;
     readonly user: string;
+    readonly #credentials: Credentials;
     readonly #fetch: typeof globalThis.fetch;
     readonly #timers: Timers;
     readonly #random: () => number;
@@ -94,17 +132,13 @@ export class ApiClient {
     constructor(options: ApiClientOptions = {}) {
         this.baseUrl = trimTrailingSlashes(options.baseUrl ?? '');
         this.user = options.user ?? defaultDevUser;
+        this.#credentials = options.credentials ?? devCredentials(this.user);
         const f = options.fetch ?? globalThis.fetch;
         // Called unbound, the browser's fetch throws "Illegal invocation".
         this.#fetch = (input, init) => f(input, init);
         this.#timers = options.timers ?? globalTimers;
         this.#random = options.random ?? Math.random;
         this.#retryDelays = options.retryDelays ?? [500, 1500, 4000];
-    }
-
-    /** The `Authorization` header every request carries. */
-    get authorization(): string {
-        return `Dev ${this.user}`;
     }
 
     url(path: string): string {
@@ -183,17 +217,32 @@ export class ApiClient {
         }
     }
 
+    /** One request; after a 401, once more with refreshed credentials if there are any. */
     async #once(path: string, options: RequestOptions): Promise<Response> {
-        const headers: Record<string, string> = { Authorization: this.authorization, ...options.headers };
+        const authorization = await this.#credentials.authorization(options.signal);
+        let response = await this.#fetchOnce(path, options, authorization);
+        if (response.status === 401) {
+            const refreshed = await this.#credentials.refreshAfter(authorization, options.signal);
+            if (refreshed !== null) {
+                await response.body?.cancel().catch(() => {});
+                response = await this.#fetchOnce(path, options, refreshed);
+            }
+        }
+
+        if (response.ok) return response;
+        throw new ApiError(response.status, await readProblem(response));
+    }
+
+    async #fetchOnce(path: string, options: RequestOptions, authorization: string): Promise<Response> {
+        const headers: Record<string, string> = { Authorization: authorization, ...options.headers };
         let body: string | undefined;
         if (options.body !== undefined) {
             headers['Content-Type'] = 'application/json';
             body = JSON.stringify(options.body);
         }
 
-        let response: Response;
         try {
-            response = await this.#fetch(this.url(path), {
+            return await this.#fetch(this.url(path), {
                 method: options.method ?? 'GET',
                 headers,
                 body,
@@ -204,14 +253,11 @@ export class ApiClient {
             if (isAbort(error) || options.signal?.aborted) throw error;
             throw new ApiError(0, null);
         }
-
-        if (response.ok) return response;
-        throw new ApiError(response.status, await readProblem(response));
     }
 }
 
 /** Reads a problem body if there is one. A 401's body may be empty, so nothing here requires one. */
-async function readProblem(response: Response): Promise<Problem | null> {
+export async function readProblem(response: Response): Promise<Problem | null> {
     try {
         const text = await response.text();
         return text ? parseProblem(JSON.parse(text)) : null;
