@@ -21,6 +21,6 @@ Decided by the owner on 20 December 2026:
 
 - An event stream ends when the access token that opened it expires, so a client reconnects at least every 15 minutes, with a fresh token.
 - A client must not refresh twice at once with the same token: the second refresh counts as reuse and signs the device out. Each client runs one refresh at a time.
-- The API checks on every request that an access token's installation still exists, so signing out or a detected reuse refuses that installation's access tokens at once, not 15 minutes later.
+- The API checks on every request that an access token's installation still exists, so signing out or a detected reuse refuses that installation's access tokens from the next request on, not 15 minutes later. An event stream already open ends when its token expires.
 - The server's disk needs room for 100 GB of files on top of the database ([0011](0011-monitoring.md)).
 - The token lifetimes are built with Google sign-in. The file limits come with files, and the send limit in a later pull request with the other per-user limits.

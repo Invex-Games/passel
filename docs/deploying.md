@@ -113,7 +113,7 @@ The API signs its own access tokens with `PASSEL_AUTH_SIGNING_KEY` from `/opt/pa
    Base64 of 48 random bytes; the API refuses fewer than 32. The file stays root's, mode 600. The running release ignores it.
 2. Then update the server's files, since `compose.yaml` changed: `cd ~/passel && git pull && sudo bash deploy/server/install.sh` ([Changing the server's files](#changing-the-servers-files)).
 
-In that order: the new `compose.yaml` requires the key, so once it is installed, every command the gate runs through Compose (deploy, rollback and status) fails until `.env` has it. A deploy that fails that way fails before it changes anything, and the running release stays as it was.
+In that order: the new `compose.yaml` requires the key, so once it is installed, every command that runs through Compose fails until `.env` has it: the gate's deploy, rollback and status, and the backup's restore. A deploy that fails that way stops at starting PostgreSQL, before `db-roles`, so the running release stays as it was.
 
 **Changing the key** later signs every device out of its access tokens, which each client then refreshes within 15 minutes; refresh tokens are kept in the database, not signed, so they keep working. Edit `.env`, then deploy again.
 

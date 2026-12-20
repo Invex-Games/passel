@@ -74,9 +74,10 @@ Google is the only sign-in ([0005](../decisions/0005-sign-in-providers.md)). As 
 
 - **Refresh before the access token expires,** or when a request gets 401, then retry that request once with the new token.
 - **One refresh at a time.** Sending a refresh token that was already rotated is taken as a stolen copy in use: the API signs that installation out, and every token it holds stops working. So a client never runs two refreshes at once, and always stores the new refresh token before it uses the new access token. The web app's tabs share one refresh token, so they must take turns, for example with a Web Lock.
+- **A refresh whose response is lost** leaves the client holding a refresh token the server has already rotated. Sending it again signs the installation out, so the user signs in again. That is the price of reuse detection.
 - **A 401 from refresh** means the installation is signed out (expired, reused, signed out, or its account gone). The client clears its tokens and shows the sign-in page.
 
-**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens stop working at once. It always answers **204**, so a client can sign out without checking anything first.
+**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens are refused from the next request on. An event stream it already has open isn't closed; it ends when its access token expires, within 15 minutes. It answers **204** for any refresh token, known, rotated or not, so a client can sign out without checking anything first; only a body that isn't JSON gets a 400 or 415.
 
 **Event streams** end when the access token that opened them expires: the server closes the stream, and the client reconnects with a fresh token as after any other close. A stream opened with the development scheme has no token and doesn't end on its own.
 

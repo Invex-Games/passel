@@ -158,7 +158,7 @@ paths:
       summary: Sign this installation out
       description: |
         Revokes the installation the refresh token names, and with it every access token it was
-        given. Always answers 204, whatever the token, so a client can clear its tokens without
+        given. Answers 204 for any refresh token, known or not, so a client can clear its tokens without
         checking first. Needs no credentials.
       security: []
       requestBody:
@@ -435,8 +435,9 @@ components:
       description: |
         `Authorization: Bearer <access token>`, with the access token from `POST /api/auth/google`
         or `POST /api/auth/refresh`. It lasts 15 minutes (`expiresIn`); refresh it before then, or
-        on a 401. The token is opaque to clients. It stops working at once when its installation
-        signs out or is signed out by a reused refresh token.
+        on a 401. The token is opaque to clients. It is refused from the next request on once its
+        installation signs out or is signed out by a reused refresh token; an event stream already
+        open ends only when the token expires.
     dev:
       type: apiKey
       in: header
@@ -632,7 +633,7 @@ components:
       properties:
         accessToken:
           type: string
-          description: Sent as `Authorization: Bearer <accessToken>`. Opaque to clients.
+          description: 'Sent as `Authorization: Bearer <accessToken>`. Opaque to clients.'
         expiresIn:
           type: integer
           description: Seconds until the access token expires, counted from the response. 900.
