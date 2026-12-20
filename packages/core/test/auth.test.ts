@@ -231,6 +231,24 @@ describe('AuthSession', () => {
         await expect(auth.authorization()).rejects.toMatchObject({ status: 401 });
     });
 
+    it('signs out when the request is refused again with the refreshed token', async () => {
+        const { fake, session, client, signIn, storage } = setup();
+        const auth = session();
+        await signIn(auth);
+        fake.expireAccessTokens();
+        // The installation is revoked between the refresh and the retry.
+        fake.intercept = async (request, next) => {
+            if (!isRefresh(request)) return undefined;
+            const response = await next();
+            fake.expireAccessTokens();
+            return response;
+        };
+
+        await expect(client(auth).me()).rejects.toMatchObject({ status: 401 });
+        expect(auth.state.status).toBe('signed-out');
+        expect(await storage.load()).toBeNull();
+    });
+
     it('keeps the tokens when a refresh gets no answer, and refreshes once it does', async () => {
         const { fake, session, client, signIn, storage } = setup();
         const auth = session();

@@ -60,7 +60,8 @@
     // One feed per signed-in user.
     let feed: { readonly id: string; readonly store: FeedStore } | null = null;
     function feedFor(id: string): FeedStore {
-        if (feed?.id !== id) feed = { id, store: new FeedStore({ api: createApiClient(session) }) };
+        // A store the API signed out never starts again, so signing in again needs a new one.
+        if (feed?.id !== id || feed.store.state.status === 'signed-out') feed = { id, store: new FeedStore({ api: createApiClient(session) }) };
         return feed.store;
     }
 </script>

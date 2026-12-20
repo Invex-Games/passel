@@ -26,6 +26,11 @@ export interface Credentials {
      * `null` when the sign-in is gone and the 401 stands.
      */
     refreshAfter(rejected: string, signal?: AbortSignal): Promise<string | null>;
+    /**
+     * Called when the header `refreshAfter` answered was refused too: the sign-in is gone, so the credentials can
+     * forget it rather than look signed in while every request fails.
+     */
+    rejected?(authorization: string): Promise<void>;
 }
 
 /** The development scheme, `Authorization: Dev <user>`, which only an API in Development accepts. */
@@ -226,6 +231,7 @@ export class ApiClient {
             if (refreshed !== null) {
                 await response.body?.cancel().catch(() => {});
                 response = await this.#fetchOnce(path, options, refreshed);
+                if (response.status === 401) await this.#credentials.rejected?.(refreshed);
             }
         }
 

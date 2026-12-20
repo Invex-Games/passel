@@ -268,6 +268,19 @@ export class AuthSession implements Credentials {
         return this.#refreshing;
     }
 
+    /**
+     * The API refused a token that a refresh had just answered: the installation is gone (signed out elsewhere, or
+     * revoked), so forget it, unless the stored tokens have moved on since.
+     */
+    async rejected(authorization: string): Promise<void> {
+        await this.#lock(async () => {
+            const stored = await this.#storage.load();
+            if (stored && bearer(stored) !== authorization) return;
+            await this.#storage.clear();
+            this.#set(null);
+        });
+    }
+
     async #refreshLocked(rejected: string): Promise<string | null> {
         const stored = await this.#storage.load();
         if (!stored) {
