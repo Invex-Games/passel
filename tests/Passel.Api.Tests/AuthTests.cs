@@ -227,6 +227,64 @@ public sealed class AuthTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task Signing_out_ends_the_installations_open_streams_at_once_and_no_others()
+    {
+        var subject = FakeGoogle.NewSubject();
+        using var phone = await SignedIn.As(fixture.Api, subject);
+        using var laptop = await SignedIn.As(fixture.Api, subject);
+
+        await using var phoneStream = await EventStream.Open(phone.Client, Ct);
+        await using var laptopStream = await EventStream.Open(laptop.Client, Ct);
+        Assert.Equal("resync", (await phoneStream.Next()).Name);
+        Assert.Equal("resync", (await laptopStream.Next()).Name);
+
+        using var anonymous = fixture.Api.CreateClient(null);
+        using var signedOut = await anonymous.PostAsJsonAsync("/api/auth/sign-out",
+            new { refreshToken = laptop.RefreshToken }, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, signedOut.StatusCode);
+
+        // At once, not when the access token expires
+        await laptopStream.AssertEnds(TimeSpan.FromSeconds(10));
+
+        // The phone's stream stays open and still hears its account's changes
+        using var sent = await phone.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "still here" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        Assert.Equal("item-created", (await phoneStream.Next()).Name);
+    }
+
+    [Fact]
+    public async Task Reusing_a_rotated_refresh_token_ends_the_installations_open_streams_at_once()
+    {
+        var subject = FakeGoogle.NewSubject();
+        using var phone = await SignedIn.As(fixture.Api, subject);
+        using var other = await SignedIn.As(fixture.Api, subject);
+        using var anonymous = fixture.Api.CreateClient(null);
+
+        // The rightful holder refreshes and opens a stream with its new access token
+        using var refreshed = await anonymous.PostAsJsonAsync("/api/auth/refresh",
+            new { refreshToken = phone.RefreshToken }, Ct);
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        using var holder = fixture.Api.CreateBearerClient((await refreshed.ReadJson()).GetProperty("accessToken").GetString()!);
+
+        await using var holderStream = await EventStream.Open(holder, Ct);
+        await using var otherStream = await EventStream.Open(other.Client, Ct);
+        Assert.Equal("resync", (await holderStream.Next()).Name);
+        Assert.Equal("resync", (await otherStream.Next()).Name);
+
+        // The old token again, as a thief who copied it would send it
+        using var reused = await anonymous.PostAsJsonAsync("/api/auth/refresh",
+            new { refreshToken = phone.RefreshToken }, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, reused.StatusCode);
+
+        await holderStream.AssertEnds(TimeSpan.FromSeconds(10));
+
+        // The user's other installation keeps its stream
+        using var sent = await other.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "still here" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        Assert.Equal("item-created", (await otherStream.Next()).Name);
+    }
+
+    [Fact]
     public async Task An_access_token_names_nothing_that_can_sign_its_installation_out()
     {
         using var anonymous = fixture.Api.CreateClient(null);
