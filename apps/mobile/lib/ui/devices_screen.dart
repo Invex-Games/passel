@@ -270,7 +270,10 @@ class _DeviceCard extends StatelessWidget {
                       fontWeight: current ? FontWeight.w600 : null,
                     ),
                   ),
-                  if (device.name != null && device.kind != null)
+                  // The kind under the name, unless the name already says it
+                  if (device.name != null &&
+                      device.kind != null &&
+                      device.name != kindLabel(device.kind))
                     Text(
                       kindLabel(device.kind),
                       style: theme.textTheme.bodyMedium?.copyWith(
