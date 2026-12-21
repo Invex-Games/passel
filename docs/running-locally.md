@@ -78,6 +78,16 @@ How the clients keep the tokens:
 
 The stub API (below) takes the development sign-in only.
 
+## Exporting and deleting the account
+
+The web app's **Account** button, in the feed's app bar, opens the account screen, as [0010](decisions/0010-privacy-and-deletion.md) asks:
+
+- **Download export** saves `GET /api/me/export` as a file, `passel-export-<date>.json`, with the name the API gives it.
+- **Delete account** asks first, in a dialog that says what goes and that it can't be undone. Once confirmed, it sends `DELETE /api/me` with the signed-in account's id, signs this browser out and shows "Your account is deleted"; **Done** leads to the sign-in page. The API ends the account's other sign-ins and event streams, so the extension, or another tab, shows its sign-in page at its next request.
+- **Under the development scheme** the page asks `GET /api/me` for the id, since it knows only the user's name, and after **Done** the next request makes a new, empty user of the same name. The stub API and the API in Development both work this way.
+
+The extension has no account screen. [The API contract](api/README.md#deleting-and-exporting-the-account) has the details, such as the 400 for a deletion that names another account.
+
 ## Without Aspire
 
 The web clients can run against a stub API in memory, which follows the same contract:

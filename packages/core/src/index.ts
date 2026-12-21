@@ -3,10 +3,13 @@
 export {
     ApiClient,
     ApiError,
+    attachmentFileName,
     defaultDevUser,
+    defaultExportFileName,
     devCredentials,
     fullProblemType,
     isValidDevUser,
+    type AccountExport,
     type ApiClientOptions,
     type Credentials,
 } from './api.ts';

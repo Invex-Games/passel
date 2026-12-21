@@ -20,6 +20,8 @@
         user: string;
         /** Signs out. Without it there is no sign-out button, as under the development scheme. */
         onsignout?: () => void;
+        /** Opens the account screen, to export or delete the account. Without it there is no account button. */
+        onaccount?: () => void;
         /** What the feed says when the API refuses the credentials. */
         signedOutMessage?: string;
         /** `compact` for the extension's popup, `large` for a page. */
@@ -33,7 +35,7 @@
         footer?: Snippet;
     }
 
-    let { store, user, onsignout, signedOutMessage, size = 'large', top, footer }: Props = $props();
+    let { store, user, onsignout, onaccount, signedOutMessage, size = 'large', top, footer }: Props = $props();
 
     // svelte-ignore state_referenced_locally
     const feed = fromStore(store);
@@ -78,6 +80,9 @@
     <AppBar title="Passel" subtitle="Signed in as {user}" {size}>
         {#snippet trailing()}
             <StatusChip connection={current.connection} />
+            {#if onaccount}
+                <Button variant="tonal" onclick={onaccount}>Account</Button>
+            {/if}
             {#if onsignout}
                 <Button variant="tonal" onclick={onsignout}>Sign out</Button>
             {/if}

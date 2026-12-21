@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+// The page under the development scheme, as a development build runs it, against the fake API: from the feed to the
+// account screen, and through deleting the account.
+import { FakePassel } from '@passel/core/testing';
+import { flushSync, mount, tick, unmount } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import Page from '../src/routes/+page.svelte';
+
+let fake: FakePassel;
+let component: ReturnType<typeof mount> | undefined;
+
+beforeEach(() => {
+    fake = new FakePassel({ retryMs: 0 });
+    // The page calls relative /api paths, which the fake reads against its own origin.
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+        fake.fetch(typeof input === 'string' ? new URL(input, 'http://passel.test') : input, init),
+    );
+});
+
+afterEach(() => {
+    if (component) unmount(component);
+    component = undefined;
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 10; i++) {
+        await tick();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    flushSync();
+}
+
+function button(name: string): HTMLButtonElement {
+    const found = [...document.body.querySelectorAll('button')].find((b) => b.textContent!.trim() === name);
+    if (!found) throw new Error(`No button “${name}” in: ${document.body.textContent}`);
+    return found;
+}
+
+async function render(): Promise<void> {
+    const target = document.body.appendChild(document.createElement('div'));
+    component = mount(Page, { target });
+    await settle();
+}
+
+describe('the page', () => {
+    it('opens the account screen from the feed, and goes back', async () => {
+        fake.store('dev', { kind: 'note', text: 'Pick up milk' });
+        await render();
+        expect(document.body.textContent).toContain('Pick up milk');
+
+        button('Account').click();
+        await settle();
+        expect(document.querySelector('h1')!.textContent).toBe('Account');
+
+        button('Back to feed').click();
+        await settle();
+        expect(document.body.textContent).toContain('Pick up milk');
+    });
+
+    it('deletes the account once confirmed, shows that it is deleted, then starts again empty', async () => {
+        fake.store('dev', { kind: 'note', text: 'Pick up milk' });
+        await render();
+        button('Account').click();
+        await settle();
+
+        button('Delete account…').click();
+        await settle();
+        expect(fake.hasUser('dev')).toBe(true);
+        button('Delete for good').click();
+        await settle();
+
+        expect(fake.requests).toContain('DELETE /api/me');
+        expect(document.querySelector('h1')!.textContent).toBe('Your account is deleted');
+        expect(fake.openStreams()).toBe(0);
+
+        // Under the development scheme the next request makes a new, empty user.
+        button('Done').click();
+        await settle();
+        expect(document.body.textContent).toContain('Nothing here yet');
+        expect(document.body.textContent).not.toContain('Pick up milk');
+    });
+});

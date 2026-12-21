@@ -1,6 +1,6 @@
 <!--
     A Material 3 button: a full pill, at least 48 px tall. `filled` is the main action, `tonal` a secondary one,
-    `text` the quietest, and `inverse` a text button on an inverse surface.
+    `text` the quietest, `inverse` a text button on an inverse surface, and `danger` an action that can't be undone.
 -->
 <script lang="ts">
     import { Button } from 'bits-ui';
@@ -9,7 +9,7 @@
     import { focusRing, stateLayer } from './focus.ts';
 
     interface Props extends Omit<HTMLButtonAttributes, 'children'> {
-        variant?: 'filled' | 'tonal' | 'text' | 'inverse';
+        variant?: 'filled' | 'tonal' | 'text' | 'inverse' | 'danger';
         /** A larger button for the screen's main action. */
         size?: 'medium' | 'large';
         children: Snippet;
@@ -23,6 +23,8 @@
         text: 'bg-transparent text-primary disabled:text-on-surface/38',
         /** A text button on an inverse surface, such as a snackbar's action. */
         inverse: 'bg-transparent text-inverse-primary',
+        /** An action that can't be undone, such as deleting the account. */
+        danger: 'bg-error text-on-error disabled:bg-on-surface/12 disabled:text-on-surface/38',
     };
     const sizes = {
         medium: 'min-h-12 px-6 text-label-large',

@@ -154,6 +154,48 @@ export class ApiClient {
         return parseUser(await this.#json('/api/me', { signal }));
     }
 
+    /**
+     * Deletes the signed-in user's account, at once and for good, with everything in it. `userId` is the account
+     * the user confirmed deleting, as `me()` or the sign-in answered it: if the credentials are another account's,
+     * the API deletes nothing and answers 400. Retried like any `DELETE`; a retry after an attempt that may have
+     * reached the API counts a 401 as done, because the account and its tokens are gone.
+     */
+    async deleteAccount(userId: string, signal?: AbortSignal): Promise<void> {
+        const options: RequestOptions = { method: 'DELETE', body: { userId }, signal };
+        let reached = false;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const response = await this.#once('/api/me', options);
+                await response.body?.cancel().catch(() => {});
+                return;
+            } catch (error) {
+                if (!(error instanceof ApiError)) throw error;
+                if (reached && error.isUnauthorized) return;
+                if (!error.isTransient || attempt >= this.#retryDelays.length) throw error;
+                reached = true;
+                const delay = this.#retryDelays[attempt]!;
+                await sleep(delay + delay * 0.5 * this.#random(), this.#timers, options.signal);
+            }
+        }
+    }
+
+    /**
+     * The signed-in user's export: every item, newest first, as the JSON document the API wrote, to save as a file
+     * named `fileName`. The file name is the API's `Content-Disposition`, or `passel-export-<UTC date>.json`.
+     */
+    async exportAccount(signal?: AbortSignal): Promise<AccountExport> {
+        const response = await this.#send('/api/me/export', { signal });
+        let body: Blob;
+        try {
+            body = await response.blob();
+        } catch (error) {
+            if (isAbort(error)) throw error;
+            throw new ApiError(response.status, null, 'Passel sent a response that could not be read');
+        }
+        const fileName = attachmentFileName(response.headers.get('Content-Disposition')) ?? defaultExportFileName(new Date());
+        return { body: new Blob([body], { type: 'application/json' }), fileName };
+    }
+
     /** One page of the feed, newest first. Pass the previous page's `nextCursor` for the next, older one. */
     async listItems(options: { cursor?: string | null; limit?: number; signal?: AbortSignal } = {}): Promise<ItemPage> {
         const query = new URLSearchParams();
@@ -260,6 +302,31 @@ export class ApiClient {
             throw new ApiError(0, null);
         }
     }
+}
+
+/** An account's export, ready to save as a file. */
+export interface AccountExport {
+    /** The JSON document, `{ exportedAt, user, items }`, exactly as the API sent it. */
+    readonly body: Blob;
+    readonly fileName: string;
+}
+
+const exportFileNamePattern = /^passel-export-[0-9A-Za-z_-]{1,64}\.json$/;
+
+/** `passel-export-<date>.json`, the date in UTC, as the API names the export. */
+export function defaultExportFileName(now: Date): string {
+    return `passel-export-${now.toISOString().slice(0, 10)}.json`;
+}
+
+/**
+ * The `filename` of a `Content-Disposition: attachment` header, when it is a name the API would give an export.
+ * Anything else, such as a name with a path in it, answers `null`.
+ */
+export function attachmentFileName(header: string | null): string | null {
+    if (!header) return null;
+    const match = /(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(header);
+    const name = match?.[1] ?? match?.[2];
+    return name !== undefined && exportFileNamePattern.test(name) ? name : null;
 }
 
 /** Reads a problem body if there is one. A 401's body may be empty, so nothing here requires one. */
