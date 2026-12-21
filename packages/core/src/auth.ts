@@ -250,6 +250,23 @@ export class AuthSession implements Credentials {
     }
 
     /**
+     * After the account `userId` was deleted: forgets the stored tokens if they are still that account's. The API
+     * has revoked them already, so nothing is sent. A newer sign-in, such as another tab's while the deletion was
+     * under way, is left as it is.
+     */
+    async forgetDeleted(userId: string): Promise<void> {
+        await this.#lock(async () => {
+            const stored = await this.#storage.load();
+            if (stored && stored.user.id !== userId) {
+                this.#set(stored);
+                return;
+            }
+            await this.#storage.clear();
+            this.#set(null);
+        });
+    }
+
+    /**
      * Signs this installation out: forgets the tokens, then tells the API, which answers 204 for any refresh token. A
      * sign-out the API never hears of still leaves this device signed out.
      */

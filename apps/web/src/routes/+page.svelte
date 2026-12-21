@@ -9,9 +9,10 @@
         webStorageTokens,
         type SessionState,
     } from '@passel/core';
-    import { FeedScreen, LegalLinks, SignInScreen } from '@passel/ui/components';
+    import { AccountDeletedScreen, AccountScreen, FeedScreen, LegalLinks, SignInScreen } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
+    import { deleteAccount, downloadExport } from '../lib/account.ts';
     import { authScheme, googleWebClientId } from '../lib/dev-config.ts';
     import { loadGoogleIdentity, renderGoogleButton } from '../lib/google.ts';
 
@@ -31,6 +32,10 @@
     const current = $derived(auth?.current ?? devState);
 
     let full = $state(false);
+    /** Which screen a signed-in user sees: the feed, or the account screen it opens. */
+    let view = $state<'feed' | 'account'>('feed');
+    /** The account was just deleted: show that until the user leaves it. */
+    let deleted = $state(false);
     let error = $state<string | null>(null);
 
     onMount(() => {
@@ -39,12 +44,42 @@
     });
 
     // One feed per signed-in user: signing in as someone else starts from an empty list.
-    let feed: { readonly id: string; readonly store: FeedStore } | null = null;
-    function feedFor(id: string): FeedStore {
+    let feed: { readonly id: string; readonly api: ApiClient; readonly store: FeedStore } | null = null;
+    function feedFor(id: string): { readonly api: ApiClient; readonly store: FeedStore } {
         // A store the API signed out never starts again, so signing in again needs a new one.
-        if (feed?.id !== id || feed.store.state.status === 'signed-out')
-            feed = { id, store: new FeedStore({ api: new ApiClient(session ? { credentials: session } : { user: devUser }) }) };
-        return feed.store;
+        if (feed?.id !== id || feed.store.state.status === 'signed-out') {
+            const api = new ApiClient(session ? { credentials: session } : { user: devUser });
+            feed = { id, api, store: new FeedStore({ api }) };
+        }
+        return feed;
+    }
+
+    async function removeAccount(id: string): Promise<void> {
+        const { api, store } = feedFor(id);
+        // The feed, hidden under the account screen, pauses first: once the account is gone its stream would
+        // reconnect, get a 401, refresh and sign out before the deletion's answer arrives.
+        store.stop();
+        // Under the development scheme the page knows only the name, so the API is asked for the id.
+        try {
+            await deleteAccount({
+                api,
+                userId: session ? id : undefined,
+                ondeleted: () => {
+                    // Another tab signed in to another account while the deletion was under way: that one stays.
+                    if (session && session.state.status === 'signed-in' && session.state.user.id !== id) return;
+                    // A deleted development user's feed starts again empty, as a new user's.
+                    feed = null;
+                    view = 'feed';
+                    deleted = true;
+                },
+                signOut: session ? () => session.forgetDeleted(id) : undefined,
+            });
+        } catch (error) {
+            // Nothing was deleted, or it isn't known yet: the feed carries on, if it is still the one on screen. When
+            // another tab switched accounts meanwhile, its screen is gone, and starting it would leave a stream open.
+            if (!deleted && feed?.store === store && current.status === 'signed-in' && current.user.id === id) store.start();
+            throw error;
+        }
     }
 
     /** Shows Google's button in the node, with a new nonce each time it is shown or a sign-in fails. */
@@ -78,6 +113,7 @@
     }
 
     async function signOut(): Promise<void> {
+        view = 'feed';
         await session?.signOut();
     }
 </script>
@@ -86,15 +122,30 @@
     <LegalLinks />
 {/snippet}
 
-{#if current.status === 'signed-in'}
+{#if deleted}
+    <AccountDeletedScreen ondone={() => (deleted = false)} footer={legal} />
+{:else if current.status === 'signed-in'}
     {#key current.user.id}
-        <FeedScreen
-            store={feedFor(current.user.id)}
-            user={current.user.name ?? 'your Google account'}
-            onsignout={session ? signOut : undefined}
-            signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
-            footer={legal}
-        />
+        <!-- The feed stays mounted under the account screen, so a note being written is still there on the way back. -->
+        <div class={view === 'account' ? 'hidden' : 'contents'}>
+            <FeedScreen
+                store={feedFor(current.user.id).store}
+                user={current.user.name ?? 'your Google account'}
+                onaccount={() => (view = 'account')}
+                signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
+                footer={legal}
+            />
+        </div>
+        {#if view === 'account'}
+            <AccountScreen
+                user={current.user.name ?? 'your Google account'}
+                onback={() => (view = 'feed')}
+                onexport={() => downloadExport(feedFor(current.user.id).api)}
+                ondelete={() => removeAccount(current.user.id)}
+                onsignout={session ? signOut : undefined}
+                footer={legal}
+            />
+        {/if}
     {/key}
 {:else if current.status === 'signed-out'}
     <SignInScreen {full} {error} onback={() => ((full = false), (error = null))} footer={legal}>

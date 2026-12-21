@@ -1,5 +1,5 @@
 // An in-memory Passel API that follows docs/api: the development sign-in and Google sign-in's tokens, the feed with keyset paging, sends and
-// deletes, the event stream, and the client error reports. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, the event stream, the client error reports, and deleting and exporting the account. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
 import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
@@ -253,6 +253,8 @@ export class FakePassel {
         const path = url.pathname;
 
         if (path === '/api/me' && request.method === 'GET') return json(200, { id: user.id, name: user.displayName });
+        if (path === '/api/me' && request.method === 'DELETE') return this.#deleteAccount(user, request);
+        if (path === '/api/me/export' && request.method === 'GET') return this.#export(user);
         if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
         if (path === '/api/items' && request.method === 'POST') return this.#send(user, request);
         if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken);
@@ -269,6 +271,48 @@ export class FakePassel {
             }
         }
         return problem(405, 'Method Not Allowed');
+    }
+
+    /** Whether a user exists, by the name the fake knows them by. A deleted account doesn't, until it is used again. */
+    hasUser(name: string): boolean {
+        return this.#users.has(name);
+    }
+
+    /**
+     * As the API: 415, 413 over 16 KB, 400 for a body it can't read or one that doesn't name the caller's account,
+     * then everything goes at once: the user and their items, every installation and token, and their open streams.
+     */
+    async #deleteAccount(user: UserRecord, request: Request): Promise<Response> {
+        if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
+            return problem(415, 'Unsupported Media Type');
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (bytes.length > 16 * 1024) return problem(413, 'Content Too Large');
+
+        let body: unknown;
+        try {
+            body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        } catch {
+            return problem(400, 'The request body could not be read.');
+        }
+        if (typeof body !== 'object' || body === null || Array.isArray(body)) return problem(400, 'The request body could not be read.');
+        if ((body as Record<string, unknown>).userId !== user.id)
+            return problem(400, 'One or more validation errors occurred.', { userId: ["The user id must be the signed-in user's."] });
+
+        this.#users.delete(user.name);
+        this.#googleUsers.delete(user.name);
+        for (const installation of [...this.#installations]) if (installation.user === user.name) this.#revoke(installation);
+        for (const [token, access] of this.#accessTokens) if (access.installation.user === user.name) this.#accessTokens.delete(token);
+        this.closeStreams(user.name);
+        return new Response(null, { status: 204 });
+    }
+
+    #export(user: UserRecord): Response {
+        const exportedAt = new Date(this.#now()).toISOString();
+        return json(
+            200,
+            { exportedAt, user: { id: user.id, name: user.displayName }, items: user.items.map((s) => s.item) },
+            { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="passel-export-${exportedAt.slice(0, 10)}.json"` },
+        );
     }
 
     #list(user: UserRecord, url: URL): Response {
@@ -582,5 +626,6 @@ function withCors(response: Response): Response {
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
     headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    headers.set('Access-Control-Expose-Headers', 'Content-Disposition');
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

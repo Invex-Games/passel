@@ -46,8 +46,9 @@ export default defineConfig(({ mode }) => {
         ],
         ssr: {
             // The prerendered pages (/privacy and /terms) render @passel/ui's components at build time. The web app
-            // gets Bits UI through @passel/ui, so the Svelte plugin doesn't know to compile its .svelte files for SSR.
-            noExternal: ['bits-ui'],
+            // gets Bits UI through @passel/ui, so the Svelte plugin doesn't know to compile its .svelte files for SSR, nor
+            // the .svelte.js modules of its dependencies, which use runes as they load (the dialog's scroll lock does).
+            noExternal: ['bits-ui', 'svelte-toolbelt', 'runed'],
         },
         server: {
             // The browser calls relative /api paths, so the app and the API share an origin as in production

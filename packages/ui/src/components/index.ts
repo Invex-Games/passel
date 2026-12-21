@@ -1,6 +1,8 @@
 // Passel's Material 3 components, built on Bits UI and the tokens. Import the theme too
 // (`@passel/ui/theme.css`), and point Tailwind at this package's sources with `@source`.
 
+export { default as AccountDeletedScreen } from './AccountDeletedScreen.svelte';
+export { default as AccountScreen } from './AccountScreen.svelte';
 export { default as AppBar } from './AppBar.svelte';
 export { default as Button } from './Button.svelte';
 export { default as ComposeField } from './ComposeField.svelte';
