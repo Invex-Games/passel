@@ -200,6 +200,66 @@ void main() {
       expect(state(), isA<AuthSignedOut>());
     });
 
+    test(
+      'a 204 after the deleted page was shown and dismissed changes nothing',
+      () async {
+        await start();
+
+        final result = deletion().delete();
+        await settle();
+        await refuseRefresh();
+        expect(state(), isA<AuthAccountDeleted>());
+        expect(google.signOuts, 1);
+
+        container.read(authProvider.notifier).dismissDeleted();
+        api.deleteRequests.single.succeed(null);
+
+        expect(await result, isNull);
+        expect(state(), isA<AuthSignedOut>());
+        expect(google.signOuts, 1);
+      },
+    );
+
+    for (final status in [404, 413, 415]) {
+      test(
+        'a $status deleted nothing: a refused refresh after it is only a sign-out',
+        () async {
+          await start();
+
+          final result = deletion().delete();
+          await settle();
+          api.deleteRequests.single.fail(
+            ApiException(status: status, message: 'Refused'),
+          );
+          expect(await result, contains('did not finish'));
+
+          await refuseRefresh();
+
+          expect(state(), isA<AuthSignedOut>());
+        },
+      );
+    }
+
+    test('a 404 after a lost response keeps the earlier doubt', () async {
+      await start();
+
+      var result = deletion().delete();
+      await settle();
+      api.deleteRequests.last.fail(const ApiException.network('lost'));
+      await result;
+
+      result = deletion().delete();
+      await settle();
+      api.deleteRequests.last.fail(
+        const ApiException(status: 404, message: 'Not found'),
+      );
+      await result;
+
+      await refuseRefresh();
+
+      expect(state(), isA<AuthAccountDeleted>());
+    });
+
     test('a server fault says so, and the session stays', () async {
       await start();
 

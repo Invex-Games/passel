@@ -49,6 +49,9 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
   int? _deletionInFlight;
   int? _deletionDoubted;
 
+  // The last session whose deletion was shown, so its late answer doesn't show it again
+  int? _deletionShown;
+
   String? _refreshToken;
   String? _accessToken;
   Duration _accessExpiresAt = Duration.zero;
@@ -222,6 +225,8 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
   /// can make happen first, but never to a later session.
   Future<void> accountDeleted({required int session}) async {
     if (_mode != SignInMode.google) return;
+    // Already shown, by a refused refresh before the 204, and perhaps dismissed since
+    if (session == _deletionShown) return;
 
     switch (state) {
       case AuthSignedIn(session: final current) when current == session:
@@ -234,6 +239,7 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
     }
 
     _clear();
+    _deletionShown = session;
     state = const AuthAccountDeleted();
 
     await Future.wait([_clearStore(), _google.signOut()]);
@@ -338,6 +344,7 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
         if (state case AuthSignedIn(:final session)
             when session == _deletionInFlight || session == _deletionDoubted) {
           _clear();
+          _deletionShown = session;
           state = const AuthAccountDeleted();
           await Future.wait([_clearStore(), _google.signOut()]);
           return null;

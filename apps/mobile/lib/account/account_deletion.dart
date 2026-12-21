@@ -82,8 +82,11 @@ final class AccountDeletion {
             'in again, and try again.';
       }
 
-      // Sent, with no answer or a server fault: it may have deleted the account
-      if (!e.unsent) auth.deletionDoubted(session: session, doubted: true);
+      // Sent, with no answer or a server fault: it may have deleted the account. Any other answer
+      // (a 404, a 413, a 415) deleted nothing, and leaves an earlier attempt's doubt as it was
+      if (!e.unsent && e.isTransient) {
+        auth.deletionDoubted(session: session, doubted: true);
+      }
 
       return e.status == null
           ? 'The deletion did not finish: Passel could not be reached. Check '
