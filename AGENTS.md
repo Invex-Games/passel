@@ -62,7 +62,7 @@ dotnet atom --help
 | `PublishImages` | Builds the images and, with `--push-images true`, pushes them to `ghcr.io/invex-games` and hands their digests to `Deploy`. CI runs it on `main` only. Depends on every build and test target: `--skip` leaves them out |
 | `PublishApk` | Builds the signed release APK with `PublishImages`' version, verifies it, and with `--publish-apk true` attaches it to the GitHub Release `v<version>`. Only CI publishes, in the `production` environment |
 | `Deploy`, `Rollback` | Deploy the published release to the owner's server, or roll it back, through the deploy gate over SSH, then smoke test. Only CI runs them, in the `production` environment ([docs/deploying.md](docs/deploying.md)) |
-| `SmokeTest` | Checks a live site: TLS, HSTS, `/api/health` and its version, the privacy and terms pages, and that the development sign-in is refused. `--smoke-url`, `--smoke-version`, `--smoke-connect-to` and `--smoke-ca-cert` aim it elsewhere |
+| `SmokeTest` | Checks a live site: TLS, HSTS, `/api/health` and its version, the privacy and terms pages, that the development sign-in is refused, and that the refresh endpoint refuses an unknown token with an uncached 401. `--smoke-url`, `--smoke-version`, `--smoke-connect-to` and `--smoke-ca-cert` aim it elsewhere |
 
 `BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes.
 

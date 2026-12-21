@@ -5,6 +5,7 @@ using Microsoft.Net.Http.Headers;
 using Passel.Api.Auth;
 using Passel.Api.Events;
 using Passel.Api.Ids;
+using Passel.Api.Limits;
 using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Passel.Api.Items;
@@ -67,9 +68,17 @@ public static class ItemEndpoints
         IDocumentSession session,
         IdGenerator idGenerator,
         PublicIds ids,
+        SendLimiter limiter,
         IOptions<JsonOptions> jsonOptions,
         CancellationToken cancellationToken)
     {
+        var userId = context.User.UserId();
+
+        // Before the body is read, so a refused send costs nothing; a send the API then refuses as invalid counts too
+        if (!limiter.TryAcquire(userId, out var retryAfter))
+            return TooManyRequests.Problem(context, retryAfter,
+                $"At most {limiter.Limit} sends a minute. Try again after Retry-After seconds.");
+
         var (request, problem) = await ReadBody(context.Request, jsonOptions.Value.SerializerOptions,
             cancellationToken);
 
@@ -81,7 +90,6 @@ public static class ItemEndpoints
         if (errors.Count > 0)
             return TypedResults.ValidationProblem(errors);
 
-        var userId = context.User.UserId();
         var (id, createdAt) = idGenerator.Next();
 
         var item = request switch

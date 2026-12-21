@@ -100,6 +100,9 @@ paths:
         A new account is created only below the signup cap (100 unless the owner sets another), or
         for someone on the owner's allow list, by Google subject or verified email. An existing
         account always signs in, whatever the cap.
+
+        Limited to 10 sign-ins a minute from one client address (an IPv6 address counts as its
+        /64), apart from refresh's allowance. Past that it answers 429 before it reads the body.
       security: []
       requestBody:
         required: true
@@ -143,6 +146,8 @@ paths:
           $ref: '#/components/responses/AuthTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/AuthTooManyRequests'
   /api/auth/refresh:
     post:
       tags: [Auth]
@@ -153,6 +158,10 @@ paths:
         carries its replacement and a new access token. A refresh token expires after 90 days
         unused. Sending one that was already rotated signs that installation out, so a client runs
         one refresh at a time and always keeps the newest token. Needs no credentials.
+
+        Limited to 30 refreshes a minute from one client address (an IPv6 address counts as its
+        /64). Past that it answers 429 before it reads the body, and the refresh token still
+        works: the client keeps it and tries again after `Retry-After`.
       security: []
       requestBody:
         required: true
@@ -177,6 +186,8 @@ paths:
           $ref: '#/components/responses/AuthTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/AuthTooManyRequests'
   /api/auth/sign-out:
     post:
       tags: [Auth]
@@ -334,6 +345,9 @@ paths:
       description: |
         Sends a note or a link. The API stores it, answers with the whole item, and announces it on
         every open event stream of the caller, the sender's own included, as `item-created`.
+
+        A user may send at most 60 items in any 60 seconds (decision 0017), counted before the body
+        is read, so a send refused as invalid counts too; one refused with 429 doesn't.
       requestBody:
         required: true
         content:
@@ -387,6 +401,8 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/SendTooManyRequests'
   /api/items/{id}:
     parameters:
       - $ref: '#/components/parameters/ItemId'
@@ -624,6 +640,43 @@ components:
             $ref: '#/components/schemas/Tokens'
     ClientErrorTooLarge:
       description: The error report's body is larger than 16 KB.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    SendTooManyRequests:
+      description: |
+        The caller sent 60 items in the last 60 seconds. Nothing was stored. Send it again after
+        `Retry-After`, when the oldest of those sends is a minute old.
+      headers:
+        Retry-After:
+          description: Seconds until a send may succeed, at least 1.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://tools.ietf.org/html/rfc6585#section-4
+            title: Too Many Requests
+            status: 429
+            detail: At most 60 sends a minute. Try again after Retry-After seconds.
+    AuthTooManyRequests:
+      description: |
+        Too many requests to this endpoint from this client address this minute. Try again after
+        `Retry-After`. Nothing was read or changed.
+      headers:
+        Retry-After:
+          description: Seconds until a request may succeed, at least 1.
+          schema:
+            type: integer
+            minimum: 1
+        Cache-Control:
+          description: Always `no-store`.
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:

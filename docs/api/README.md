@@ -64,7 +64,7 @@ Google is the only sign-in ([0005](../decisions/0005-sign-in-providers.md)). As 
    { "accessToken": "EXAMPLE.passel-access-token.NOT-REAL", "expiresIn": 900, "refreshToken": "00000000000000000000000000000000.EXAMPLE-refresh-token-NOT-REAL-000000000000", "user": { "id": "Rb4nT8kWq2Lm9Zx3VcP7sYd", "name": "Sam Example" } }
    ```
 
-   A token Google's checks refuse gets **401**; a missing or empty `idToken` or `nonce` gets **400**. A sign-in that would create an account past the [signup cap](#the-signup-cap) gets **403** "Passel is full".
+   A token Google's checks refuse gets **401**; a missing or empty `idToken` or `nonce` gets **400**. A sign-in that would create an account past the [signup cap](#the-signup-cap) gets **403** "Passel is full", and one past the [rate limit](#rate-limits) **429**.
 
 #### The signup cap
 
@@ -184,10 +184,27 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 404 | A malformed id, a missing item, or another user's item |
 | 413 | A request body over 1 MB, or over 16 KB for an error report, an `/api/auth` request or a deletion |
 | 415 | A request body that isn't `application/json` |
-| 429 | Too many error reports: wait the seconds in `Retry-After` |
+| 429 | Over a [rate limit](#rate-limits): wait the seconds in `Retry-After`, then try again |
 | 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
 
 **Retrying a send.** `POST /api/items` isn't idempotent yet ([Later](#later)): a send that fails with a 5xx, or with no response at all, may still have been stored. Clients don't retry it on their own. They show the send as failed and let the user send it again. If it was stored after all, it arrives as `item-created`, or with the next `resync`, and the user can delete the copy. A `DELETE` is safe to retry, because a 404 counts as success.
+
+### Rate limits
+
+Past a limit the API answers **429** with `Retry-After`, a whole number of seconds, at least 1, and a problem whose `title` is `Too Many Requests` ([fixture](fixtures/problems/too-many-requests.json)). It checks the limit before it reads the body, so the refused request costs nothing and changed nothing.
+
+| What | Limit | Counted |
+|-|-|-|
+| `POST /api/items` | 60 sends in any 60 seconds, per user ([0017](../decisions/0017-tokens-and-limits.md)) | Every send let through, one refused as invalid too. A send refused with 429 isn't counted, so room comes back as each send turns a minute old, and `Retry-After` says when the oldest does |
+| `POST /api/auth/google` | 10 a minute per client address | Every request let through, a refused sign-in too |
+| `POST /api/auth/refresh` | 30 a minute per client address, apart from sign-in's | Every request let through, a refused refresh too |
+| `POST /api/client-errors` | 10 a minute per client address, and 60 a minute in all | [Below](#client-error-reports) |
+
+- **A 429 is not a refusal of the credentials.** A refresh that gets one leaves the refresh token working: the client keeps it, and tries again after `Retry-After`. Only a 401 signs a device out.
+- **A send that gets one wasn't stored.** It can be sent again after `Retry-After`; unlike a 5xx, there is no chance it arrived.
+- **Sign-out isn't limited,** so a device can always revoke its refresh token. An unknown token costs the API one lookup.
+- **The client address** is the connection's address, or behind Caddy the last `X-Forwarded-For` hop, which is the address Caddy saw: the hops before it are whatever the client sent. An IPv6 address counts as its /64. Addresses are keys in the API's memory only, forgotten once idle, and neither they nor any header is logged.
+- **Each API instance counts on its own,** in memory. Production runs one.
 
 ## Client error reports
 
@@ -201,7 +218,7 @@ The web app, the extension and the Android app report their unhandled errors to 
 - **Clients cut the message and the stack to fit** before they send. A report that breaks a limit is refused, not shortened. The limits keep the API's log line for a report under the 16 KB at which Docker splits a line.
 - **Only the error's type and its stack frames.** `message` is the error's type, such as `TypeError`, or a fixed phrase when it has none, and `stack` holds only the frames, with `[url]` for a location outside the app's own code. Neither carries the error's own message text, which may quote what the user sent. The API logs both as they are, and Loki keeps them 14 days ([0010](../decisions/0010-privacy-and-deletion.md)), as the privacy policy promises.
 - **No credentials.** An error on the sign-in page has no session, and a report doesn't say who sent it. A client sends no `Authorization` header; one sent anyway is ignored.
-- **Rate limited:** 10 reports a minute from one address (an IPv6 address counts as its /64), and 60 a minute from all of them. Past either, the API answers **429** with `Retry-After` in seconds, before it reads the body, and refused reports count. Clients drop a report that gets a 429 rather than queue it, and don't retry a 400. The address is a key in memory only: neither it nor any header is logged. Behind Caddy it is the last `X-Forwarded-For` hop, which Caddy sets.
+- **Rate limited:** 10 reports a minute from one address (an IPv6 address counts as its /64), and 60 a minute from all of them. Past either, the API answers **429** with `Retry-After` in seconds, before it reads the body, and reports refused as invalid count. Clients drop a report that gets a 429 rather than queue it, and don't retry a 400. The address is the one the other [rate limits](#rate-limits) use.
 - **It answers 204,** with no body.
 
 ## Deleting and exporting the account
@@ -344,6 +361,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 | Devices | `/api/devices`: one per installation, registered idempotently with a client-generated installation id. A send may name the device it came from. Today every sign-in is a new installation, which this ties to a device |
 | Push tokens | An FCM token per Android device, set and removed under `/api/devices/{id}/push`, never returned or logged. A push goes to the sender's other devices only ([0012](../decisions/0012-fcm-authentication.md)) |
 | Exporting files | The files of an [export](#exporting), as a zip, each named by its item's `id` ([0010](../decisions/0010-privacy-and-deletion.md)) |
-| Limits | Per-user rate limits beyond the error reports': sends at 60 a minute ([0017](../decisions/0017-tokens-and-limits.md)), answered with **429** and `Retry-After`. Item and storage quotas (files at 100 MB each and 1 GB a user), and caps on open event streams |
+| Limits | Item and storage quotas (files at 100 MB each and 1 GB a user, [0017](../decisions/0017-tokens-and-limits.md)), and caps on open event streams. The [rate limits](#rate-limits) are built |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

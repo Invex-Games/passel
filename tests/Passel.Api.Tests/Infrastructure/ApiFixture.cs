@@ -111,6 +111,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         // The shared database collects users from every run, so the signup cap is out of the way unless a test sets it
         builder.UseSetting("Signup:Cap", int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
+        // Tests send and sign in far faster than anyone does, all from 127.0.0.1, so the limits are out of the way
+        // unless a test sets them (RateLimitTests)
+        builder.UseSetting("RateLimits:SendsPerMinute", "1000000");
+        builder.UseSetting("RateLimits:SignInsPerAddressPerMinute", "1000000");
+        builder.UseSetting("RateLimits:RefreshesPerAddressPerMinute", "1000000");
+
         for (var i = 0; i < FakeGoogle.ClientIds.Length; i++)
             builder.UseSetting($"Auth:Google:ClientIds:{i}", FakeGoogle.ClientIds[i]);
 

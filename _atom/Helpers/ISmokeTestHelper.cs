@@ -9,8 +9,8 @@ namespace Atom.Helpers;
 /// <summary>
 ///     The post-deploy smoke test (docs/deploying.md): the site answers over HTTPS with a certificate that validates and
 ///     isn't about to expire, sends HSTS, marks its pages no-cache, the API is healthy and is the expected version, the
-///     privacy and terms pages are their prerendered pages rather than the app shell, and the development sign-in is
-///     refused.
+///     privacy and terms pages are their prerendered pages rather than the app shell, the development sign-in is
+///     refused, and the anonymous refresh endpoint answers an unknown token with an uncached 401.
 /// </summary>
 internal interface ISmokeTestHelper : IBuildAccessor
 {
@@ -79,6 +79,7 @@ internal interface ISmokeTestHelper : IBuildAccessor
         failures.AddRange(await CheckPage(http, site, "privacy", "<title>Privacy policy", cancellationToken));
         failures.AddRange(await CheckPage(http, site, "terms", "<title>Terms of use", cancellationToken));
         failures.AddRange(await CheckDevSignInRefused(http, site, cancellationToken));
+        failures.AddRange(await CheckRefreshRefused(http, site, cancellationToken));
 
         if (failures.Count > 0)
             throw new StepFailedException($"The smoke test failed against {site}: {string.Join("; ", failures)}");
@@ -292,6 +293,50 @@ internal interface ISmokeTestHelper : IBuildAccessor
                                    !cancellationToken.IsCancellationRequested)
         {
             return [$"/api/me failed: {ex.Message}"];
+        }
+    }
+
+    /// <summary>
+    ///     The anonymous auth endpoints are reached and answer as the contract says, without a Google token: a refresh
+    ///     with a token that isn't one is refused with a problem, 401, never cached. The token doesn't parse, so the
+    ///     API refuses it before it touches the database, and it uses one of the address's 30 refreshes a minute. A 429
+    ///     here means something on the site is hammering the endpoint, or every caller shares one address.
+    /// </summary>
+    private async Task<IEnumerable<string>> CheckRefreshRefused(
+        HttpClient http,
+        Uri site,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(site, "api/auth/refresh"))
+            {
+                Content = new StringContent("""{"refreshToken":"smoke-test"}""", System.Text.Encoding.UTF8,
+                    "application/json"),
+            };
+
+            using var response = await http.SendAsync(request, cancellationToken);
+            var problems = new List<string>();
+
+            if (response.StatusCode != HttpStatusCode.Unauthorized)
+                problems.Add($"/api/auth/refresh with an unknown token answered {(int)response.StatusCode}, not 401");
+
+            if (response.Content.Headers.ContentType?.MediaType != "application/problem+json")
+                problems.Add(
+                    $"/api/auth/refresh answered {response.Content.Headers.ContentType?.MediaType}, not application/problem+json");
+
+            if (response.Headers.CacheControl is not { NoStore: true })
+                problems.Add("/api/auth/refresh is not sent with Cache-Control: no-store");
+
+            if (problems.Count == 0)
+                Logger.LogInformation("Smoke test: the refresh endpoint refuses an unknown token");
+
+            return problems;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException &&
+                                   !cancellationToken.IsCancellationRequested)
+        {
+            return [$"/api/auth/refresh failed: {ex.Message}"];
         }
     }
 }

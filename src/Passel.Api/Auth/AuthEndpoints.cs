@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Passel.Api.Ids;
+using Passel.Api.Limits;
 using Passel.Api.Users;
 
 namespace Passel.Api.Auth;
@@ -43,10 +44,31 @@ public static class AuthEndpoints
                 return await next(context);
             });
 
-        auth.MapPost("google", SignInWithGoogle).WithName("signInWithGoogle");
-        auth.MapPost("refresh", Refresh).WithName("refreshTokens");
+        auth.MapPost("google", SignInWithGoogle).WithName("signInWithGoogle")
+            .AddEndpointFilter(Limited(AuthLimiter.SignIn));
+        auth.MapPost("refresh", Refresh).WithName("refreshTokens")
+            .AddEndpointFilter(Limited(AuthLimiter.Refresh));
+        // Not limited: a refused sign-out would leave the refresh token working on the server, and an unknown token
+        // costs one lookup by primary key
         auth.MapPost("sign-out", SignOut).WithName("signOut");
     }
+
+    /// <summary>
+    ///     Refuses the request with 429 once its client address has used up the endpoint's allowance, before the body
+    ///     is read, so a refused request costs nothing. Every request let through counts, a failed sign-in or refresh too.
+    /// </summary>
+    private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Limited(
+        string endpoint) =>
+        async (context, next) =>
+        {
+            var http = context.HttpContext;
+
+            if (!http.RequestServices.GetRequiredService<AuthLimiter>().TryAcquire(endpoint, http, out var retryAfter))
+                return TooManyRequests.Problem(http, retryAfter,
+                    "Too many requests from this address. Try again after Retry-After seconds.");
+
+            return await next(context);
+        };
 
     private static async Task<IResult> SignInWithGoogle(
         HttpRequest http,
