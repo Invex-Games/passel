@@ -79,9 +79,11 @@ public static class AuthEndpoints
         if (await users.FindOrCreateSignedInUser(identity, cancellationToken) is not { } user)
             return Full();
 
-        var (sessionId, refreshToken) = await installations.Create(user.Id, cancellationToken);
+        // Null only when the account was deleted while this sign-in ran: signing in again creates a new one
+        if (await installations.Create(user.Id, cancellationToken) is not { } installation)
+            return Refused("The account no longer exists. Sign in again.");
 
-        return Tokens(user, sessionId, refreshToken, accessTokens, ids);
+        return Tokens(user, installation.SessionId, installation.RefreshToken, accessTokens, ids);
     }
 
     private static async Task<IResult> Refresh(
@@ -143,7 +145,7 @@ public static class AuthEndpoints
     ///     Reads a JSON body. Read here rather than bound by the framework, whose answer to a body that isn't JSON is a
     ///     415 endpoint that the fallback policy turns into a 401 on these anonymous routes.
     /// </summary>
-    private static async Task<(T Body, IResult? Problem)> ReadBody<T>(HttpRequest request,
+    internal static async Task<(T Body, IResult? Problem)> ReadBody<T>(HttpRequest request,
         CancellationToken cancellationToken) where T : class
     {
         if (!request.HasJsonContentType())

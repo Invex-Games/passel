@@ -9,6 +9,11 @@ namespace Passel.Api.Events;
 ///     <see cref="Channel" />. It carries ids only: a <c>NOTIFY</c> payload is limited to about 8,000 bytes, and a
 ///     note can be far longer, so the listener loads a created item itself.
 /// </summary>
+/// <remarks>
+///     <see cref="AccountDeleted" /> is sent by the transaction that deletes an account, with
+///     <see cref="Guid.Empty" /> as the item, so that every API instance ends that user's open streams. A build that
+///     doesn't know a type ignores it.
+/// </remarks>
 public sealed record ItemNotification(
     [property: JsonPropertyName("t")] string Type,
     [property: JsonPropertyName("u")] Guid UserId,
@@ -17,6 +22,7 @@ public sealed record ItemNotification(
     public const string Channel = "passel_items";
     public const string Created = "created";
     public const string Deleted = "deleted";
+    public const string AccountDeleted = "account-deleted";
 
     public string ToJson() => JsonSerializer.Serialize(this);
 

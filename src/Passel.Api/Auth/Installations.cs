@@ -44,6 +44,9 @@ public sealed partial class Installations(
 
     private const string Table = $"{PasselStore.SchemaName}.{TableName}";
 
+    /// <summary>Marten's table for <see cref="Users.UserDocument" />, whose alias is <c>user</c>.</summary>
+    internal const string UserTableName = "mt_doc_user";
+
     private const int SecretBytes = 32;
 
     /// <summary>The table, declared to Marten so that <c>db-migrate</c>, the startup check and the baseline see it.</summary>
@@ -52,7 +55,11 @@ public sealed partial class Installations(
         var table = new Table(new PostgresqlObjectName(PasselStore.SchemaName, TableName, SchemaUtils.IdentifierUsage.General));
         table.AddColumn<Guid>("id").AsPrimaryKey();
         table.AddColumn<Guid>("session_id").NotNull();
-        table.AddColumn<Guid>("user_id").NotNull();
+        // Deleting the user deletes its installations, and with them its refresh-token hashes, in the same statement;
+        // an installation can't be created for a user that is already gone
+        table.AddColumn<Guid>("user_id").NotNull()
+            .ForeignKeyTo(new PostgresqlObjectName(PasselStore.SchemaName, UserTableName, SchemaUtils.IdentifierUsage.General),
+                "id", $"{TableName}_user_id_fkey", PasselStore.CascadeOnDelete);
         table.AddColumn("token_hash", "bytea").NotNull();
         table.AddColumn("created_at", "timestamp with time zone").NotNull();
         table.AddColumn("last_used_at", "timestamp with time zone").NotNull();
@@ -65,9 +72,9 @@ public sealed partial class Installations(
 
     /// <summary>
     ///     A new installation for the user: its session id, for access tokens, and its first refresh token. Drops the
-    ///     user's expired ones.
+    ///     user's expired ones. Null when the user no longer exists: its account was deleted after it was looked up.
     /// </summary>
-    public async Task<(Guid SessionId, string RefreshToken)> Create(Guid userId, CancellationToken cancellationToken)
+    public async Task<(Guid SessionId, string RefreshToken)?> Create(Guid userId, CancellationToken cancellationToken)
     {
         // Random, not version 7: the id is half the refresh token and alone enough to sign the installation out, so
         // it mustn't be guessable from a neighbour's
@@ -85,7 +92,15 @@ public sealed partial class Installations(
             $"insert into {Table} (id, session_id, user_id, token_hash, created_at, last_used_at, expires_at) values ($1, $2, $3, $4, $5, $5, $6)",
             id, sessionId, userId, hash, createdAt, createdAt + lifetime));
 
-        await batch.ExecuteNonQueryAsync(cancellationToken);
+        try
+        {
+            await batch.ExecuteNonQueryAsync(cancellationToken);
+        }
+        // The user's account was deleted between its lookup and here: the foreign key refuses the installation
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            return null;
+        }
 
         return (sessionId, token);
     }

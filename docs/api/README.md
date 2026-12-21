@@ -2,7 +2,7 @@
 
 [`openapi.yaml`](openapi.yaml) is the HTTP contract that the API, the web app, the extension and the Android app are built against. This page covers what OpenAPI expresses badly: authentication, the conventions every endpoint shares, ordering and paging, and the live event stream. Where the two disagree, fix whichever is wrong in the same pull request.
 
-**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), and [Google sign-in](#google-sign-in) with Passel's own tokens. The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
+**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, and [deleting and exporting the account](#deleting-and-exporting-the-account). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
 
 ## Endpoints
 
@@ -13,6 +13,8 @@
 | `POST /api/auth/refresh` | Swaps a refresh token for new tokens. Needs no credentials |
 | `POST /api/auth/sign-out` | Signs the installation out. Needs no credentials |
 | `GET /api/me` | The signed-in user |
+| `DELETE /api/me` | Deletes the signed-in user's account, at once |
+| `GET /api/me/export` | The signed-in user's items, as one JSON file |
 | `GET /api/items` | The feed: one page of items, newest first |
 | `POST /api/items` | Sends a note or a link |
 | `GET /api/items/{id}` | One item |
@@ -176,11 +178,11 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | Status | When |
 |-|-|
 | 200, 201, 204 | Success. A send answers **201** with the whole item and a `Location` of `/api/items/{id}`; a delete answers **204** with no body |
-| 400 | A request that breaks a rule, or an invalid `cursor` or `limit` |
+| 400 | A request that breaks a rule, an invalid `cursor` or `limit`, or a deletion that doesn't name the caller's account |
 | 401 | No credentials, or credentials the API doesn't accept: refresh once, then sign in again. The body may be empty |
 | 403 | A sign-in that would create an account past the [signup cap](#the-signup-cap): show the "Passel is full" page |
 | 404 | A malformed id, a missing item, or another user's item |
-| 413 | A request body over 1 MB, or over 16 KB for an error report or an `/api/auth` request |
+| 413 | A request body over 1 MB, or over 16 KB for an error report, an `/api/auth` request or a deletion |
 | 415 | A request body that isn't `application/json` |
 | 429 | Too many error reports: wait the seconds in `Retry-After` |
 | 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
@@ -201,6 +203,38 @@ The web app, the extension and the Android app report their unhandled errors to 
 - **No credentials.** An error on the sign-in page has no session, and a report doesn't say who sent it. A client sends no `Authorization` header; one sent anyway is ignored.
 - **Rate limited:** 10 reports a minute from one address (an IPv6 address counts as its /64), and 60 a minute from all of them. Past either, the API answers **429** with `Retry-After` in seconds, before it reads the body, and refused reports count. Clients drop a report that gets a 429 rather than queue it, and don't retry a 400. The address is a key in memory only: neither it nor any header is logged. Behind Caddy it is the last `X-Forwarded-For` hop, which Caddy sets.
 - **It answers 204,** with no body.
+
+## Deleting and exporting the account
+
+Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-deletion.md) decides: deletion in the Android app and the web app, and export from the web app.
+
+### Deleting
+
+`DELETE /api/me` deletes the account at once, and answers **204** with no body:
+
+```json
+{ "userId": "Rb4nT8kWq2Lm9Zx3VcP7sYd" }
+```
+
+- **The body names the account,** by the `id` that `GET /api/me` gives. A body that names another account, or no account, deletes nothing and gets a **400** whose `errors` has `userId`. That guards against a request meant for another account, such as one sent with a token kept from before the user switched accounts. Clients also ask the user to confirm before they send it.
+- **Everything goes:** the user, every item, and every installation with its refresh token. Only the backups keep a copy, for up to 90 days ([0009](../decisions/0009-backups.md)). A send or a sign-in that was already under way when the account was deleted can't leave anything behind either: the database refuses what it would write, and the request gets **401**.
+- **Every token stops working at once,** on every device, from the next request on: access tokens get **401**, and refreshing gets **401**. Unlike [signing out](#google-sign-in), deletion also ends the account's open [event streams](#live-events) at once, on every instance of the API. There is no `item-deleted` for each item: the stream ends, and reconnecting gets 401.
+- **Retrying.** A retry after a lost response gets 401, since the account and its tokens are gone. A client that was deleting treats that 401 as done, clears its tokens and shows the sign-in page.
+- **The place frees up.** The [signup cap](#the-signup-cap) counts the accounts that exist, so another account can be created once this answers. Signing in again with the same Google account creates a new, empty account, with a new `id`, if Passel has room for it.
+- **Under the development scheme** the next request with the same name creates a new, empty user, as a first request always does.
+
+### Exporting
+
+`GET /api/me/export` answers **200** with every item of the caller, newest first, as one JSON document:
+
+```json
+{ "exportedAt": "2026-12-21T09:30:00.000Z", "user": { "id": "Rb4nT8kWq2Lm9Zx3VcP7sYd", "name": "dev" }, "items": [ { "kind": "note", "id": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "createdAt": "2026-12-17T10:15:30.123Z", "text": "Pick up milk" } ] }
+```
+
+- **The caller's own items only,** each in the same shape as in the feed, and all of them, with no paging. A kind this version of the API doesn't know is left out, as the feed leaves it out.
+- **To save as a file:** the response has `Content-Disposition: attachment` with the file name `passel-export-<date>.json` (the date in UTC), and `Cache-Control: no-store`.
+- **Streamed.** The API writes the items as it reads them, in one query, so the export is one consistent snapshot, and a large one starts arriving at once.
+- **Files, when they arrive,** appear in `items` like any other kind, and their contents come as a zip from an endpoint of their own, each file named by its item's `id`. This document's shape stays as it is; new properties may be added, which clients ignore.
 
 ## Ordering and paging
 
@@ -309,8 +343,7 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
 | Devices | `/api/devices`: one per installation, registered idempotently with a client-generated installation id. A send may name the device it came from. Today every sign-in is a new installation, which this ties to a device |
 | Push tokens | An FCM token per Android device, set and removed under `/api/devices/{id}/push`, never returned or logged. A push goes to the sender's other devices only ([0012](../decisions/0012-fcm-authentication.md)) |
-| Account export | From the web app: the user's items as JSON, and their files as a zip ([0010](../decisions/0010-privacy-and-deletion.md)) |
-| Account deletion | `DELETE /api/me`, immediate, covering the account, items, files, devices and push tokens. Backups keep data for up to 90 days ([0010](../decisions/0010-privacy-and-deletion.md)) |
+| Exporting files | The files of an [export](#exporting), as a zip, each named by its item's `id` ([0010](../decisions/0010-privacy-and-deletion.md)) |
 | Limits | Per-user rate limits beyond the error reports': sends at 60 a minute ([0017](../decisions/0017-tokens-and-limits.md)), answered with **429** and `Retry-After`. Item and storage quotas (files at 100 MB each and 1 GB a user), and caps on open event streams |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

@@ -284,6 +284,12 @@ public sealed class ItemNotificationListener(
 
                 break;
 
+            // Every item went with the account, and the streams end rather than announce each one
+            case ItemNotification.AccountDeleted:
+                hub.Complete(notification.UserId);
+
+                break;
+
             case ItemNotification.Deleted:
                 hub.Publish(notification.UserId,
                     new("item-deleted",

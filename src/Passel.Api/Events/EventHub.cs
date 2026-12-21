@@ -65,6 +65,13 @@ public sealed class EventHub(ILogger<EventHub> logger)
             subscription.Offer(serverEvent);
     }
 
+    /// <summary>Ends every open stream of <paramref name="userId" />, whose account was deleted.</summary>
+    public void Complete(Guid userId)
+    {
+        foreach (var subscription in Snapshot(userId))
+            subscription.Complete();
+    }
+
     /// <summary>Ends every open stream, so that shutting down doesn't wait for clients to leave.</summary>
     public void CompleteAll()
     {
