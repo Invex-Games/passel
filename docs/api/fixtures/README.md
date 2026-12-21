@@ -20,6 +20,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `problems/validation.json`, `problems/not-found.json`, `problems/unauthorized.json` | A 400 with `errors`, a 404, and the 401 of a refused sign-in or refresh |
 | `account/delete.json` | A `DELETE /api/me` body. Its `userId` is only an example: the tests put the caller's own id in its place |
 | `account/export.json` | `GET /api/me/export`: the user and their items, newest first. `exportedAt` is compared by type only |
+| `problems/too-many-requests.json` | A 429 past a [rate limit](../README.md#rate-limits), here a send's. It comes with `Retry-After`; the other limits' `detail` differs |
 | `problems/full.json` | The 403 of a sign-in that would create an account past the signup cap: the "Passel is full" page |
 | `compose/link-or-note.json` | Not a payload: the clients' rule for whether typed text is sent as a link or a note. Each case has a `name` and the `text` typed; a link has the `url` it is sent with, the text trimmed, and a note is sent with the text exactly as typed. The web app's and the Android app's tests both read it, and the API's tests check its links ([below](#the-link-or-note-cases)) |
 

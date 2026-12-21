@@ -113,6 +113,8 @@ Grafana evaluates every rule once a minute and sends what fires to the Telegram 
 | The backup missed a night or failed | Healthchecks.io, not Grafana ([Backups and restore](backups.md)) | `journalctl -u passel-backup` |
 | The site is down from outside | UptimeRobot (below) | The rows above |
 
+No rule looks at **429s**, the answers past a [rate limit](api/README.md#rate-limits). Each is a request the API refused at no cost before it read the body, and the request log has it at Information like any other answer; an alert would only pass on what the limit already dealt with, and anyone can send the anonymous ones. Look for them when users say they can't send or stay signed in (below).
+
 When the whole server is down, Grafana is too: UptimeRobot is what says so. The certificate check is the probe's rather than UptimeRobot's: [0011](decisions/0011-monitoring.md) expected UptimeRobot to warn, but its help pages, in December 2026, put certificate monitoring on the paid plans only (its pricing page is less clear). Both can run: if the owner's account turns out to offer certificate warnings, turn them on too.
 
 ## Where to look
@@ -130,6 +132,7 @@ Sign in as `admin` with the password from `monitoring.env`.
 | The API's lines | Explore, Loki: `{job="docker", project="passel", service="api"}` |
 | The clients' error reports | Explore: `{job="docker", project="passel", service="api", level="Error"} \| json \| Category="Passel.Api.ClientErrors"` |
 | The requests, slowest first | Explore: `{job="docker", project="passel", service="api"} \| json \| Category="Passel.Api.Requests" \| State_DurationMs > 1000` |
+| The requests refused past a rate limit | Explore: `{job="docker", project="passel", service="api"} \| json \| Category="Passel.Api.Requests" \| State_StatusCode = 429`. Many on `/api/auth/refresh` from everyone at once would mean the API sees every client as one address: check that the owner's Caddy reaches it directly, not through a proxy that hides the client's address |
 | The probe's last checks | Explore: `{job="journal", identifier="passel-probe"}` |
 | The backup's runs | Explore: `{job="journal", identifier="passel-backup"}` |
 | The deploy gate's requests | Explore: `{job="journal", identifier="passel-deploy-gate"}` |

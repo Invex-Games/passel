@@ -153,7 +153,7 @@ internal interface IDeploy : IImages, ISmokeTestHelper
 
     Target SmokeTest =>
         t => t
-            .DescribedAs("Checks the live site: TLS, HSTS, /api/health, the privacy and terms pages, no dev sign-in")
+            .DescribedAs("Checks the live site: TLS, HSTS, /api/health, the privacy and terms pages, no dev sign-in, the refresh endpoint")
             .UsesParam(nameof(SmokeUrl))
             .UsesParam(nameof(SmokeVersion))
             .UsesParam(nameof(SmokeConnectTo))

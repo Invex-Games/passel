@@ -10,6 +10,7 @@ using Passel.Api.Events;
 using Passel.Api.Health;
 using Passel.Api.Ids;
 using Passel.Api.Items;
+using Passel.Api.Limits;
 using Passel.Api.Logging;
 using Passel.Api.Json;
 using Passel.Api.Users;
@@ -68,6 +69,15 @@ builder.Services.AddSingleton<DatabaseMigrator>();
 
 if (!builder.Environment.IsDevelopment())
     builder.Services.AddHostedService<DatabaseSchemaCheck>();
+
+// The client's address, for the per-address limits: behind Caddy, the last X-Forwarded-For hop
+builder.Services.Configure<ClientAddressOptions>(builder.Configuration.GetSection(ClientAddressOptions.SectionName));
+builder.Services.AddSingleton<ClientAddress>();
+
+// Sends per user (decision 0017), and sign-in and refresh per client address
+builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
+builder.Services.AddSingleton<SendLimiter>();
+builder.Services.AddSingleton<AuthLimiter>();
 
 // Client error reports (decision 0011): rate limited per client address and in all
 builder.Services.Configure<ClientErrorOptions>(builder.Configuration.GetSection(ClientErrorOptions.SectionName));

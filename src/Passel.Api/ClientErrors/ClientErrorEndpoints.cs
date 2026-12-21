@@ -1,8 +1,8 @@
 using System.Collections;
-using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using Passel.Api.Limits;
 using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Passel.Api.ClientErrors;
@@ -38,15 +38,8 @@ public static class ClientErrorEndpoints
     {
         // Before the body is read, so a refused report costs nothing
         if (!limiter.TryAcquire(context, out var retryAfter))
-        {
-            context.Response.Headers.RetryAfter =
-                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-
-            return TypedResults.Problem(statusCode: StatusCodes.Status429TooManyRequests,
-                title: "Too Many Requests",
-                type: "https://tools.ietf.org/html/rfc6585#section-4",
-                detail: "Too many error reports. Try again after Retry-After seconds.");
-        }
+            return TooManyRequests.Problem(context, retryAfter,
+                "Too many error reports. Try again after Retry-After seconds.");
 
         var (report, problem) = await ReadBody(context.Request, jsonOptions.Value.SerializerOptions, cancellationToken);
 

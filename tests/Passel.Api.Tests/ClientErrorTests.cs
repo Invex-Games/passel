@@ -31,7 +31,7 @@ public sealed class ClientErrorTests(ApiFixture fixture)
     {
         ["ClientErrors:PerAddressPerMinute"] = "1000",
         ["ClientErrors:PerMinute"] = "1000",
-        ["ClientErrors:TrustForwardedFor"] = "true",
+        ["ClientAddress:TrustForwardedFor"] = "true",
     };
 
     [Theory]
@@ -184,7 +184,7 @@ public sealed class ClientErrorTests(ApiFixture fixture)
         {
             ["ClientErrors:PerAddressPerMinute"] = "3",
             ["ClientErrors:PerMinute"] = "5",
-            ["ClientErrors:TrustForwardedFor"] = "true",
+            ["ClientAddress:TrustForwardedFor"] = "true",
         });
 
         using var client = api.CreateClient(null);
@@ -278,26 +278,6 @@ public sealed class ClientErrorTests(ApiFixture fixture)
         var parsed = JsonDocument.Parse(line).RootElement;
         Assert.Equal("Error", parsed.GetProperty("LogLevel").GetString());
         Assert.Equal(report.Stack, parsed.GetProperty("State").GetProperty("Stack").GetString());
-    }
-
-    [Theory]
-    [InlineData(new[] { "198.51.100.7" }, "198.51.100.7")]
-    [InlineData(new[] { "10.0.0.1, 198.51.100.7" }, "198.51.100.7")]
-    [InlineData(new[] { "10.0.0.1", " 198.51.100.7 " }, "198.51.100.7")]
-    [InlineData(new[] { "2001:db8:1:2:3:4:5:6" }, "2001:db8:1:2::/64")]
-    [InlineData(new[] { "::ffff:198.51.100.7" }, "198.51.100.7")]
-    [InlineData(new[] { "not an address" }, "127.0.0.1")]
-    [InlineData(new string[0], "127.0.0.1")]
-    public void The_address_is_the_last_forwarded_hop_and_an_IPv6_one_its_64(string[] forwarded, string key)
-    {
-        var limiter = new ClientErrorLimiter(Options.Create(new ClientErrorOptions { TrustForwardedFor = true }));
-        var context = new DefaultHttpContext();
-        context.Connection.RemoteIpAddress = IPAddress.Loopback;
-
-        foreach (var value in forwarded)
-            context.Request.Headers.Append("X-Forwarded-For", value);
-
-        Assert.Equal(key, limiter.Address(context));
     }
 
     private static ApiFactory Start(SchemaDatabase database, ILoggerProvider? logs,
