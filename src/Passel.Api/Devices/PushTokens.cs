@@ -70,6 +70,11 @@ public sealed partial class PushTokens(NpgsqlDataSource dataSource, TimeProvider
         {
             await using var batch = dataSource.CreateBatch();
 
+            // The user's row first, as deleting the account takes it, before the installation is locked: otherwise the
+            // deletion's cascade could wait on the installation while this waits on the user's row, a deadlock
+            batch.BatchCommands.Add(Installations.Command(
+                $"select from {PasselStore.SchemaName}.{Installations.UserTableName} where id = $1 for key share", userId));
+
             // Only an installation that is still signed in takes the token, and it is locked until the batch commits,
             // so signing it out meanwhile waits for the insert rather than leaving the token deleted and not set
             batch.BatchCommands.Add(Installations.Command(
@@ -97,7 +102,7 @@ public sealed partial class PushTokens(NpgsqlDataSource dataSource, TimeProvider
                 await batch.ExecuteNonQueryAsync(cancellationToken);
 
                 // The insert's count: none when the installation is gone
-                return batch.BatchCommands[1].RecordsAffected > 0;
+                return batch.BatchCommands[2].RecordsAffected > 0;
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && attempt < 3)
             {

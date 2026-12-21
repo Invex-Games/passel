@@ -165,7 +165,12 @@ internal sealed class FakeFcm : IAsyncDisposable
         Interlocked.Increment(ref _tokenRequests);
 
         if (TokenAnswers.TryDequeue(out var refusal))
+        {
+            if (refusal.RetryAfter is { } wait)
+                context.Response.Headers.RetryAfter = wait.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
             return Results.Text(refusal.Body, "application/json", statusCode: refusal.Status);
+        }
 
         if (form["grant_type"] != "urn:ietf:params:oauth:grant-type:jwt-bearer")
             return Results.Json(new { error = "unsupported_grant_type" }, statusCode: 400);

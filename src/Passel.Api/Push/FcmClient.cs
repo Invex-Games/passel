@@ -121,7 +121,7 @@ public sealed partial class FcmClient : IDisposable
         {
             LogTokenEndpointUnreachable(ex.GetType().Name);
 
-            return new(PushOutcome.Retry);
+            return new(PushOutcome.Retry, (ex as TokenEndpointBusyException)?.RetryAfter);
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _sendUri)
@@ -233,8 +233,7 @@ public sealed partial class FcmClient : IDisposable
             {
                 // Google's own trouble, or too many sign-ins at once: the key is fine, so try again
                 if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
-                    throw new HttpRequestException($"The token endpoint answered {(int)response.StatusCode}", null,
-                        response.StatusCode);
+                    throw new TokenEndpointBusyException(response.StatusCode, RetryAfter(response));
 
                 // invalid_grant and the like: a deleted or revoked key, or a clock far off
                 _refusedUntil = now + RefusedBackoff;
@@ -286,6 +285,13 @@ public sealed partial class FcmClient : IDisposable
     });
 
     /// <summary>A network failure or a timeout, not the caller giving up.</summary>
+    /// <summary>The token endpoint's 429 or 5xx, with its <c>Retry-After</c>, which the push's next try waits for.</summary>
+    private sealed class TokenEndpointBusyException(HttpStatusCode status, TimeSpan? retryAfter)
+        : HttpRequestException($"The token endpoint answered {(int)status}", null, status)
+    {
+        public TimeSpan? RetryAfter { get; } = retryAfter;
+    }
+
     private static bool IsTransient(Exception ex, CancellationToken cancellationToken) =>
         ex is HttpRequestException or JsonException ||
         (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested);

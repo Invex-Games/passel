@@ -235,6 +235,32 @@ public sealed class PushTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task A_token_endpoint_asking_for_a_long_wait_gives_the_push_up_without_asking_again()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        await SetToken(phone, DeviceTests.PushToken());
+
+        fcm.TokenAnswers.Enqueue(FcmAnswer.TokenRateLimited with { RetryAfter = 120 });
+
+        Assert.Equal(HttpStatusCode.Created,
+            (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+
+        var gaveUp = await logs.WaitFor(typeof(PushDispatcher).FullName!, 2);
+        Assert.Contains(gaveUp, e => e.Level == LogLevel.Warning && e.Rendered.Contains("Gave up"));
+
+        // Not a second sign-in a second later, before Google's two minutes are up
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        Assert.Equal(1, fcm.TokenRequests);
+        Assert.Empty(fcm.Messages);
+    }
+
+    [Fact]
     public void A_full_queue_drops_a_push_with_a_warning()
     {
         using var logs = new CapturedLogs();
