@@ -55,7 +55,7 @@ public static class EventEndpoints
 
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
             lifetime.ApplicationStopping,
-            subscription.Overflowed,
+            subscription.Closed,
             expired.Token);
 
         var response = context.Response;
@@ -98,7 +98,8 @@ public static class EventEndpoints
         }
         catch (OperationCanceledException) when (ended.IsCancellationRequested)
         {
-            // The client left, the server is stopping, the stream fell behind, or its access token expired
+            // The client left, the server is stopping, the stream fell behind or its account was deleted, or its
+            // access token expired
         }
     }
 

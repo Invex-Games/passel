@@ -65,11 +65,21 @@ public sealed class EventHub(ILogger<EventHub> logger)
             subscription.Offer(serverEvent);
     }
 
-    /// <summary>Ends every open stream of <paramref name="userId" />, whose account was deleted.</summary>
-    public void Complete(Guid userId)
+    /// <summary>
+    ///     Ends every open stream of <paramref name="userId" />, whose account was deleted, at once: even one in the
+    ///     middle of a slow write, and without sending what is still queued.
+    /// </summary>
+    public void Close(Guid userId)
     {
         foreach (var subscription in Snapshot(userId))
-            subscription.Complete();
+            subscription.Close();
+    }
+
+    /// <summary>The users with an open stream in this process.</summary>
+    public Guid[] SubscribedUsers()
+    {
+        lock (_lock)
+            return [.._byUser.Keys];
     }
 
     /// <summary>Ends every open stream, so that shutting down doesn't wait for clients to leave.</summary>
@@ -101,21 +111,21 @@ public sealed class EventHub(ILogger<EventHub> logger)
     {
         public Guid UserId { get; } = userId;
 
-        private readonly CancellationTokenSource _overflowed = new();
+        private readonly CancellationTokenSource _closed = new();
 
         public ChannelReader<ServerEvent> Reader => channel.Reader;
 
         /// <summary>
-        ///     Cancelled when the stream falls behind. Its events are stale by then, so the stream must end at once,
-        ///     even in the middle of a write, rather than drain them.
+        ///     Cancelled when the stream must end at once, even in the middle of a write, rather than drain its queue:
+        ///     it fell behind, so its events are stale, or its account was deleted.
         /// </summary>
-        public CancellationToken Overflowed => _overflowed.Token;
+        public CancellationToken Closed => _closed.Token;
 
         public void Dispose()
         {
             channel.Writer.TryComplete();
             hub.Remove(this);
-            _overflowed.Dispose();
+            _closed.Dispose();
         }
 
         internal void Offer(ServerEvent serverEvent)
@@ -129,10 +139,20 @@ public sealed class EventHub(ILogger<EventHub> logger)
                 return;
 
             hub._logger.LogWarning("Closed an event stream of user {UserId} that fell behind", UserId);
+            Cancel();
+        }
 
+        internal void Close()
+        {
+            channel.Writer.TryComplete();
+            Cancel();
+        }
+
+        private void Cancel()
+        {
             try
             {
-                _overflowed.Cancel();
+                _closed.Cancel();
             }
             catch (ObjectDisposedException)
             {

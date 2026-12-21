@@ -85,6 +85,12 @@ public sealed partial class Installations(
 
         await using var batch = dataSource.CreateBatch();
 
+        // The user's row first, as deleting the account takes it, before either touches an installation: otherwise
+        // this could lock an expired installation that the deletion's cascade then waits on, while it waits on the
+        // user's row, and one of the two would fail as a deadlock
+        batch.BatchCommands.Add(Command($"select from {PasselStore.SchemaName}.{UserTableName} where id = $1 for key share",
+            userId));
+
         batch.BatchCommands.Add(Command($"delete from {Table} where user_id = $1 and expires_at <= $2",
             userId, createdAt));
 

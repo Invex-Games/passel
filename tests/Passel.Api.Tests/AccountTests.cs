@@ -216,6 +216,36 @@ public sealed class AccountTests(ApiFixture fixture)
         Assert.Equal("item-created", (await stayerStream.Next()).Name);
     }
 
+    /// <summary>
+    ///     A deletion's notification lost while the listener reconnects: the resync after the reconnect closes the
+    ///     streams of accounts that are gone, and resyncs the rest. A database of its own, so that cutting its
+    ///     listener's connection disturbs no other test.
+    /// </summary>
+    [Fact]
+    public async Task After_the_listener_reconnects_a_deleted_accounts_stream_ends_and_others_resync()
+    {
+        await using var database = await SchemaDatabase.Create(fixture);
+        await using var api = new ApiFactory(database.Admin, "Development");
+        api.StartServer();
+
+        using var leaver = api.CreateClient(Users.New());
+        using var stayer = api.CreateClient(Users.New());
+        await using var leaverStream = await EventStream.Open(leaver, Ct);
+        await using var stayerStream = await EventStream.Open(stayer, Ct);
+        Assert.Equal("resync", (await leaverStream.Next()).Name);
+        Assert.Equal("resync", (await stayerStream.Next()).Name);
+
+        // The account goes with no notification, as if it had been sent while the listener was away
+        var leaverId = Guid((await (await leaver.GetAsync("/api/me", Ct)).ReadJson()).GetProperty("id").GetString()!);
+        await database.Execute(database.Admin, $"delete from passel.mt_doc_user where id = '{leaverId}'");
+
+        await database.Execute(database.Admin,
+            "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and query ilike 'LISTEN%'");
+
+        await leaverStream.AssertEnds(TimeSpan.FromSeconds(15));
+        Assert.Equal("resync", (await stayerStream.Next(timeout: TimeSpan.FromSeconds(15))).Name);
+    }
+
     [Fact]
     public async Task The_export_holds_the_callers_items_only_newest_first_as_the_fixture_shows()
     {
