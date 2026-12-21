@@ -47,6 +47,42 @@ afterEach(() => {
 });
 
 describe('FeedScreen', () => {
+    it('says how long to wait when a send is refused with 429, keeps the text, and counts down on the button', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+        try {
+            const { fake, target } = render();
+            fake.limitNext('/api/items', 3);
+            const textarea = target.querySelector('textarea')!;
+            const button = target.querySelector<HTMLButtonElement>('form button')!;
+            textarea.value = 'Keep me';
+            textarea.dispatchEvent(new Event('input', { bubbles: true }));
+            flushSync();
+            target.querySelector('form')!.requestSubmit();
+            await vi.advanceTimersByTimeAsync(0);
+            flushSync();
+
+            expect(target.textContent).toContain('Slow down, try again in 3 s.');
+            expect(textarea.value).toBe('Keep me');
+            expect(button.disabled).toBe(true);
+            expect(button.textContent).toContain('Wait 3 s');
+
+            await vi.advanceTimersByTimeAsync(1_000);
+            flushSync();
+            expect(button.textContent).toContain('Wait 2 s');
+            await vi.advanceTimersByTimeAsync(2_000);
+            flushSync();
+            expect(button.disabled).toBe(false);
+            expect(button.textContent).toContain('Send');
+
+            button.click();
+            await vi.advanceTimersByTimeAsync(0);
+            flushSync();
+            expect(fake.items('dev')).toEqual([expect.objectContaining({ kind: 'note', text: 'Keep me' })]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('sends a single URL as a link, and anything else as a note', async () => {
         const { fake, send } = render();
         await send('  https://example.com/article?id=42 ');

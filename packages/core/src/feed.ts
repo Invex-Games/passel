@@ -21,6 +21,11 @@ export interface FeedState {
     readonly loadingOlder: boolean;
     /** The last fetch of the feed that failed and is being retried, for showing; `null` once one succeeds. */
     readonly error: ApiError | null;
+    /**
+     * After a send was refused with 429, when sending may work again, in ms since the epoch by `now`; `null` once it
+     * has passed, or when no send was refused.
+     */
+    readonly sendsPausedUntil: number | null;
 }
 
 export type SendResult =
@@ -34,6 +39,8 @@ export interface FeedStoreOptions {
     readonly timers?: Timers;
     /** A source of randomness in [0, 1), for jitter. */
     readonly random?: () => number;
+    /** The clock, in ms since the epoch. */
+    readonly now?: () => number;
 }
 
 type Listener = (state: FeedState) => void;
@@ -59,6 +66,7 @@ export class FeedStore {
     readonly #pageSize: number | undefined;
     readonly #timers: Timers;
     readonly #random: () => number;
+    readonly #now: () => number;
     readonly #stream: EventStream;
     readonly #listeners = new Set<Listener>();
     readonly #inFlight = new Set<InFlight>();
@@ -70,6 +78,7 @@ export class FeedStore {
         connection: 'stopped',
         loadingOlder: false,
         error: null,
+        sendsPausedUntil: null,
     };
 
     /** Bumped by every `resync`. */
@@ -78,12 +87,14 @@ export class FeedStore {
     #held: FeedEvent[] | null = null;
     #resyncController: AbortController | null = null;
     #olderController: AbortController | null = null;
+    #pauseTimer: unknown = undefined;
 
     constructor(options: FeedStoreOptions) {
         this.#api = options.api;
         this.#pageSize = options.pageSize;
         this.#timers = options.timers ?? globalTimers;
         this.#random = options.random ?? Math.random;
+        this.#now = options.now ?? Date.now;
         this.#stream = new EventStream({
             api: this.#api,
             timers: this.#timers,
@@ -124,8 +135,16 @@ export class FeedStore {
     /**
      * Sends a note or a link, once: a failed send isn't retried, because it may have been stored. On success the
      * item joins the list unless a `resync` or an `item-deleted` overtook the response.
+     *
+     * A send refused with 429 wasn't stored, and isn't retried either: the user sees how long to wait, and sends
+     * again. Until then `sendsPausedUntil` says when, and a send fails at once with a 429 of the time that is left,
+     * without asking the API.
      */
     async send(request: SendItemRequest): Promise<SendResult> {
+        const until = this.#state.sendsPausedUntil;
+        const now = this.#now();
+        if (until !== null && now < until) return { ok: false, error: new ApiError(429, null, undefined, until - now) };
+
         const flight = this.#begin();
         try {
             const item = await this.#api.sendItem(request);
@@ -134,6 +153,8 @@ export class FeedStore {
         } catch (error) {
             const apiError = toApiError(error);
             if (apiError.isUnauthorized) this.#signOut();
+            // The send limit's, or a refresh's on the way to the send: either way no send works until then.
+            if (apiError.retryAfterMs !== null) this.#pauseSends(apiError.retryAfterMs);
             return { ok: false, error: apiError };
         } finally {
             this.#inFlight.delete(flight);
@@ -230,12 +251,22 @@ export class FeedStore {
             }
 
             const base = Math.min(1000 * 2 ** failures, maxRetryMs);
+            const backoff = Math.min(base + base * 0.5 * this.#random(), maxRetryMs);
             try {
-                await sleep(Math.min(base + base * 0.5 * this.#random(), maxRetryMs), this.#timers, signal);
+                // A 429 (a refresh refused for coming too often) says how long to wait at least.
+                await sleep(Math.max(backoff, this.#state.error?.retryAfterMs ?? 0), this.#timers, signal);
             } catch {
                 return;
             }
         }
+    }
+
+    #pauseSends(ms: number): void {
+        const until = this.#now() + ms;
+        if (this.#state.sendsPausedUntil !== null && this.#state.sendsPausedUntil >= until) return;
+        this.#timers.clearTimeout(this.#pauseTimer);
+        this.#pauseTimer = this.#timers.setTimeout(() => this.#update({ sendsPausedUntil: null }), ms);
+        this.#update({ sendsPausedUntil: until });
     }
 
     #begin(): InFlight {

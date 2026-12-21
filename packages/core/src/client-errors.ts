@@ -3,6 +3,8 @@
 // quote what the user sent, because the API logs a report as it is ([0010], [0011]). The reporter sends without
 // credentials, never retries, and caps itself, so a crash loop can't flood the endpoint. It never throws.
 
+import { retryAfterMs } from './timing.ts';
+
 /** The clients that report, as the contract names them. */
 export type ClientKind = 'web' | 'extension' | 'android';
 
@@ -314,14 +316,7 @@ function isIgnored(error: unknown): boolean {
     }
 }
 
-/** `Retry-After` in ms: delay seconds or an HTTP date. A minute when it is missing or can't be read. */
-export function retryAfterMs(value: string | null, now: number = Date.now()): number {
-    if (value === null) return minuteMs;
-    const trimmed = value.trim();
-    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-    const date = Date.parse(trimmed);
-    return Number.isNaN(date) ? minuteMs : Math.max(0, date - now);
-}
+export { retryAfterMs };
 
 /** The events a page or a service worker raises for an unhandled error. */
 export interface ErrorEventTarget {

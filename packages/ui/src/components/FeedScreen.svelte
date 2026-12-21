@@ -4,7 +4,7 @@
     stream when it mounts and stops it when it unmounts, so in the extension the open popup holds the stream.
 -->
 <script lang="ts">
-    import { toSendRequest, type FeedStore } from '@passel/core';
+    import { sendLimitMessage, toSendRequest, type FeedStore } from '@passel/core';
     import { onMount, type Snippet } from 'svelte';
     import { fromStore } from 'svelte/store';
     import AppBar from './AppBar.svelte';
@@ -67,11 +67,13 @@
         if (result.ok) return true;
         const { error } = result;
         message =
-            error.outcomeUnknown
-                ? "Couldn't send. It may have arrived anyway, so check the feed before sending again."
-                : error.isUnauthorized
-                  ? 'Passel refused your sign-in.'
-                  : `Couldn't send: ${error.message}`;
+            error.retryAfterMs !== null
+                ? sendLimitMessage(error.retryAfterMs)
+                : error.outcomeUnknown
+                  ? "Couldn't send. It may have arrived anyway, so check the feed before sending again."
+                  : error.isUnauthorized
+                    ? 'Passel refused your sign-in.'
+                    : `Couldn't send: ${error.message}`;
         return false;
     }
 </script>
@@ -94,6 +96,7 @@
         <ComposeField
             onsend={send}
             disabled={current.status === 'signed-out'}
+            pausedUntil={current.sendsPausedUntil}
             label="Note or link"
             placeholder="Write a note, or paste a link, to send to your devices"
         />

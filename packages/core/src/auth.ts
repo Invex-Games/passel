@@ -2,8 +2,8 @@
 // token for Passel's tokens, the refresh that rotates them, and signing out. Each client brings its own Google flow
 // and its own storage; this is the part they share.
 
-import { ApiError, readProblem, type Credentials } from './api.ts';
-import { globalTimers, type Timers } from './timing.ts';
+import { ApiError, errorFrom, waitSeconds, type Credentials } from './api.ts';
+import { globalTimers, raceAbort, sleep, type Timers } from './timing.ts';
 import { parseTokens, type Tokens, type User } from './types.ts';
 
 /** What a client keeps of a sign-in. */
@@ -156,6 +156,13 @@ export interface AuthSessionOptions {
      * default.
      */
     readonly requestTimeoutMs?: number;
+    /**
+     * How many times a refresh refused with 429 is tried again, each after its `Retry-After`, before the 429 is
+     * answered. 2 by default.
+     */
+    readonly refreshRetries?: number;
+    /** The longest `Retry-After` a refresh waits out; a longer one is answered at once. A minute by default. */
+    readonly maxRefreshWaitMs?: number;
     readonly timers?: Timers;
 }
 
@@ -170,7 +177,8 @@ const bearer = (session: StoredSession) => `Bearer ${session.accessToken}`;
  * A Google sign-in's tokens, kept in the client's storage and shared by all its contexts. It is the `credentials` of
  * an `ApiClient`: it refreshes the access token shortly before it expires, and after a 401, one refresh at a time,
  * storing the new refresh token before the new access token is used. Only a 401 from the refresh signs out; a
- * refresh that fails for any other reason leaves the tokens, to try again later.
+ * refresh that fails for any other reason leaves the tokens, to try again later. A refresh refused with 429 is tried
+ * again after its `Retry-After`, as the same single refresh that every caller in this context waits on.
  *
  * It follows Svelte's store contract: `subscribe` calls the listener at once and on every change.
  */
@@ -183,6 +191,8 @@ export class AuthSession implements Credentials {
     readonly #marginMs: number;
     readonly #listeners = new Set<Listener>();
     readonly #timeoutMs: number;
+    readonly #refreshRetries: number;
+    readonly #maxRefreshWaitMs: number;
     readonly #timers: Timers;
     /** The user each recent access token belongs to, by its `Authorization` header. */
     readonly #tokenUsers = new Map<string, string>();
@@ -203,6 +213,8 @@ export class AuthSession implements Credentials {
         this.#now = options.now ?? Date.now;
         this.#marginMs = options.refreshMarginMs ?? 60_000;
         this.#timeoutMs = options.requestTimeoutMs ?? 30_000;
+        this.#refreshRetries = options.refreshRetries ?? 2;
+        this.#maxRefreshWaitMs = options.maxRefreshWaitMs ?? 60_000;
         this.#timers = options.timers ?? globalTimers;
     }
 
@@ -232,7 +244,8 @@ export class AuthSession implements Credentials {
     /**
      * Exchanges a Google ID token, and the nonce that was passed to Google for it, for Passel's tokens, and stores
      * them. Rejects with an `ApiError`: `isFull` when Passel has no room for a new account, 401 when the API refused
-     * the token.
+     * the token, `isRateLimited` when there were too many sign-ins from this address. A sign-in is never retried here:
+     * Google's ID token is the user's to get again.
      */
     async signInWithGoogle(idToken: string, nonce: string): Promise<User> {
         await this.start();
@@ -293,16 +306,18 @@ export class AuthSession implements Credentials {
     /**
      * Refreshes after `rejected` was refused or is about to expire, once for every caller in this context and one
      * context at a time. Answers the header to use, or `null` once the sign-in is gone. Rejects with a transient
-     * `ApiError` when the refresh got no answer, keeping the tokens.
+     * `ApiError` when the refresh got no answer, and with the 429 when the API still refused it for coming too often
+     * after the retries, keeping the tokens either way. A caller whose `signal` aborts stops waiting; the refresh
+     * goes on for the others.
      */
-    async refreshAfter(rejected: string, _signal?: AbortSignal): Promise<string | null> {
+    async refreshAfter(rejected: string, signal?: AbortSignal): Promise<string | null> {
         // The account the rejected token belonged to, taken now: a refresh already running may be another account's.
         const rejectedUser = this.#tokenUsers.get(rejected);
         // Not aborted by one caller's signal: other callers wait on the same refresh, and its answer must be stored.
-        this.#refreshing ??= this.#lock(() => this.#refreshLocked(rejected)).finally(() => {
+        this.#refreshing ??= this.#refreshWithRetries(rejected).finally(() => {
             this.#refreshing = null;
         });
-        const refreshed = await this.#refreshing;
+        const refreshed = await raceAbort(this.#refreshing, signal);
         // A request made as one account is never retried as another: its 401 stands.
         if (refreshed !== null && rejectedUser !== undefined && this.#tokenUsers.get(refreshed) !== rejectedUser) return null;
         return refreshed;
@@ -319,6 +334,23 @@ export class AuthSession implements Credentials {
             await this.#storage.clear();
             this.#set(null);
         });
+    }
+
+    /**
+     * The refresh, under the lock, tried again after a 429's `Retry-After`. The lock is let go for the wait, so a
+     * sign-out or a sign-in in any context isn't held up by it; each try reads the stored tokens afresh under the
+     * lock, so one that another context refreshed meanwhile is used as it is rather than refreshed again.
+     */
+    async #refreshWithRetries(rejected: string): Promise<string | null> {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await this.#lock(() => this.#refreshLocked(rejected));
+            } catch (error) {
+                const wait = error instanceof ApiError ? error.retryAfterMs : null;
+                if (wait === null || attempt >= this.#refreshRetries || wait > this.#maxRefreshWaitMs) throw error;
+                await sleep(wait, this.#timers);
+            }
+        }
     }
 
     async #refreshLocked(rejected: string): Promise<string | null> {
@@ -408,9 +440,9 @@ export class AuthSession implements Credentials {
                 throw new ApiError(0, null);
             }
             if (!response.ok) {
-                const problem = await readProblem(response);
+                const error = await errorFrom(response, this.#now());
                 if (controller.signal.aborted) throw new ApiError(0, null);
-                throw new ApiError(response.status, problem);
+                throw error;
             }
             let value: unknown;
             try {
@@ -467,6 +499,8 @@ export class AuthSession implements Credentials {
 export function signInErrorMessage(error: unknown): string {
     if (!(error instanceof ApiError)) return 'Something went wrong. Try again.';
     if (error.isUnauthorized) return 'Passel didn’t accept the sign-in from Google. Try again.';
+    if (error.retryAfterMs !== null)
+        return `Too many sign-ins from this network. Try again in ${waitSeconds(error.retryAfterMs)} s.`;
     if (error.isTransient) return 'Can’t reach Passel. Try again in a moment.';
     return `Passel refused the sign-in: ${error.message}`;
 }

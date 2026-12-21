@@ -7,6 +7,10 @@
 // headers, for opening a client's page outside its own origin. It pings every 20 s like the real API, and starts
 // with a few sample items for the user `dev`. It prints each client error report it takes, and takes at most 10 a
 // minute, answering 429 after that as the real API does.
+//
+// It has the API's rate limits: 60 sends a minute per user, 10 Google sign-ins and 30 refreshes a minute. To see a
+// client hit one without sending 60 notes, lower it: PASSEL_STUB_SENDS_PER_MINUTE, PASSEL_STUB_SIGN_INS_PER_MINUTE and
+// PASSEL_STUB_REFRESHES_PER_MINUTE (0 turns that limit off).
 
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -19,7 +23,15 @@ const fake = new FakePassel({
     pingMs: 20_000,
     cors: process.env.PASSEL_STUB_CORS === '1',
     clientErrorsPerMinute: 10,
+    sendsPerMinute: limit('PASSEL_STUB_SENDS_PER_MINUTE', 60),
+    signInsPerMinute: limit('PASSEL_STUB_SIGN_INS_PER_MINUTE', 10),
+    refreshesPerMinute: limit('PASSEL_STUB_REFRESHES_PER_MINUTE', 30),
 });
+
+function limit(name: string, fallback: number): number {
+    const value = Number(process.env[name] ?? fallback);
+    return Number.isInteger(value) && value >= 0 ? value : fallback;
+}
 fake.onClientError = (report) => console.error('Client error report:', report);
 
 fake.store('dev', { kind: 'link', url: 'https://github.com/Invex-Games/passel', title: 'Passel on GitHub' });

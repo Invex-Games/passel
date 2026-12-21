@@ -1,5 +1,5 @@
 // An in-memory Passel API that follows docs/api: the development sign-in and Google sign-in's tokens, the feed with keyset paging, sends and
-// deletes, the event stream, the client error reports, and deleting and exporting the account. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, the event stream, the client error reports, deleting and exporting the account, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
 import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
@@ -23,9 +23,15 @@ export interface FakePasselOptions {
     readonly cors?: boolean;
     /** Error reports taken a minute, from everyone, before a 429; 0 (the default) takes every one. */
     readonly clientErrorsPerMinute?: number;
+    /** Sends taken in any 60 seconds per user before a 429, as the API's 60; 0 (the default) takes every one. */
+    readonly sendsPerMinute?: number;
+    /** Google sign-ins taken a minute before a 429, as the API's 10 per address; 0 (the default) takes every one. */
+    readonly signInsPerMinute?: number;
+    /** Refreshes taken a minute before a 429, as the API's 30 per address; 0 (the default) takes every one. */
+    readonly refreshesPerMinute?: number;
     /** The seconds an access token lasts; 900, as the API's, by default. */
     readonly accessTokenSeconds?: number;
-    /** The clock for access tokens, in ms since the epoch. */
+    /** The clock for access tokens and the rate limits, in ms since the epoch. */
     readonly now?: () => number;
 }
 
@@ -88,6 +94,39 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
     });
 }
 
+/** The API's 429, as docs/api/fixtures/problems/too-many-requests.json has it. */
+function tooManyRequests(retryAfterSeconds: number, detail: string, auth: boolean): Response {
+    return json(
+        429,
+        { type: 'https://tools.ietf.org/html/rfc6585#section-4', title: 'Too Many Requests', status: 429, detail },
+        { 'Retry-After': String(retryAfterSeconds), ...(auth && { 'Cache-Control': 'no-store' }) },
+    );
+}
+
+/**
+ * A sliding window of the requests let through in the last minute, per key. A request refused with 429 isn't
+ * counted, so room comes back as each one turns a minute old.
+ */
+class MinuteWindow {
+    readonly #times = new Map<string, number[]>();
+
+    /** Counts a request now, or answers the seconds until one may go through, at least 1. */
+    take(key: string, limit: number, now: number): number | null {
+        const times = (this.#times.get(key) ?? []).filter((t) => now - t < 60_000);
+        if (times.length >= limit) {
+            this.#times.set(key, times);
+            return Math.max(1, Math.ceil((times[0]! + 60_000 - now) / 1000));
+        }
+        times.push(now);
+        this.#times.set(key, times);
+        return null;
+    }
+
+    clear(): void {
+        this.#times.clear();
+    }
+}
+
 function problem(status: number, title: string, errors?: Record<string, string[]>): Response {
     return json(status, { type: `https://tools.ietf.org/html/rfc9110`, title, status, ...(errors && { errors }) });
 }
@@ -119,6 +158,26 @@ export class FakePassel {
     onClientError: ((report: ClientErrorReport) => void) | null = null;
 
     #clientErrorTimes: number[] = [];
+    readonly #sendWindow = new MinuteWindow();
+    readonly #signInWindow = new MinuteWindow();
+    readonly #refreshWindow = new MinuteWindow();
+
+    /**
+     * Answers the next `count` requests whose path is `path` (`/api/items` counts sends only) with 429 and
+     * `Retry-After: retryAfterSeconds`, before anything else, as if a limit had been reached. For tests and local runs.
+     */
+    limitNext(path: '/api/items' | '/api/auth/google' | '/api/auth/refresh' | '/api/events', retryAfterSeconds: number, count = 1): void {
+        this.#forced.push({ path, retryAfterSeconds, count });
+    }
+
+    readonly #forced: Array<{ readonly path: string; readonly retryAfterSeconds: number; count: number }> = [];
+
+    /** Forgets every request the limits counted, as a minute passing would. */
+    resetLimits(): void {
+        this.#sendWindow.clear();
+        this.#signInWindow.clear();
+        this.#refreshWindow.clear();
+    }
 
     readonly #installations = new Set<Installation>();
     readonly #accessTokens = new Map<string, AccessToken>();
@@ -235,9 +294,14 @@ export class FakePassel {
         if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
         if (!url.pathname.startsWith('/api/')) return problem(404, 'Not Found');
         // Anonymous: an Authorization header is ignored, and no user is made.
+        const forced = this.#takeForced(request, url);
+        if (forced) return forced;
         if (url.pathname === '/api/client-errors' && request.method === 'POST') return this.#clientError(request);
-        if (url.pathname === '/api/auth/google' && request.method === 'POST') return this.#signIn(request);
-        if (url.pathname === '/api/auth/refresh' && request.method === 'POST') return this.#refresh(request);
+        // As the API: the limit is checked before the body is read, and a refused sign-in or refresh counts too.
+        if (url.pathname === '/api/auth/google' && request.method === 'POST')
+            return this.#limit(this.#signInWindow, this.#options.signInsPerMinute, 'sign-ins', true) ?? this.#signIn(request);
+        if (url.pathname === '/api/auth/refresh' && request.method === 'POST')
+            return this.#limit(this.#refreshWindow, this.#options.refreshesPerMinute, 'refreshes', true) ?? this.#refresh(request);
         if (url.pathname === '/api/auth/sign-out' && request.method === 'POST') return this.#signOut(request);
 
         const header = request.headers.get('Authorization') ?? '';
@@ -256,7 +320,8 @@ export class FakePassel {
         if (path === '/api/me' && request.method === 'DELETE') return this.#deleteAccount(user, request);
         if (path === '/api/me/export' && request.method === 'GET') return this.#export(user);
         if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
-        if (path === '/api/items' && request.method === 'POST') return this.#send(user, request);
+        if (path === '/api/items' && request.method === 'POST')
+            return this.#limit(this.#sendWindow, this.#options.sendsPerMinute, 'sends', false, user.name) ?? this.#send(user, request);
         if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken);
 
         const match = /^\/api\/items\/([^/]+)$/.exec(path);
@@ -434,6 +499,25 @@ export class FakePassel {
         this.clientErrors.push(report);
         this.onClientError?.(report);
         return new Response(null, { status: 204 });
+    }
+
+    /** A 429 when the window is full, counting the request otherwise; `undefined` lets it through. */
+    #limit(window: MinuteWindow, limit: number | undefined, what: string, auth: boolean, key = ''): Response | undefined {
+        if (!limit || limit <= 0) return undefined;
+        const wait = window.take(key, limit, this.#now());
+        if (wait === null) return undefined;
+        return tooManyRequests(wait, `At most ${limit} ${what} a minute. Try again after Retry-After seconds.`, auth);
+    }
+
+    #takeForced(request: Request, url: URL): Response | undefined {
+        const isSend = url.pathname === '/api/items' && request.method === 'POST';
+        const index = this.#forced.findIndex(
+            (f) => f.path === url.pathname && (f.path !== '/api/items' || isSend) && f.count > 0,
+        );
+        if (index === -1) return undefined;
+        const forced = this.#forced[index]!;
+        if (--forced.count === 0) this.#forced.splice(index, 1);
+        return tooManyRequests(forced.retryAfterSeconds, 'Too many requests. Try again after Retry-After seconds.', forced.path.startsWith('/api/auth/'));
     }
 
     #now(): number {
@@ -626,6 +710,6 @@ function withCors(response: Response): Response {
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
     headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    headers.set('Access-Control-Expose-Headers', 'Content-Disposition');
+    headers.set('Access-Control-Expose-Headers', 'Content-Disposition, Retry-After');
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
