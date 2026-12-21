@@ -200,6 +200,8 @@ export class AuthSession implements Credentials {
     #session: StoredSession | null = null;
     #loaded: Promise<void> | null = null;
     #refreshing: Promise<string | null> | null = null;
+    /** Until when, in ms by `now`, an early refresh isn't tried, after one was refused with 429. */
+    #earlyRefreshAfter = 0;
     #unwatch: (() => void) | null = null;
     /** Bumped by every change of the session in memory, so a reload that read storage before it doesn't undo it. */
     #generation = 0;
@@ -300,11 +302,15 @@ export class AuthSession implements Credentials {
         if (this.#now() < session.accessTokenExpiresAt - this.#marginMs) return bearer(session);
         // Refreshed early, while the token still works: a refresh that fails, or that a 429 would hold up, leaves
         // the request to go with the token it has.
+        // Until the Retry-After of one that was refused has passed, no early refresh is tried at all.
         const early = this.#now() < session.accessTokenExpiresAt;
+        if (early && this.#now() < this.#earlyRefreshAfter) return bearer(session);
         let refreshed: string | null;
         try {
             refreshed = await this.#refresh(bearer(session), signal, !early);
         } catch (error) {
+            if (early && error instanceof ApiError && error.retryAfterMs !== null)
+                this.#earlyRefreshAfter = this.#now() + error.retryAfterMs;
             if (early && !isAbort(error) && this.#now() < session.accessTokenExpiresAt) return bearer(session);
             throw error;
         }

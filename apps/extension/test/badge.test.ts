@@ -32,12 +32,14 @@ describe('createBadgeFeedback', () => {
         expect(badge(7)).toEqual({ text: '', title: defaultTitle });
     });
 
-    it('shows the seconds to wait after a rate limit, for as long as the wait', async () => {
+    it('shows the seconds to wait after a rate limit, for the wait or until the worker may stop', async () => {
         const { feedback, badge, timers, runTimers } = setup();
         const token = feedback.begin(7);
-        await feedback.limited(7, token, 42_000, 'Slow down, try again in 42 s.');
-        expect(badge(7)).toEqual({ text: '42s', title: 'Passel: Slow down, try again in 42 s.' });
-        expect(timers.map((timer) => timer.ms)).toEqual([42_000]);
+        await feedback.limited(7, token, 20_000, 'Slow down, try again in 20 s.');
+        expect(badge(7)).toEqual({ text: '20s', title: 'Passel: Slow down, try again in 20 s.' });
+        expect(timers.map((timer) => timer.ms)).toEqual([20_000]);
+        await feedback.limited(7, feedback.begin(7), 60_000, 'Slow down, try again in 60 s.');
+        expect(timers.at(-1)!.ms).toBe(shownForMs.limitedMax);
         runTimers();
         await settle();
         expect(badge(7)).toEqual({ text: '', title: defaultTitle });

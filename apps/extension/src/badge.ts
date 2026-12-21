@@ -21,9 +21,10 @@ export interface BadgeFeedbackOptions {
 
 /**
  * How long the outcome stays on the button. Chrome also clears a tab's badge when the tab navigates. A rate limit's
- * stays for its wait, or for `failed` if that is longer.
+ * stays for its wait, or for `failed` if that is longer, but at most `limitedMax`: Chrome may stop the service worker
+ * after about 30 s idle, and its timer with it, which would leave the badge showing a wait that has ended.
  */
-export const shownForMs = { sent: 4_000, failed: 10_000 };
+export const shownForMs = { sent: 4_000, failed: 10_000, limitedMax: 25_000 };
 
 export const defaultTitle = 'Passel';
 
@@ -90,7 +91,7 @@ export function createBadgeFeedback({ action, setTimeout = globalThis.setTimeout
         },
         async limited(tabId, token, retryAfterMs, message) {
             if (!isLatest(tabId, token)) return;
-            clearLater(tabId, token, Math.max(shownForMs.failed, retryAfterMs));
+            clearLater(tabId, token, Math.min(Math.max(shownForMs.failed, retryAfterMs), shownForMs.limitedMax));
             await show(tabId, { ...looks.limited, text: limitedText(retryAfterMs) }, `Passel: ${message}`);
         },
     };

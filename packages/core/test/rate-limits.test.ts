@@ -228,6 +228,28 @@ describe('a refresh refused with 429', () => {
         expect(fake.requests.filter((r) => r === 'POST /api/auth/refresh')).toHaveLength(1);
         expect(await storage.load()).toEqual(before);
         expect(auth.state.status).toBe('signed-in');
+
+        // Until the Retry-After has passed, the next requests don't try again.
+        await client(auth).listItems();
+        await client(auth).me();
+        expect(fake.requests.filter((r) => r === 'POST /api/auth/refresh')).toHaveLength(1);
+        // Once the token has expired, the refresh is tried, as any refresh after a 401.
+        advance(30_000);
+        fake.expireAccessTokens();
+        await expect(client(auth).me()).resolves.toBeDefined();
+        expect(fake.requests.filter((r) => r === 'POST /api/auth/refresh')).toHaveLength(2);
+    });
+
+    it('leaves no failure unhandled when a caller had already given up', async () => {
+        const { fake, session, signIn, storage } = setup();
+        const auth = session({ refreshRetries: 0 });
+        await signIn(auth);
+        fake.limitNext('/api/auth/refresh', 5);
+        const controller = new AbortController();
+        controller.abort();
+        await expect(auth.refreshAfter(`Bearer ${(await storage.load())!.accessToken}`, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+        await tick();
+        expect(fake.requests.filter((r) => r === 'POST /api/auth/refresh')).toHaveLength(1);
     });
 
     it('answers a wait longer than it is willing to wait at once', async () => {

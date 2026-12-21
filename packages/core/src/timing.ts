@@ -50,7 +50,11 @@ export function retryAfterMs(value: string | null, now: number = Date.now()): nu
  */
 export function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
     if (!signal) return promise;
-    if (signal.aborted) return Promise.reject(abortError(signal));
+    if (signal.aborted) {
+        // Nobody else may be waiting on it: its failure must not go unhandled.
+        promise.catch(() => {});
+        return Promise.reject(abortError(signal));
+    }
     return new Promise((resolve, reject) => {
         const onAbort = () => reject(abortError(signal));
         signal.addEventListener('abort', onAbort, { once: true });
