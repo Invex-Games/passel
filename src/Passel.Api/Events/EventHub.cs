@@ -31,8 +31,8 @@ public sealed class EventHub(ILogger<EventHub> logger)
 
     /// <summary>
     ///     Opens a queue for one stream of <paramref name="userId" />'s events, from the installation with
-    ///     <paramref name="sessionId" />, or null for the development scheme without a device, which has none. Dispose it when the stream
-    ///     ends.
+    ///     <paramref name="sessionId" />, or null for the development scheme without a device, which has none. Dispose
+    ///     it when the stream ends.
     /// </summary>
     public Subscription Subscribe(Guid userId, Guid? sessionId = null)
     {
