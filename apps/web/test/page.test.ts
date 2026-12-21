@@ -78,6 +78,28 @@ describe('the page', () => {
         expect(document.querySelector('textarea')!.value).toBe('Half a thought');
     });
 
+    it('pauses the feed while deleting, and restarts it when nothing was deleted', async () => {
+        await render();
+        expect(fake.openStreams('dev')).toBe(1);
+        let streamsDuringDelete = -1;
+        fake.intercept = async (request) => {
+            if (request.method !== 'DELETE') return undefined;
+            streamsDuringDelete = fake.openStreams('dev');
+            return Response.json({ status: 400, errors: { userId: ['Not yours.'] } }, { status: 400 });
+        };
+        button('Account').click();
+        await settle();
+        button('Delete account…').click();
+        await settle();
+        button('Delete for good').click();
+        await settle();
+
+        expect(streamsDuringDelete).toBe(0);
+        expect(fake.hasUser('dev')).toBe(true);
+        expect(document.querySelector('[role="alert"]')!.textContent).toContain('signed in to another account');
+        expect(fake.openStreams('dev')).toBe(1);
+    });
+
     it('deletes the account once confirmed, shows that it is deleted, then starts again empty', async () => {
         fake.store('dev', { kind: 'note', text: 'Pick up milk' });
         await render();

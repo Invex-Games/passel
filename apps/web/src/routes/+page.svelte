@@ -56,21 +56,29 @@
 
     async function removeAccount(id: string): Promise<void> {
         const { api, store } = feedFor(id);
+        // The feed, hidden under the account screen, pauses first: once the account is gone its stream would
+        // reconnect, get a 401, refresh and sign out before the deletion's answer arrives.
+        store.stop();
         // Under the development scheme the page knows only the name, so the API is asked for the id.
-        await deleteAccount({
-            api,
-            userId: session ? id : undefined,
-            ondeleted: () => {
-                store.stop();
-                // Another tab signed in to another account while the deletion was under way: that one stays.
-                if (session && session.state.status === 'signed-in' && session.state.user.id !== id) return;
-                // A deleted development user's feed starts again empty, as a new user's.
-                feed = null;
-                view = 'feed';
-                deleted = true;
-            },
-            signOut: session ? () => session.forgetDeleted(id) : undefined,
-        });
+        try {
+            await deleteAccount({
+                api,
+                userId: session ? id : undefined,
+                ondeleted: () => {
+                    // Another tab signed in to another account while the deletion was under way: that one stays.
+                    if (session && session.state.status === 'signed-in' && session.state.user.id !== id) return;
+                    // A deleted development user's feed starts again empty, as a new user's.
+                    feed = null;
+                    view = 'feed';
+                    deleted = true;
+                },
+                signOut: session ? () => session.forgetDeleted(id) : undefined,
+            });
+        } catch (error) {
+            // Nothing was deleted, or it isn't known yet: the feed carries on.
+            if (!deleted) store.start();
+            throw error;
+        }
     }
 
     /** Shows Google's button in the node, with a new nonce each time it is shown or a sign-in fails. */
