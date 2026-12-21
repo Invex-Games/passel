@@ -2,7 +2,7 @@
 
 Passel runs on the owner's server as a Docker Compose project behind the server's own Caddy, at `https://passel.link`. Every push to `main` builds and tests everything, publishes two images and, once the owner approves, deploys them by digest and smoke tests the live site. A rollback is one click, or one command on the server. There is no pre-production environment ([0007](decisions/0007-no-pre-prod.md)).
 
-The first deploy is the skeleton ([0016](decisions/0016-milestone-3-deploy.md)): the health endpoint, the privacy and terms pages, and a web app nobody can sign in to yet.
+The first deploy was the skeleton ([0016](decisions/0016-milestone-3-deploy.md)): the health endpoint, the privacy and terms pages, and a web app nobody could sign in to. Every client now signs in with Google ([Google sign-in](#google-sign-in)).
 
 ## How it fits together
 
