@@ -102,7 +102,11 @@ final class HttpPasselApi implements PasselApi {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException.fromResponse(response.statusCode, response.body);
+      throw ApiException.fromResponse(
+        response.statusCode,
+        response.body,
+        headers: response.headers,
+      );
     }
   }
 
@@ -168,7 +172,11 @@ final class HttpPasselApi implements PasselApi {
           (_) => '',
         );
         cancel();
-        throw ApiException.fromResponse(response.statusCode, body);
+        throw ApiException.fromResponse(
+          response.statusCode,
+          body,
+          headers: response.headers,
+        );
       }
     } finally {
       deadline.cancel();
@@ -244,18 +252,17 @@ final class HttpPasselApi implements PasselApi {
     try {
       return await credentials();
     } on ApiException catch (e) {
-      throw ApiException(
-        status: e.status,
-        message: e.message,
-        type: e.type,
-        unsent: true,
-      );
+      throw e.asUnsent();
     }
   }
 
   static T _decode<T>(http.Response response, T Function(Object? json) read) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException.fromResponse(response.statusCode, response.body);
+      throw ApiException.fromResponse(
+        response.statusCode,
+        response.body,
+        headers: response.headers,
+      );
     }
 
     try {

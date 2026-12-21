@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:passel/api/retry_after.dart';
 import 'package:passel/errors/client_errors.dart';
 
 // The shared fixtures in docs/api/fixtures, from the package's root, where `flutter test` runs.

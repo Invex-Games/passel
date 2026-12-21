@@ -25,6 +25,9 @@ import 'feed_state.dart';
 ///   stream, and stops on a 401. The API client has already refreshed the access token and retried
 ///   once by then, so a 401 here means signed out. A stream closed because its access token expired
 ///   is a normal close: the next attempt asks for a fresh token.
+/// - A 429, from the stream or the first page, or from refreshing the access token for either, is
+///   never a sign-out. The stream's next attempt waits at least its `Retry-After`, even past the
+///   60-second cap, with the jitter on top, and the first page is fetched again no sooner either.
 /// - It belongs to one session: signing out or in again builds a new feed, and the old one's stream
 ///   is cancelled, since the server doesn't close it on sign-out.
 final class FeedController extends Notifier<FeedState> {
@@ -179,7 +182,9 @@ final class FeedController extends Notifier<FeedState> {
   }
 
   /// Sends a note or a link. Never retried on its own: a failed send may still have been stored, so the
-  /// caller shows it as failed and lets the user send it again. Throws an [ApiException].
+  /// caller shows it as failed and lets the user send it again. A send refused with 429 wasn't
+  /// stored, and its [ApiException.retryAfter] says when it may be sent again. Throws an
+  /// [ApiException].
   Future<Item> send(Outgoing outgoing) async {
     final generation = _generation;
     final deleted = <String>{};
@@ -253,7 +258,7 @@ final class FeedController extends Notifier<FeedState> {
       }
 
       _failedAttempts++;
-      _scheduleReconnect();
+      _scheduleReconnect(atLeast: e is ApiException ? e.retryAfter : null);
       return;
     }
 
@@ -301,7 +306,9 @@ final class FeedController extends Notifier<FeedState> {
     _scheduleReconnect();
   }
 
-  void _scheduleReconnect() {
+  /// Opens the stream again after the backoff, or after [atLeast], a 429's `Retry-After`, when that is
+  /// longer.
+  void _scheduleReconnect({Duration? atLeast}) {
     if (state.stream != StreamStatus.connecting) {
       state = state.copyWith(stream: StreamStatus.reconnecting);
     }
@@ -309,6 +316,7 @@ final class FeedController extends Notifier<FeedState> {
     // The exponent is capped so the shift can't overflow; the delay is capped at 60 s below
     var wait = _retry * (1 << min(_failedAttempts, 16));
     if (wait > maxReconnectDelay) wait = maxReconnectDelay;
+    if (atLeast != null && atLeast > wait) wait = atLeast;
 
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(
@@ -410,7 +418,13 @@ final class FeedController extends Notifier<FeedState> {
         return;
       }
 
-      _resyncRetryTimer = Timer(_backoff(attempt), () {
+      var wait = _backoff(attempt);
+      if (e case ApiException(retryAfter: final retryAfter?)
+          when retryAfter > wait) {
+        wait = retryAfter;
+      }
+
+      _resyncRetryTimer = Timer(wait, () {
         if (!_disposed && generation == _generation) {
           _fetchFirstPage(generation, attempt + 1);
         }

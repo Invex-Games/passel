@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
+import '../api/retry_after.dart';
 import '../providers.dart';
 import 'auth_api.dart';
 import 'auth_state.dart';
@@ -22,7 +23,14 @@ import 'token_store.dart';
 ///   every caller waits on the refresh already running, and the new refresh token is stored before
 ///   the new access token is used. A refresh for an access token that was already replaced isn't
 ///   repeated.
-/// - **Signed out** only by a 401 from refresh, never by a network failure or a server fault.
+/// - **Signed out** only by a 401 from refresh, never by a network failure, a server fault or a 429.
+/// - **A refresh refused with 429** keeps the refresh token. Until its `Retry-After` has passed, no
+///   refresh is sent: a caller keeps the access token while it lasts, as it may after an early
+///   refresh, and is otherwise refused at once with a 429 carrying the wait that is left, so a send
+///   doesn't sit past its own timeout waiting on it. The first caller after the wait sends the
+///   next refresh, through the same single flight; the feed's stream, which reconnects no sooner than
+///   `Retry-After`, is that caller when nothing else is.
+/// - **A sign-in refused with 429** shows the sign-in page again with the wait.
 /// - **Signing out** clears the tokens here first, then tells the API, best effort.
 /// - **A deleted account** ([accountDeleted], once `AccountDeletion` has had the API delete it)
 ///   clears the tokens here and shows [AuthAccountDeleted].
@@ -56,6 +64,9 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
   String? _accessToken;
   Duration _accessExpiresAt = Duration.zero;
   Future<String?>? _refreshing;
+
+  // When a refresh refused with 429 may be sent again, by [_now]; null when it may now
+  Duration? _refreshAllowedAt;
 
   // The access tokens this session was given, newest last, so a 401 for a token from before a
   // sign-out isn't retried with the next session's
@@ -167,6 +178,12 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
         // Nothing was created; Google's choice is forgotten so another account can be tried
         unawaited(_google.signOut());
         state = AuthFull(e.message);
+      } else if (e.isRateLimited) {
+        state = AuthSignedOut(
+          message:
+              'Too many sign-ins from this network. Try again in '
+              '${describeWait(e.retryAfter ?? minRetryAfter)}.',
+        );
       } else {
         state = AuthSignedOut(
           message: e.isUnauthorized
@@ -286,7 +303,20 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
     if (_accessToken case final token? when _fresh) return 'Bearer $token';
 
-    final token = await _refresh();
+    final String? token;
+
+    try {
+      token = await _refresh();
+    } on ApiException catch (e) {
+      // Refreshed early, inside the margin: the token in hand still works until it expires
+      if (e.isRateLimited) {
+        if (_accessToken case final current? when _now() < _accessExpiresAt) {
+          return 'Bearer $current';
+        }
+      }
+      rethrow;
+    }
+
     if (token == null) throw _signedOut;
     return 'Bearer $token';
   }
@@ -313,12 +343,33 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
   static const _signedOut = ApiException(status: 401, message: 'Signed out');
 
+  /// A refresh refused with 429, or held back for one, as the callers see it: [wait] is how long is
+  /// left until a refresh may be sent.
+  static ApiException _refreshLimited(Duration wait) {
+    final atLeast = wait < minRetryAfter ? minRetryAfter : wait;
+    return ApiException(
+      status: 429,
+      message:
+          'Too many requests from this network. Try again in '
+          '${describeWait(atLeast)}.',
+      retryAfter: atLeast,
+    );
+  }
+
   bool get _fresh => _now() + refreshMargin < _accessExpiresAt;
 
   /// The new access token, or null when signed out. Throws an [ApiException] when the refresh failed
   /// for another reason, keeping the refresh token for next time.
   Future<String?> _refresh() {
     if (_refreshing case final running?) return running;
+
+    if (_refreshAllowedAt case final allowedAt?) {
+      final left = allowedAt - _now();
+      if (left > Duration.zero) {
+        return Future.error(_refreshLimited(left));
+      }
+      _refreshAllowedAt = null;
+    }
 
     final refresh = _runRefresh();
     _refreshing = refresh;
@@ -357,6 +408,12 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
         );
         await _clearStore();
         return null;
+      }
+
+      // The refresh token still works; nothing is sent until the API's wait has passed
+      if (e.isRateLimited) {
+        _refreshAllowedAt = _now() + (e.retryAfter ?? minRetryAfter);
+        throw _refreshLimited(e.retryAfter ?? minRetryAfter);
       }
 
       rethrow;
@@ -413,6 +470,7 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
     _accessToken = null;
     _accessExpiresAt = Duration.zero;
     _refreshing = null;
+    _refreshAllowedAt = null;
     _sessionTokens.clear();
   }
 

@@ -119,6 +119,40 @@ void main() {
     });
   });
 
+  test('a refresh refused with 429 keeps the session, and the stream opens '
+      'again after Retry-After with the same refresh token', () {
+    run(() {
+      server.refreshLimits.add(30);
+      clock.now = const Duration(minutes: 15);
+      server.streams.single.close();
+      async.elapse(const Duration(milliseconds: 1));
+
+      // The reconnect after retry: asks for a fresh token, and the refresh is refused
+      async.elapse(const Duration(seconds: 5));
+      expect(server.refreshTokens, ['refresh-0', 'refresh-1']);
+      expect(server.streams, hasLength(1));
+      expect(feed().stream, StreamStatus.reconnecting);
+      expect(container.read(authProvider), isA<AuthSignedIn>());
+      expect(store.session?.refreshToken, 'refresh-1');
+
+      // Nothing more is sent for 30 seconds, rather than the backoff's 10. The app's two clocks,
+      // the timers' and the tokens', move together
+      clock.now += const Duration(seconds: 30);
+      async.elapse(const Duration(milliseconds: 29900));
+      expect(server.refreshTokens, hasLength(2));
+      expect(server.streams, hasLength(1));
+
+      async.elapse(const Duration(milliseconds: 200));
+
+      expect(server.refreshTokens, ['refresh-0', 'refresh-1', 'refresh-1']);
+      expect(server.streams, hasLength(2));
+      expect(server.streams.last.authorization, 'Bearer access-2');
+      expect(server.streams.last.lastEventId, '7');
+      expect(feed().stream, StreamStatus.live);
+      expect(container.read(authProvider), isA<AuthSignedIn>());
+    });
+  });
+
   test('a stream that keeps closing refreshes once per expired token', () {
     run(() {
       for (var n = 2; n <= 4; n++) {
@@ -166,6 +200,9 @@ final class _Server {
   /// How many requests were refused with 401.
   int unauthorized = 0;
 
+  /// `Retry-After` seconds for the next refreshes to refuse with 429, in order.
+  final List<int> refreshLimits = [];
+
   int _issued = 0;
 
   bool _accepts(String? authorization) =>
@@ -186,6 +223,15 @@ final class _Server {
             (jsonDecode(body) as Map<String, Object?>)['refreshToken']
                 as String;
         refreshTokens.add(refreshToken);
+        if (refreshLimits.isNotEmpty) {
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(fixture('problems/too-many-requests.json')),
+            ),
+            429,
+            headers: {'retry-after': '${refreshLimits.removeAt(0)}'},
+          );
+        }
         if (refreshToken != 'refresh-$_issued') return _respond(401, '');
         _issued++;
         return _respond(200, tokensJson(tokens(_issued)));

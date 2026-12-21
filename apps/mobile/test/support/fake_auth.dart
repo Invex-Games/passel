@@ -149,3 +149,10 @@ final class GatedTokenStore implements TokenStore {
   @override
   Future<void> clear() async => session = null;
 }
+
+/// The API's answer past a rate limit, from the shared fixture, with [retryAfter] in seconds.
+ApiException tooManyRequests(int retryAfter) => ApiException.fromResponse(
+  429,
+  fixture('problems/too-many-requests.json'),
+  headers: {'retry-after': '$retryAfter'},
+);

@@ -12,6 +12,7 @@ import 'package:passel/theme/motion.dart';
 import 'package:passel/theme/passel_tokens.g.dart';
 import 'package:passel/ui/item_card.dart';
 
+import 'support/fake_auth.dart' show tooManyRequests;
 import 'support/fake_passel_api.dart';
 
 void main() {
@@ -401,6 +402,73 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a send refused with 429 says how long to wait, keeps the text, '
+      'and sends it again when asked', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'Pick up milk');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    api.sendRequests.single.fail(tooManyRequests(12));
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 1));
+
+    expect(
+      find.text(
+        'Not sent: that is more than 60 sends in a minute. Try again in 12 seconds.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Pick up milk'), findsOneWidget);
+    expect(api.sendRequests, hasLength(1), reason: 'never retried on its own');
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+    expect(api.sendRequests, hasLength(2));
+    expect(api.sendRequests.last.argument, const OutgoingNote('Pick up milk'));
+
+    api.sendRequests.last.succeed(note('b', 'Pick up milk'));
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Send a note'), findsNothing);
+    expect(find.text('Sent'), findsOneWidget);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a send held back by a refresh refused with 429 says so', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'Pick up milk');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    api.sendRequests.single.fail(tooManyRequests(30).asUnsent());
+    await tester.pump();
+
+    expect(
+      find.text(
+        'Not sent: too many requests from this network. Try again in 30 seconds.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Pick up milk'), findsOneWidget);
+    expect(find.text('Signed out'), findsNothing);
+
+    await unmount(tester);
+  });
+
   testWidgets('sends a link when the text is one URL', (tester) async {
     await pumpApp(tester);
     await resyncWith(tester, [('a', 'First')]);
@@ -481,6 +549,49 @@ void main() {
 
     expect(find.text('Send a link'), findsNothing);
     expect(find.text('Sent'), findsOneWidget);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a shared link refused with 429 keeps the link and its title, '
+      'to send again', (tester) async {
+    await pumpApp(tester);
+    await resyncWith(tester, [('a', 'First')]);
+
+    shares.add(
+      const Share('https://example.com/shared', subject: 'A shared page'),
+    );
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+
+    api.sendRequests.single.fail(tooManyRequests(45));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+
+    expect(find.textContaining('Try again in 45 seconds'), findsOneWidget);
+    expect(find.text('Send a link'), findsOneWidget);
+    expect(find.text('https://example.com/shared'), findsOneWidget);
+    expect(find.text('A shared page'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pump();
+    expect(
+      api.sendRequests.last.argument,
+      const OutgoingLink('https://example.com/shared', title: 'A shared page'),
+    );
+    expect(api.sendRequests, hasLength(2));
+
+    api.sendRequests.last.succeed(
+      LinkItem(
+        id: 'b',
+        createdAt: DateTime.utc(2026, 12, 20),
+        url: 'https://example.com/shared',
+        title: 'A shared page',
+      ),
+    );
+    await tester.pump();
+    await settle(tester);
 
     await unmount(tester);
   });

@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpDate;
 
 import 'package:http/http.dart' as http;
+
+import '../api/retry_after.dart';
 
 // Reports the app's unhandled errors to `POST /api/client-errors` (docs/api/README.md#client-errors),
 // as the web app and the extension do (packages/core/src/client-errors.ts). A report holds the
@@ -152,23 +153,6 @@ String _truncate(String text, int max) {
   final last = text.codeUnitAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end--;
   return text.substring(0, end);
-}
-
-/// `Retry-After` as a duration: delay seconds or an HTTP date. A minute when it is missing or
-/// can't be read.
-Duration retryAfter(String? value, DateTime now) {
-  const minute = Duration(minutes: 1);
-  if (value == null) return minute;
-  final trimmed = value.trim();
-  if (RegExp(r'^\d{1,9}$').hasMatch(trimmed)) {
-    return Duration(seconds: int.parse(trimmed));
-  }
-  try {
-    final wait = HttpDate.parse(trimmed).difference(now);
-    return wait.isNegative ? Duration.zero : wait;
-  } catch (_) {
-    return minute;
-  }
 }
 
 /// Why a report wasn't sent, or [sent]. For tests; the app ignores it.

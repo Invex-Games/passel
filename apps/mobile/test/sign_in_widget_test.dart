@@ -140,6 +140,33 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets(
+    'a sign-in refused with 429 says how long to wait, and can try again',
+    (tester) async {
+      await pumpApp(tester);
+
+      await tester.tap(find.text('Sign in with Google'));
+      await tester.pump();
+      await tester.pump();
+      authApi.signIns.single.fail(tooManyRequests(42));
+      await settle(tester);
+
+      expect(
+        find.text(
+          'Too many sign-ins from this network. Try again in 42 seconds.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Sign in with Google'), findsOneWidget);
+
+      await signIn(tester);
+      expect(authApi.signIns, hasLength(2));
+      expect(api.streams, hasLength(1));
+
+      await unmount(tester);
+    },
+  );
+
   testWidgets('signing out from the menu closes the stream and shows sign-in', (
     tester,
   ) async {
