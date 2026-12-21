@@ -1,5 +1,6 @@
 <!--
-    The account screen, reached from the feed: download an export of everything sent, sign out, or delete the account.
+    The account screen, reached from the feed: download an export of everything sent, see the account's devices (the
+    client's `DeviceList`, in `devices`), sign out, or delete the account.
     Deleting asks first, in a dialog that says what goes and that it can't be undone. The client does the work in
     `onexport` and `ondelete`, which reject with the `ApiError` that stopped them; once `ondelete` resolves, the
     client shows `AccountDeletedScreen` in this screen's place.
@@ -23,11 +24,13 @@
         ondelete: () => Promise<void>;
         /** Signs out. Without it there is no sign-out button, as under the development scheme. */
         onsignout?: () => void;
+        /** Shown after the export, such as the device list. */
+        devices?: Snippet;
         /** Shown at the bottom, such as the links to the privacy policy and the terms. */
         footer?: Snippet;
     }
 
-    let { user, onback, onexport, ondelete, onsignout, footer }: Props = $props();
+    let { user, onback, onexport, ondelete, onsignout, devices, footer }: Props = $props();
 
     let exporting = $state(false);
     let deleting = $state(false);
@@ -93,6 +96,8 @@
                 </Button>
             </div>
         </section>
+
+        {@render devices?.()}
 
         {#if onsignout}
             <section class="bg-surface-container-high rounded-xl-increased flex flex-col gap-3 p-6" aria-labelledby="passel-sign-out-title">

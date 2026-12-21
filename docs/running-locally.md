@@ -88,7 +88,16 @@ The web app's **Account** button, in the feed's app bar, opens the account scree
 - **Delete account** asks first, in a dialog that says what goes and that it can't be undone. Once confirmed, it sends `DELETE /api/me` with the signed-in account's id, signs this browser out and shows "Your account is deleted"; **Done** leads to the sign-in page. The API ends the account's other sign-ins and event streams, so the extension, or another tab, shows its sign-in page at its next request.
 - **Under the development scheme** the page asks `GET /api/me` for the id, since it knows only the user's name, and after **Done** the next request makes a new, empty user of the same name. The stub API and the API in Development both work this way.
 
-The extension has no account screen. [The API contract](api/README.md#deleting-and-exporting-the-account) has the details, such as the 400 for a deletion that names another account.
+The extension's account screen has the devices and Sign out only: exporting and deleting are the web app's. [The API contract](api/README.md#deleting-and-exporting-the-account) has the details, such as the 400 for a deletion that names another account.
+
+## Devices
+
+The web app's account screen, and the extension's (its **Account** button, in the popup's app bar), list the account's devices, as [0018](decisions/0018-devices-and-push.md) asks: each sign-in of each client, most recently seen first, with its name, which app it is, when it was last seen, and this device marked.
+
+- **Sign out** on another device asks first, then sends `DELETE /api/devices/{id}`: its tokens stop working and its live feed ends at once. On this device it is the usual sign-out.
+- **Each device names itself** after each Google sign-in, with `PUT /api/devices/current`: the browser and the system, such as `Chrome on Windows`, and `web` or `extension`. A device signed in before clients did so names itself when it next shows the list. The web clients set no push token: push goes to the Android app only.
+- **The list doesn't update live,** since the event stream carries no device events: it loads when shown, after each sign-out, and on **Refresh**. "Last seen" is the last sign-in or refresh, so up to 15 minutes behind.
+- **Under the development scheme** the web clients send plain `Dev dev`, which has no device of its own, so nothing is marked and nothing names itself. `Dev <user> <device>` signs in as a device, on the stub API as on the API, and that device shows in the list. The stub API starts the user `dev` with three sample devices to sign out.
 
 ## Without Aspire
 
@@ -100,7 +109,7 @@ npm run dev --workspace @passel/web
 npm run dev --workspace @passel/extension
 ```
 
-The stub listens on `http://127.0.0.1:5080`, the API's address, so the clients need no configuration. It has the API's [rate limits](api/README.md#rate-limits); to see how a client shows one, lower the send limit, for example to 3 with `PASSEL_STUB_SENDS_PER_MINUTE=3`, and send four notes. [AGENTS.md](https://github.com/Invex-Games/passel/blob/main/AGENTS.md) lists the variables that point them elsewhere.
+The stub listens on `http://127.0.0.1:5080`, the API's address, so the clients need no configuration. It starts the user `dev` with a few sample items and three sample devices. It has the API's [rate limits](api/README.md#rate-limits); to see how a client shows one, lower the send limit, for example to 3 with `PASSEL_STUB_SENDS_PER_MINUTE=3`, and send four notes. [AGENTS.md](https://github.com/Invex-Games/passel/blob/main/AGENTS.md) lists the variables that point them elsewhere.
 
 ## Build and test
 

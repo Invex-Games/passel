@@ -18,11 +18,13 @@
         store: FeedStore;
         /** Who is signed in. */
         user: string;
-        /** Signs out, when the popup signed in with Google. */
-        onsignout?: () => void;
+        /** Opens the account screen, with the devices and Sign out. */
+        onaccount: () => void;
+        /** What the feed says when the API refuses the credentials: that the sign-in ended, under Google sign-in. */
+        signedOutMessage?: string;
     }
 
-    let { store, user, onsignout }: Props = $props();
+    let { store, user, onaccount, signedOutMessage }: Props = $props();
 
     // Opening the popup grants activeTab, so the active tab's URL and title are filled in.
     let tab = $state<TabInfo | null>(null);
@@ -66,8 +68,8 @@
 <FeedScreen
     {store}
     {user}
-    {onsignout}
-    signedOutMessage={onsignout ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
+    {onaccount}
+    {signedOutMessage}
     size="compact"
 >
     <!-- The tab card is the popup's quickest action, so it comes first in the content, under the app bar. -->

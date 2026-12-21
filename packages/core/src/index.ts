@@ -54,6 +54,16 @@ export {
 } from './client-errors.ts';
 export { linkUrl, maxUrlLength, toSendRequest } from './compose.ts';
 export {
+    browserDescription,
+    browserDeviceName,
+    describeThisDevice,
+    deviceName,
+    loadDevices,
+    maxDeviceNameLength,
+    needsDescribing,
+    type BrowserInfo,
+} from './devices.ts';
+export {
     EventStream,
     defaultRetryMs,
     idleTimeoutMs,
@@ -68,11 +78,16 @@ export { readEventStream, SseParser, type SseEvent, type SseHandlers } from './s
 export { globalTimers, type Timers } from './timing.ts';
 export {
     isBlank,
+    parseDevice,
+    parseDeviceList,
     parseItem,
     parseItemPage,
     parseProblem,
     parseTokens,
     parseUser,
+    type Device,
+    type DeviceDescription,
+    type DeviceKind,
     type Item,
     type ItemPage,
     type Link,

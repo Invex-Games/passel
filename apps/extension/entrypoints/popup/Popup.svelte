@@ -1,11 +1,12 @@
 <!--
-    The popup. With Google sign-in it shows the sign-in page until there is a sign-in, then the feed. Google's sign-in
+    The popup. With Google sign-in it shows the sign-in page until there is a sign-in, then the feed, and from it the
+    account screen with the devices and Sign out. Google's sign-in
     runs in the background service worker, because the popup closes as soon as Google's window takes the focus: the
     worker stores the tokens, and the popup sees them the next time it opens (or at once, if it is still open). An
     outcome the popup didn't see, such as "Passel is full", waits for it in storage.session.
 -->
 <script lang="ts">
-    import { FeedStore, type SessionState } from '@passel/core';
+    import { FeedStore, type ApiClient, type SessionState } from '@passel/core';
     import { Button, LegalLinks, SignInScreen } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
@@ -13,6 +14,7 @@
     import { createApiClient, createSession, devUser } from '../../src/api.ts';
     import { websiteOrigin } from '../../src/config.ts';
     import { outcomeKey, signInMessage, type ExtensionSignInOutcome } from '../../src/google-sign-in.ts';
+    import PopupAccount from './PopupAccount.svelte';
     import PopupFeed from './PopupFeed.svelte';
 
     const session = createSession();
@@ -21,6 +23,8 @@
     const current = $derived(auth?.current ?? devState);
 
     let signingIn = $state(false);
+    /** Which screen a signed-in user sees: the feed, or the account screen with the devices. */
+    let view = $state<'feed' | 'account'>('feed');
     let full = $state(false);
     let error = $state<string | null>(null);
 
@@ -67,11 +71,19 @@
     }
 
     // One feed per signed-in user.
-    let feed: { readonly id: string; readonly store: FeedStore } | null = null;
-    function feedFor(id: string): FeedStore {
+    let feed: { readonly id: string; readonly api: ApiClient; readonly store: FeedStore } | null = null;
+    function feedFor(id: string): { readonly api: ApiClient; readonly store: FeedStore } {
         // A store the API signed out never starts again, so signing in again needs a new one.
-        if (feed?.id !== id || feed.store.state.status === 'signed-out') feed = { id, store: new FeedStore({ api: createApiClient(session) }) };
-        return feed.store;
+        if (feed?.id !== id || feed.store.state.status === 'signed-out') {
+            const api = createApiClient(session);
+            feed = { id, api, store: new FeedStore({ api }) };
+        }
+        return feed;
+    }
+
+    async function signOut(): Promise<void> {
+        view = 'feed';
+        await session?.signOut();
     }
 </script>
 
@@ -81,11 +93,23 @@
 
 {#if current.status === 'signed-in'}
     {#key current.user.id}
-        <PopupFeed
-            store={feedFor(current.user.id)}
-            user={current.user.name ?? 'your Google account'}
-            onsignout={session ? () => void session.signOut() : undefined}
-        />
+        <!-- The feed stays mounted under the account screen, so a note being written is still there on the way back. -->
+        <div class={view === 'account' ? 'hidden' : 'contents'}>
+            <PopupFeed
+                store={feedFor(current.user.id).store}
+                user={current.user.name ?? 'your Google account'}
+                onaccount={() => (view = 'account')}
+                signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
+            />
+        </div>
+        {#if view === 'account'}
+            <PopupAccount
+                api={feedFor(current.user.id).api}
+                user={current.user.name ?? 'your Google account'}
+                onback={() => (view = 'feed')}
+                onsignout={session ? signOut : undefined}
+            />
+        {/if}
     {/key}
 {:else if current.status === 'signed-out'}
     <SignInScreen size="compact" {full} {error} onback={back} footer={legal}>

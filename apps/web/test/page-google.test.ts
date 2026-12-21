@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The page with Google sign-in, against the fake API, with tokens in localStorage as a production build keeps them.
-import { AuthSession, localLock, newNonce, webStorageTokens } from '@passel/core';
+import { AuthSession, browserDeviceName, localLock, newNonce, webStorageTokens } from '@passel/core';
 import { FakePassel } from '@passel/core/testing';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,5 +82,62 @@ describe('the page with Google sign-in', () => {
         // Only the feed on screen, the new account's, holds a stream.
         expect(fake.openStreams('google:bo')).toBe(1);
         expect(fake.openStreams()).toBe(1);
+    });
+
+    it('lists the devices on the account screen, names this browser, and signs another device out', async () => {
+        await signInElsewhere('ada');
+        const phone = fake.addDevice('google:ada', { name: 'Pixel 8', kind: 'android', lastSeenAt: '2026-01-01T00:00:00.000Z' });
+        component = mount(Page, { target: document.body.appendChild(document.createElement('div')) });
+        await settle();
+
+        button('Account').click();
+        await settle();
+        // Signed in by another tab before it could describe itself, this browser describes itself now.
+        const name = browserDeviceName();
+        expect(fake.devices('google:ada').map((d) => [d.name, d.kind])).toEqual([
+            [name, 'web'],
+            ['Pixel 8', 'android'],
+        ]);
+        const rows = () => [...document.body.querySelectorAll('li')].map((li) => li.textContent!);
+        expect(rows()[0]).toContain('This device');
+        expect(rows()[1]).toContain('Pixel 8');
+
+        document.body.querySelector<HTMLButtonElement>('button[aria-label="Sign out Pixel 8"]')!.click();
+        await settle();
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        [...dialog.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Sign out')!.click();
+        await settle();
+        expect(fake.devices('google:ada').map((d) => d.id)).not.toContain(phone);
+        expect(rows()).toHaveLength(1);
+    });
+
+    it('signs this browser out from its own row in the device list, as Sign out does', async () => {
+        await signInElsewhere('ada');
+        component = mount(Page, { target: document.body.appendChild(document.createElement('div')) });
+        await settle();
+        button('Account').click();
+        await settle();
+
+        document.body.querySelector<HTMLButtonElement>('li button')!.click();
+        await settle();
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        expect(dialog.textContent).toContain('Sign out this device?');
+        [...dialog.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Sign out')!.click();
+        await settle();
+
+        expect(localStorage.getItem('passel.session')).toBeNull();
+        expect(fake.devices('google:ada')).toEqual([]);
+        expect(document.body.textContent).toContain('Send links, notes and files between your own devices.');
+    });
+
+    it('signs out from the account screen’s Sign out, with no error as the feed under it goes', async () => {
+        await signInElsewhere('ada');
+        component = mount(Page, { target: document.body.appendChild(document.createElement('div')) });
+        await settle();
+        button('Account').click();
+        await settle();
+        [...document.querySelectorAll('section button')].find((b) => b.textContent!.trim() === 'Sign out' && !b.getAttribute('aria-label'))!.click();
+        await settle();
+        expect(localStorage.getItem('passel.session')).toBeNull();
     });
 });

@@ -1,9 +1,13 @@
 import { globalTimers, isAbort, retryAfterMs, sleep, type Timers } from './timing.ts';
 import {
+    parseDevice,
+    parseDeviceList,
     parseItem,
     parseItemPage,
     parseProblem,
     parseUser,
+    type Device,
+    type DeviceDescription,
     type Item,
     type ItemPage,
     type Problem,
@@ -70,7 +74,7 @@ export interface ApiClientOptions {
     readonly timers?: Timers;
     /** A source of randomness in [0, 1), for the jitter on retries. */
     readonly random?: () => number;
-    /** The waits in ms before each retry of a `GET` or `DELETE`. Its length is the number of retries. */
+    /** The waits in ms before each retry of a `GET`, `PUT` or `DELETE`. Its length is the number of retries. */
     readonly retryDelays?: readonly number[];
 }
 
@@ -128,7 +132,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-    readonly method?: 'GET' | 'POST' | 'DELETE';
+    readonly method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
     readonly body?: unknown;
     readonly headers?: Record<string, string>;
     readonly signal?: AbortSignal;
@@ -139,7 +143,7 @@ interface RequestOptions {
 }
 
 /**
- * The Passel API, as docs/api describes it. `GET` and `DELETE` are retried with backoff after a 5xx or no
+ * The Passel API, as docs/api describes it. `GET`, `PUT` and `DELETE` are retried with backoff after a 5xx or no
  * response; a send never is, because it isn't idempotent yet. A request that gets a 401 is retried once with
  * refreshed credentials, when the credentials can refresh: the API refused it without acting on it.
  */
@@ -251,6 +255,34 @@ export class ApiClient {
         }
     }
 
+    /** The signed-in user's devices, most recently seen first, with this one marked `current`. */
+    async listDevices(signal?: AbortSignal): Promise<Device[]> {
+        return parseDeviceList(await this.#json('/api/devices', { signal }));
+    }
+
+    /**
+     * Names this device, as clients do after each sign-in: answers it as the list now shows it. Saying the same again
+     * changes nothing, so it is retried like a `GET`. The development scheme has no device, and gets 403.
+     */
+    async describeDevice(description: DeviceDescription, signal?: AbortSignal): Promise<Device> {
+        const device = parseDevice(await this.#json('/api/devices/current', { method: 'PUT', body: description, signal }));
+        if (!device) throw new ApiError(200, null, 'Passel sent a response that could not be read');
+        return device;
+    }
+
+    /**
+     * Signs a device of this account out, by the `id` the list gave it: its tokens stop working and its streams end.
+     * One that is already signed out (404) counts as done. To sign this device out, use the session's `signOut`.
+     */
+    async signOutDevice(id: string, signal?: AbortSignal): Promise<void> {
+        try {
+            await this.#send(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404) return;
+            throw error;
+        }
+    }
+
     /**
      * Opens the event stream and answers its response once the headers arrive, without retrying: the event
      * stream has its own reconnection rules. Read the body with `readEventStream`.
@@ -277,7 +309,7 @@ export class ApiClient {
         }
     }
 
-    /** One request, retried with backoff if it is a `GET` or `DELETE` that got a 5xx or no response. */
+    /** One request, retried with backoff if it is a `GET`, `PUT` or `DELETE` that got a 5xx or no response. */
     async #send(path: string, options: RequestOptions): Promise<Response> {
         const retries = (options.method ?? 'GET') === 'POST' ? 0 : this.#retryDelays.length;
         for (let attempt = 0; ; attempt++) {

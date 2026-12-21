@@ -340,7 +340,7 @@ describe('FeedStore', () => {
     });
 
     it('signs out on a 401 and stops', async () => {
-        const { fake, store } = feed({ user: 'bad user' });
+        const { fake, store } = feed({ user: 'bad!user' });
         store.start();
         await settle();
         expect(store.state.status).toBe('signed-out');
