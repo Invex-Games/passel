@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The release build's resource shrinking can't see resources that Dart names as strings: the notification
+     icon (lib/push/notifications.dart), and the Firebase options the build writes (android/app/build.gradle.kts) -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_notification,@string/google_app_id,@string/google_api_key,@string/gcm_defaultSenderId,@string/project_id" />

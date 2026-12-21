@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:passel/api/api_exception.dart';
+import 'package:passel/api/devices.dart';
 import 'package:passel/api/items.dart';
 import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/passel_api.dart';
@@ -56,6 +57,56 @@ final class FakePasselApi implements PasselApi {
     inFlight?.call(true);
     final request = PendingRequest<void>(userId);
     deleteRequests.add(request);
+    return request.future;
+  }
+
+  /// The `GET /api/devices` requests, in order.
+  final List<PendingRequest<List<Device>>> deviceListRequests = [];
+
+  /// The `PUT /api/devices/current` requests, each with its body as a map.
+  final List<PendingRequest<Device>> describeRequests = [];
+
+  /// The `PUT /api/devices/current/push` requests, each with its token.
+  final List<PendingRequest<void>> pushTokenRequests = [];
+
+  /// The `DELETE /api/devices/current/push` requests.
+  final List<PendingRequest<void>> clearPushRequests = [];
+
+  /// The `DELETE /api/devices/{id}` requests, each with its id.
+  final List<PendingRequest<void>> signOutDeviceRequests = [];
+
+  @override
+  Future<List<Device>> listDevices() {
+    final request = PendingRequest<List<Device>>(null);
+    deviceListRequests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<Device> describeDevice({required String name, required String kind}) {
+    final request = PendingRequest<Device>({'name': name, 'kind': kind});
+    describeRequests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<void> setPushToken(String token) {
+    final request = PendingRequest<void>(token);
+    pushTokenRequests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<void> clearPushToken() {
+    final request = PendingRequest<void>(null);
+    clearPushRequests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<void> signOutDevice(String id) {
+    final request = PendingRequest<void>(id);
+    signOutDeviceRequests.add(request);
     return request.future;
   }
 

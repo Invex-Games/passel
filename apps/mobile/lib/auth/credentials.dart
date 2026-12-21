@@ -10,15 +10,22 @@ abstract interface class Credentials {
   Future<String?> renew(String rejected);
 }
 
-/// The development scheme, `Authorization: Dev <user>`, which only an API in Development takes. There
-/// is nothing to renew: a 401 is final.
+/// The development scheme's header: `Dev <user>`, or `Dev <user> <device>` to sign in as that device.
+String devAuthorization(String user, [String device = '']) =>
+    device.isEmpty ? 'Dev $user' : 'Dev $user $device';
+
+/// The development scheme, `Authorization: Dev <user>` or `Dev <user> <device>`, which only an API in
+/// Development takes. There is nothing to renew: a 401 is final.
 final class DevCredentials implements Credentials {
-  const DevCredentials(this.user);
+  const DevCredentials(this.user, [this.device = '']);
 
   final String user;
 
+  /// The device to sign in as, or empty for none.
+  final String device;
+
   @override
-  Future<String> authorization() async => 'Dev $user';
+  Future<String> authorization() async => devAuthorization(user, device);
 
   @override
   Future<String?> renew(String rejected) async => null;

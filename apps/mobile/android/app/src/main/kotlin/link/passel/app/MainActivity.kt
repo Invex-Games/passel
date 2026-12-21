@@ -1,6 +1,7 @@
 package link.passel.app
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -45,6 +46,20 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // What the device list calls this phone (lib/push/push_store.dart): the name the user gave it in
+        // Android's settings, or its maker and model
+        MethodChannel(messenger, "link.passel.app/device")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "name" -> result.success(
+                        Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: modelName()
+                    )
+                    else -> result.notImplemented()
+                }
+            }
+
         // A share to Passel: Dart takes it once, at start and each time "shared" says there's more
         shareChannel = MethodChannel(messenger, "link.passel.app/share").also {
             it.setMethodCallHandler { call, result ->
@@ -63,6 +78,13 @@ class MainActivity : FlutterActivity() {
         shareChannel?.setMethodCallHandler(null)
         shareChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    /** "Google Pixel 8", or just the model when it already starts with the maker's name. */
+    private fun modelName(): String {
+        val model = Build.MODEL.orEmpty()
+        val maker = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.titlecase() }
+        return if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim()
     }
 
     /**

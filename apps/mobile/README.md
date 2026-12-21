@@ -1,6 +1,6 @@
 # Passel for Android
 
-The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link or a note, which text shared from another app opens, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
+The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link or a note, which text shared from another app opens, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
 
 ## Build and test
 
@@ -24,9 +24,11 @@ The app talks to the API's `http` endpoint, which the debug build may reach on `
 |-|-|-|
 | `PASSEL_API_URL` | `http://10.0.2.2:5080` | The API's origin |
 | `PASSEL_GOOGLE_SERVER_CLIENT_ID` | None | The Google web client's id, which turns on Google sign-in ([Signing in](#signing-in)) |
-| `PASSEL_DEV_USER` | `dev` | The user in `Authorization: Dev <user>`, when the build has no Google client id |
+| `PASSEL_DEV_USER` | `dev` | The user in `Authorization: Dev <user> <device>`, when the build has no Google client id |
+| `PASSEL_DEV_DEVICE` | `android` | The device in `Authorization: Dev <user> <device>`, so a debug build is a device of its own and can be pushed to ([Push and devices](#push-and-devices)). Empty sends `Dev <user>` alone, with no device |
 | `PASSEL_DYNAMIC_COLOR` | `true` | `false` shows the brand palette instead of the wallpaper's colours |
 | `PASSEL_ERROR_REPORTS` | `true` in a release build, `false` otherwise | Whether the app reports its unhandled errors to the API ([Error reports](#error-reports)) |
+| `PASSEL_FIREBASE_APP_ID`, `PASSEL_FIREBASE_API_KEY`, `PASSEL_FIREBASE_SENDER_ID`, `PASSEL_FIREBASE_PROJECT_ID` | None | The Firebase options, all four or none, which turn on push ([Push and devices](#push-and-devices)) |
 
 With `dotnet aspire run` going in the repository's root, which puts the API on the host's port 5080, start an emulator and run the app with the defaults:
 
@@ -41,11 +43,13 @@ dart run tool/stub_api.dart --seed 60
 flutter run
 ```
 
+`--devices 3` gives the development user three made-up devices of other clients, so the device list has something to show and sign out. The stub reads `Dev <user> <device>` as the API does, takes the debug build's push token, and logs the devices a send would push to, without sending anything to FCM.
+
 ## Signing in
 
 The app signs in with Google and then talks to Passel with Passel's own tokens, as [the contract](../../docs/api/README.md#google-sign-in) says. `lib/auth/` holds it.
 
-- **Which scheme:** a build with `PASSEL_GOOGLE_SERVER_CLIENT_ID` signs in with Google. A debug or profile build without it keeps the development scheme, `Authorization: Dev <user>`, with no sign-in page, for the emulator against `http://10.0.2.2:5080`. A release build without it shows "Not set up" and never falls back to the development scheme, which `passel.link` refuses anyway.
+- **Which scheme:** a build with `PASSEL_GOOGLE_SERVER_CLIENT_ID` signs in with Google. A debug or profile build without it keeps the development scheme, `Authorization: Dev dev android` unless told otherwise, with no sign-in page, for the emulator against `http://10.0.2.2:5080`. A release build without it shows "Not set up" and never falls back to the development scheme, which `passel.link` refuses anyway.
 - **The client id** is the web client's, the `GOOGLE_WEB_CLIENT_ID` repository variable ([0014](../../docs/decisions/0014-owner-only-steps.md)), which `PublishApk` and `BuildMobileRelease` pass as `--google-web-client-id` ([Android releases](../../docs/android-releases.md)): Google's Android sign-in calls it the server client id, and it is the ID token's audience. The Android OAuth client is matched by the package name and the signing key's SHA-1, which is the release key's, so a debug-signed build can't finish a real Google sign-in. No `google-services.json` is needed, and none goes in the repository.
 - **Sign-in:** `google_sign_in`, through Android's Credential Manager, with a new nonce for every sign-in: 16 random bytes in hex, set with `initialize` before each `authenticate`. The ID token and the nonce go to `POST /api/auth/google`.
 - **"Passel is full":** a 403 whose problem `type` is `https://passel.link/problems/full` shows the "Passel is full" page with the API's `detail`. Nothing is kept, and the person can try another Google account.
@@ -71,6 +75,21 @@ Play needs account deletion in the app ([0010](../../docs/decisions/0010-privacy
 - **A 401** has been through a refresh first. When the API refuses the refresh while a deletion is on its way, or after a doubted one, the account is gone and the deleted page shows; otherwise it is only a sign-out, since the session may have ended another way. A 401 the refresh got past leaves the session as it was and says nothing was deleted.
 - **The account's streams end** when it is deleted, so the feed's refresh may be refused before the 204 is read. That shows the deleted page at once, and the 204, even one that lands after Done, changes nothing. A 204 from an earlier session never touches a later one.
 - **Only with Google sign-in:** under the development scheme the user's id is its name, not the API's id, so the menu has no account page.
+
+## Push and devices
+
+New items reach the phone through FCM, as data-only pushes with no content ([0018](../../docs/decisions/0018-devices-and-push.md), [the contract](../../docs/api/README.md#devices-and-push)). `lib/push/` holds it, and `lib/ui/devices_screen.dart` the device list.
+
+- **The Firebase options** are four build values, the repository variables `FIREBASE_ANDROID_APP_ID`, `FIREBASE_ANDROID_API_KEY`, `FIREBASE_PROJECT_NUMBER` and `FIREBASE_PROJECT_ID` ([0014](../../docs/decisions/0014-owner-only-steps.md)), which `PublishApk` passes as `--firebase-android-app-id`, `--firebase-android-api-key`, `--firebase-project-number` and `--firebase-project-id`; `BuildMobile` and `BuildMobileRelease` take them too. `android/app/build.gradle.kts` reads them from the build's `--dart-define` values and writes them as the string resources the google-services plugin would, so Firebase starts with the process and a push can wake an app that isn't running. Neither `google-services.json` nor flutterfire's generated files are needed, and `.gitignore` keeps them out. Some but not all four fails the build.
+- **Without them** push is off: the app never starts Firebase and sends no token, and everything else works. A build whose Firebase can't start, or that FCM gives no token, such as a phone without Google Play services, runs the same way.
+- **At each session's start** the app describes its device (`PUT /api/devices/current`, with the name the user gave the phone in Android's settings, or its maker and model) and keeps the device id it is given, in secure storage beside the session. Then it sends FCM's token (`PUT /api/devices/current/push`), on every start of the app, and again each time FCM rotates it, one upload at a time and always the newest token. A 403 means the session has no device, as under `Dev <user>` with no device, so nothing more is sent. Other failures, FCM's own included, are tried again with backoff from 30 seconds to 30 minutes, and at once when the app comes back to the foreground. `PushRegistration` in `lib/push/push_registration.dart` holds the rules.
+- **At the session's end**, however it ends (signing out here, from another device, a refused refresh, or deleting the account), the stored device id is forgotten at once, and FCM's token is deleted on the phone, so the next session gets a new one. The API deletes its copy when it signs the installation out. An app that starts signed out forgets the same way a device an earlier run left, such as one whose session couldn't be stored, which the API was never told to sign out.
+- **A push in the background**, or with the app not running, goes to `lib/push/background.dart`, in an isolate of its own. A push whose `deviceId` isn't the stored one, meant for an earlier sign-in, is dropped. Otherwise it shows a notification that names only the kind ("New note"), in the "New items" channel, one per item, and opening it opens the feed, closing anything open over it. It doesn't fetch the item, as 0018 has the app do: only the main isolate holds the access token, and a refresh from the background isolate would rotate the refresh token under it, which the API takes for a stolen token and signs the installation out.
+- **A push in the foreground** shows nothing: the feed's live stream brings the item. If the stream is waiting to reconnect, it reconnects at once, unless it is waiting out a 429's `Retry-After`.
+- **The notification permission** (Android 13 and later) is never asked for at launch. Once pushes reach the phone and notifications are off, the feed shows a card, "Know when something arrives", whose Turn on asks for it; Not now hides the card for good. The device list says whether notifications are on, with a Turn on of its own; once Android has stopped asking, it points to Android's settings.
+- **The device list**, from the feed's menu, lists every device signed in to the account, most recently seen first: its name, or its kind until it has one, and when it was last seen, which lags real use by up to 15 minutes, so anything newer is "Active now". This device is marked. Any other can be signed out, after a confirmation, with `DELETE /api/devices/{id}`, where a 404, a device already gone, counts as done. This device signs out from the feed's menu.
+- **In a local run** the debug build signs in as `Dev dev android`, a device of its own that the API creates on its first request, so it registers its token and is pushed to when the web app or the extension, signed in as plain `Dev dev`, sends ([Running locally](../../docs/running-locally.md)). The API pushes only with an FCM service account key. A development device signed out from another device comes back, new and with no token, on its next request; the app sends its token again at its next start.
+- **Not checked on a phone:** a real FCM delivery needs the API's service account key, so the tests drive the background handler and the registration against fakes.
 
 ## Sending
 
@@ -105,9 +124,10 @@ A release build reports the app's unhandled errors to `POST /api/client-errors` 
 | `lib/auth/` | Google sign-in, Passel's tokens and refreshing them, and their secure storage |
 | `lib/errors/` | The error reporter and its hooks |
 | `lib/feed/` | The feed's state: resync, live events, paging, and late responses |
+| `lib/push/` | Registering for push, the background handler, the notifications and what push keeps in secure storage |
 | `lib/share/` | The text other apps share, from `MainActivity` |
 | `lib/theme/` | The theme from the tokens (`passel_tokens.g.dart` is generated: don't edit it), and spring motion |
-| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards and the send sheet |
-| `test/support/` | Fakes of the API, its auth endpoints, Google and the token store, driven step by step by the tests |
+| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards, the send sheet, the notification prompt and the device list |
+| `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM and the notifications, driven step by step by the tests |
 | `assets/fonts/` | Roboto Flex, under the SIL Open Font License |
 | `docs/screenshots/` | The feed in the brand palette and in the wallpaper's colours, light and dark |

@@ -12,6 +12,10 @@ import 'auth/google_id_tokens.dart';
 import 'auth/token_store.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
+import 'push/messaging.dart';
+import 'push/notifications.dart';
+import 'push/push_registration.dart';
+import 'push/push_store.dart';
 
 /// The API's origin, a build value: `--dart-define=PASSEL_API_URL=http://10.0.2.2:5080`. The default
 /// is the emulator's address for the host, on the API's fixed port under Aspire (5080).
@@ -23,6 +27,15 @@ const apiUrl = String.fromEnvironment(
 /// The development user, a build value: `--dart-define=PASSEL_DEV_USER=dev`. With nothing configured,
 /// every client is the same user, `dev`. Used only under [SignInMode.dev].
 const devUser = String.fromEnvironment('PASSEL_DEV_USER', defaultValue: 'dev');
+
+/// The development device, a build value: `--dart-define=PASSEL_DEV_DEVICE=android`, sent as
+/// `Authorization: Dev <user> <device>` so the debug build is a device of its own, which can set a
+/// push token and be pushed to (docs/api/README.md, "Under the development scheme"). Empty sends
+/// `Dev <user>` alone, with no device. Used only under [SignInMode.dev].
+const devDevice = String.fromEnvironment(
+  'PASSEL_DEV_DEVICE',
+  defaultValue: 'android',
+);
 
 /// The Google client id that ID tokens are issued for, a build value:
 /// `--dart-define=PASSEL_GOOGLE_SERVER_CLIENT_ID=<the web client's id>`. Google's Android sign-in calls
@@ -100,9 +113,42 @@ final sessionProvider = Provider<int?>(
   },
 );
 
+/// Whether the app knows it is signed out: false while the stored session is still being read, when
+/// [sessionProvider] is null too.
+final signedOutProvider = Provider<bool>(
+  (ref) => switch (ref.watch(authProvider)) {
+    AuthStarting() || AuthSignedIn() => false,
+    _ => true,
+  },
+);
+
 /// The randomness for reconnection jitter and backoff; tests replace it with a seeded one.
 final randomProvider = Provider<Random>((ref) => Random());
 
 final feedProvider = NotifierProvider<FeedController, FeedState>(
   FeedController.new,
+);
+
+/// FCM, when the build has the Firebase options and Firebase started: `main` puts it in place. No
+/// push otherwise, and in tests.
+final pushMessagingProvider = Provider<PushMessaging>(
+  (ref) => const NoPushMessaging(),
+);
+
+/// The app's notifications: only with push, since nothing else shows one.
+final localNotificationsProvider = Provider<LocalNotifications>(
+  (ref) => ref.watch(pushMessagingProvider).available
+      ? PlatformLocalNotifications()
+      : const NoLocalNotifications(),
+);
+
+final pushStoreProvider = Provider<PushStore>((ref) => SecurePushStore());
+
+final deviceNamesProvider = Provider<DeviceNames>(
+  (ref) => const PlatformDeviceNames(),
+);
+
+/// This installation's device and its pushes, for as long as the app runs.
+final pushProvider = NotifierProvider<PushRegistration, PushState>(
+  PushRegistration.new,
 );

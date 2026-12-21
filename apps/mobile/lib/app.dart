@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -48,13 +50,44 @@ class PasselApp extends StatelessWidget {
 
 /// The screen for where signing in stands: the feed once signed in, otherwise the sign-in page or
 /// one of its outcomes.
-class _Home extends ConsumerWidget {
+class _Home extends ConsumerStatefulWidget {
   const _Home();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends ConsumerState<_Home> {
+  late final AppLifecycleListener _lifecycle;
+  late final StreamSubscription<void> _notificationTaps;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => ref.read(pushProvider.notifier).resumed(),
+    );
+
+    // A notification names something new in the feed: a tap goes back to it from any route over it
+    _notificationTaps = ref.read(localNotificationsProvider).opened.listen((_) {
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    });
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    unawaited(_notificationTaps.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // Held from the start, so a share that starts the app waits through signing in
     ref.watch(shareInboxProvider);
+
+    // This installation's device and its pushes follow the session from the start
+    ref.watch(pushProvider);
 
     // The send sheet and any other route over the feed belong to its session: a sign-out, or a new
     // sign-in, closes them, so nothing is sent from a session that has ended

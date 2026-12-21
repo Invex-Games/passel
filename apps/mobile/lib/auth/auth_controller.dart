@@ -299,7 +299,7 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
   @override
   Future<String> authorization() async {
-    if (_mode == SignInMode.dev) return 'Dev $devUser';
+    if (_mode == SignInMode.dev) return devAuthorization(devUser, devDevice);
 
     if (_accessToken case final token? when _fresh) return 'Bearer $token';
 

@@ -941,4 +941,61 @@ void main() {
       });
     });
   });
+
+  group('a push', () {
+    test('opens a stream that is waiting to reconnect at once', () {
+      run(() {
+        api.stream.close();
+        async.flushMicrotasks();
+        expect(feed().stream, StreamStatus.reconnecting);
+        expect(api.streams, hasLength(1));
+
+        controller().refresh();
+        async.elapse(Duration.zero);
+
+        expect(api.streams, hasLength(2));
+        expect(feed().stream, StreamStatus.live);
+
+        // The backoff's timer was cancelled: no third stream while this one stays live
+        async.elapse(FeedController.defaultRetry * 4);
+        expect(api.streams, hasLength(2));
+      });
+    });
+
+    test('leaves a live stream, and a signed-out feed, alone', () {
+      run(() {
+        controller().refresh();
+        async.elapse(Duration.zero);
+        expect(api.streams, hasLength(1));
+
+        api.openFailures.add(unauthorized);
+        api.stream.close();
+        async.elapse(FeedController.maxReconnectDelay * 2);
+        expect(feed().stream, StreamStatus.signedOut);
+
+        final attempts = api.lastEventIds.length;
+        controller().refresh();
+        async.elapse(Duration.zero);
+        expect(api.lastEventIds, hasLength(attempts));
+      });
+    });
+
+    test('never cuts a 429\'s Retry-After short', () {
+      run(() {
+        api.openFailures.add(tooManyRequests(90));
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+        expect(api.lastEventIds, hasLength(2));
+
+        controller().refresh();
+        async.elapse(Duration.zero);
+        expect(api.lastEventIds, hasLength(2));
+
+        async.elapse(const Duration(seconds: 90));
+        expect(api.lastEventIds, hasLength(3));
+        expect(feed().stream, StreamStatus.live);
+      });
+    });
+  });
 }
