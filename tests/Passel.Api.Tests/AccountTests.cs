@@ -347,12 +347,22 @@ public sealed class AccountTests(ApiFixture fixture)
             yield return ex;
     }
 
-    private static Task<HttpResponseMessage> Delete(HttpClient client, string? userId) =>
-        client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/me") { Content = JsonContent.Create(new { userId }) },
-            Ct);
+    private static async Task<HttpResponseMessage> Delete(HttpClient client, string? userId)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "/api/me")
+        {
+            Content = JsonContent.Create(new { userId }),
+        };
 
-    private static Task<HttpResponseMessage> Send(HttpClient client, string fixture) =>
-        client.PostAsync("/api/items", new StringContent(Fixtures.Text(fixture), Encoding.UTF8, "application/json"), Ct);
+        return await client.SendAsync(request, Ct);
+    }
+
+    private static async Task<HttpResponseMessage> Send(HttpClient client, string fixture)
+    {
+        using var content = new StringContent(Fixtures.Text(fixture), Encoding.UTF8, "application/json");
+
+        return await client.PostAsync("/api/items", content, Ct);
+    }
 
     private static Task<HttpResponseMessage> SignIn(HttpClient client, string subject)
     {
