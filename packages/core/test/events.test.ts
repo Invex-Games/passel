@@ -141,7 +141,7 @@ describe('EventStream', () => {
     });
 
     it('stops for good on a 401', async () => {
-        const { stream, states, connections } = connect({ user: 'bad user' });
+        const { stream, states, connections } = connect({ user: 'bad!user' });
         stream.start();
         await tick(120_000);
         expect(connections()).toBe(1);

@@ -6,7 +6,8 @@
 // `Dev dev`; HOST sets another address, such as 0.0.0.0 to reach it from a phone. PASSEL_STUB_CORS=1 adds CORS
 // headers, for opening a client's page outside its own origin. It pings every 20 s like the real API, and starts
 // with a few sample items for the user `dev`, and three sample devices: as on the real API, the development sign-in
-// is none of them, so it can sign them out but no device is marked as this one. It prints each client error report it takes, and takes at most 10 a
+// is none of them, so it can sign them out but no device is marked as this one. As on the API, `Dev <user> <device>`
+// signs in as that device, made on its first request. It prints each client error report it takes, and takes at most 10 a
 // minute, answering 429 after that as the real API does.
 //
 // It has the API's rate limits: 60 sends a minute per user, 10 Google sign-ins and 30 refreshes a minute. To see a

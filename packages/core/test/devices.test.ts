@@ -148,6 +148,55 @@ describe('FakePassel devices', () => {
         expect(fake.devices('dev').map((d) => d.name)).toEqual(['Old laptop']);
     });
 
+    it('signs `Dev <user> <device>` in as a stable device of that user, which plain `Dev <user>` lists but is not', async () => {
+        let time = Date.parse('2026-12-21T09:00:00.000Z');
+        const fake = new FakePassel({ now: () => time });
+        const client = (credentials: string) =>
+            new ApiClient({
+                baseUrl: origin,
+                credentials: { authorization: () => Promise.resolve(credentials), refreshAfter: () => Promise.resolve(null) },
+                fetch: fake.fetch,
+                retryDelays: [],
+            });
+        const phone = client('Dev dev android');
+        const browser = client('Dev dev');
+
+        const described = await phone.describeDevice({ name: 'Pixel 8', kind: 'android' });
+        expect(described).toMatchObject({ name: 'Pixel 8', current: true });
+        time += 60_000;
+        // The same user and device is the same device on every request, and each request is a sighting.
+        expect(await phone.listDevices()).toEqual([{ ...described, lastSeenAt: '2026-12-21T09:01:00.000Z' }]);
+        // The scheme's name is case-insensitive, as the API's.
+        expect((await client('dev dev android').listDevices()).map((d) => d.id)).toEqual([described.id]);
+
+        // Plain `Dev dev` lists it, as not its own, and still has no device to describe.
+        expect((await browser.listDevices()).map((d) => [d.id, d.current])).toEqual([[described.id, false]]);
+        expect(((await browser.describeDevice({ name: 'Chrome', kind: 'web' }).catch((e: unknown) => e)) as ApiError).status).toBe(403);
+        // Another user's device of the same name is another device.
+        expect(await client('Dev alice android').listDevices()).toMatchObject([{ current: true, name: null }]);
+
+        // Signed out from another device, it ends its stream, and its next request makes it again, unnamed.
+        const stream = new EventStream({ api: phone, onEvent: () => {} });
+        stream.start();
+        await settle();
+        expect(fake.openStreams('dev')).toBe(1);
+        await browser.signOutDevice(described.id);
+        expect(fake.openStreams('dev')).toBe(0);
+        stream.stop();
+        const again = await phone.listDevices();
+        expect(again).toMatchObject([{ current: true, name: null }]);
+        expect(again[0]!.id).not.toBe(described.id);
+    });
+
+    it.each(['Dev dev android extra', 'Dev dev  android', 'Dev dev bad!', 'Dev dev ' + 'x'.repeat(65), 'Dev '])(
+        'refuses the development header %j, as the API does',
+        async (header) => {
+            const fake = new FakePassel();
+            const response = await fake.fetch(`${origin}/api/devices`, { headers: { Authorization: header } });
+            expect(response.status).toBe(401);
+        },
+    );
+
     it('validates a description as the API does', async () => {
         const { fake, signIn } = google();
         await signIn();

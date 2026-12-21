@@ -1,4 +1,4 @@
-// An in-memory Passel API that follows docs/api: the development sign-in and Google sign-in's tokens, the feed with keyset paging, sends and
+// An in-memory Passel API that follows docs/api: the development sign-in (with or without a device) and Google sign-in's tokens, the feed with keyset paging, sends and
 // deletes, the event stream, the client error reports, deleting and exporting the account, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
@@ -104,7 +104,11 @@ interface OpenStream {
 }
 
 const encoder = new TextEncoder();
-const devUserPattern = /^Dev ([A-Za-z0-9._-]{1,64})$/;
+/**
+ * The development scheme, as the API reads it: `Dev <user>`, or `Dev <user> <device>` with one space and a device
+ * name under the same rules. The scheme's name is case-insensitive (RFC 9110); the names are not.
+ */
+const devPattern = /^[Dd][Ee][Vv] ([A-Za-z0-9._-]{1,64})(?: ([A-Za-z0-9._-]{1,64}))?$/;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 function newId(): string {
@@ -205,6 +209,8 @@ export class FakePassel {
     }
 
     readonly #installations = new Set<Installation>();
+    /** The development devices, by user and device name: the one each `Dev <user> <device>` signs in as. */
+    readonly #devInstallations = new Map<string, Installation>();
     readonly #accessTokens = new Map<string, AccessToken>();
     readonly #googleUsers = new Map<string, string>();
 
@@ -349,9 +355,13 @@ export class FakePassel {
         if (url.pathname === '/api/auth/sign-out' && request.method === 'POST') return this.#signOut(request);
 
         const header = request.headers.get('Authorization') ?? '';
-        let name: string | undefined = devUserPattern.exec(header)?.[1];
+        const dev = devPattern.exec(header);
+        let name: string | undefined = dev?.[1];
         let accessToken: string | undefined;
         let installation: Installation | undefined;
+        if (dev?.[2] !== undefined) installation = this.#devInstallation(dev[1]!, dev[2]);
+        // Anything else after `Dev ` breaks the rules, and is refused rather than read as Bearer.
+        else if (name === undefined && /^dev /i.test(header)) return new Response(null, { status: 401 });
         if (name === undefined && header.startsWith('Bearer ')) {
             accessToken = header.slice('Bearer '.length);
             const token = this.#accessTokens.get(accessToken);
@@ -505,6 +515,22 @@ export class FakePassel {
             // Answered below.
         }
         return problem(400, 'The request body could not be read.');
+    }
+
+    /**
+     * The installation `Dev <user> <device>` signs in as: created on its first request, and the same one after, until
+     * it is signed out, when the next request creates it again, with no name or push token. Every request is a sighting.
+     */
+    #devInstallation(user: string, device: string): Installation {
+        const key = `${user} ${device}`;
+        let installation = this.#devInstallations.get(key);
+        if (!installation || installation.revoked) {
+            installation = this.#newInstallation(user);
+            this.#devInstallations.set(key, installation);
+        } else {
+            installation.lastSeenAt = new Date(this.#now()).toISOString();
+        }
+        return installation;
     }
 
     #newInstallation(user: string, signedInAt = new Date(this.#now()).toISOString()): Installation {

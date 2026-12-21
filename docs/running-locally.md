@@ -97,7 +97,7 @@ The web app's account screen, and the extension's (its **Account** button, in th
 - **Sign out** on another device asks first, then sends `DELETE /api/devices/{id}`: its tokens stop working and its live feed ends at once. On this device it is the usual sign-out.
 - **Each device names itself** after each Google sign-in, with `PUT /api/devices/current`: the browser and the system, such as `Chrome on Windows`, and `web` or `extension`. A device signed in before clients did so names itself when it next shows the list. The web clients set no push token: push goes to the Android app only.
 - **The list doesn't update live,** since the event stream carries no device events: it loads when shown, after each sign-out, and on **Refresh**. "Last seen" is the last sign-in or refresh, so up to 15 minutes behind.
-- **Under the development scheme** there is no device of one's own, so nothing is marked and nothing names itself. The stub API starts the user `dev` with three sample devices to sign out.
+- **Under the development scheme** the web clients send plain `Dev dev`, which has no device of its own, so nothing is marked and nothing names itself. `Dev <user> <device>` signs in as a device, on the stub API as on the API, and that device shows in the list. The stub API starts the user `dev` with three sample devices to sign out.
 
 ## Without Aspire
 
