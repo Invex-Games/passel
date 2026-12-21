@@ -31,8 +31,8 @@ public sealed class EventHub(ILogger<EventHub> logger)
 
     /// <summary>
     ///     Opens a queue for one stream of <paramref name="userId" />'s events, from the installation with
-    ///     <paramref name="sessionId" />, or null for the development scheme, which has none. Dispose it when the stream
-    ///     ends.
+    ///     <paramref name="sessionId" />, or null for the development scheme without a device, which has none. Dispose
+    ///     it when the stream ends.
     /// </summary>
     public Subscription Subscribe(Guid userId, Guid? sessionId = null)
     {
@@ -81,8 +81,8 @@ public sealed class EventHub(ILogger<EventHub> logger)
     }
 
     /// <summary>
-    ///     Ends the open streams of one installation of <paramref name="userId" />, which was signed out from another
-    ///     device, at once, as <see cref="Close" /> does.
+    ///     Ends the open streams of one installation of <paramref name="userId" />, which was signed out, by itself,
+    ///     from another device or by a reused refresh token, at once, as <see cref="Close" /> does.
     /// </summary>
     public void Close(Guid userId, Guid sessionId)
     {
@@ -90,7 +90,7 @@ public sealed class EventHub(ILogger<EventHub> logger)
             subscription.Close();
     }
 
-    /// <summary>The installations with an open stream in this process, with their users; none of the development scheme's.</summary>
+    /// <summary>The installations with an open stream in this process, with their users; none of the development scheme's without a device.</summary>
     public (Guid UserId, Guid SessionId)[] SubscribedSessions()
     {
         lock (_lock)
@@ -140,7 +140,7 @@ public sealed class EventHub(ILogger<EventHub> logger)
     {
         public Guid UserId { get; } = userId;
 
-        /// <summary>The installation the stream was opened from, or null under the development scheme.</summary>
+        /// <summary>The installation the stream was opened from, or null under the development scheme without a device.</summary>
         public Guid? SessionId { get; } = sessionId;
 
         private readonly CancellationTokenSource _closed = new();

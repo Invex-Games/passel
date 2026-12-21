@@ -501,7 +501,8 @@ paths:
       description: |
         Every device of the caller that is still signed in, most recently seen first, the
         caller's own marked `current`. A device is an installation: each sign-in is one. Under
-        the development scheme, which signs in no installation, the list is empty.
+        the development scheme without a device (`Dev <user>`), which signs in no installation,
+        none of them is `current`.
       responses:
         '200':
           description: The devices.
@@ -519,7 +520,7 @@ paths:
       description: |
         Sets the name and kind of the caller's own device, as the device list shows them. Clients
         call it after signing in, and again when the name changes; until then both are `null`.
-        Saying the same again changes nothing. The development scheme gets 403: it has no device.
+        Saying the same again changes nothing. The development scheme without a device gets 403.
       requestBody:
         required: true
         content:
@@ -554,7 +555,7 @@ paths:
         that had it, of any account, such as the same phone signed in to another account. The
         token is never returned and never logged. New items of the account are then pushed to
         this device, unless it sent them ([Devices and push](README.md#devices-and-push)). The
-        development scheme gets 403: it has no device.
+        development scheme without a device gets 403.
       requestBody:
         required: true
         content:
@@ -675,8 +676,8 @@ components:
         or `POST /api/auth/refresh`. It lasts 15 minutes (`expiresIn`); refresh it before then, or
         on a 401. The token is opaque to clients. It is refused from the next request on once its
         installation signs out, is signed out by a reused refresh token, or is signed out from
-        another device. An event stream already open ends at once when the device is signed out
-        from another device, and otherwise only when the token expires.
+        another device. An event stream already open ends at once in each of those cases, on every
+        instance of the API, and otherwise when the token expires.
     dev:
       type: apiKey
       in: header
@@ -684,9 +685,18 @@ components:
       description: |
         **Development only.** `Authorization: Dev <user>`, where `<user>` is a development user
         name of 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, for example
-        `Authorization: Dev dev`. The user is created on its first request. The API accepts this
-        scheme only when its environment is Development, and answers 401 to it anywhere else,
-        where clients use `bearer`.
+        `Authorization: Dev dev`. The user is created on its first request. Without a device the
+        request signs in no installation, so it has no device of its own.
+
+        `Authorization: Dev <user> <device>`, with one space and a device name under the same
+        rules, for example `Authorization: Dev dev android`, signs the request in as that device:
+        an installation of the user, created on its first request, the same one for the same user
+        and device every time. It can describe itself, set a push token, and is pushed to when
+        another device sends. Signed out from another device, its next request creates it again,
+        with no name or push token.
+
+        The API accepts this scheme, with a device or without, only when its environment is
+        Development, and answers 401 to it anywhere else, where clients use `bearer`.
   parameters:
     ItemId:
       name: id
@@ -747,8 +757,9 @@ components:
             $ref: '#/components/schemas/Problem'
     NoDevice:
       description: |
-        The development scheme signs in no installation, so it has no device of its own to
-        describe or to push to. Sign in with Google.
+        The development scheme without a device signs in no installation, so it has no device
+        of its own to describe or to push to. Sign in with Google, or in Development send
+        `Authorization: Dev <user> <device>`.
       content:
         application/problem+json:
           schema:

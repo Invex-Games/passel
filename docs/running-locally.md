@@ -28,7 +28,7 @@ dotnet aspire run
 | Resource | Address | What it is |
 |-|-|-|
 | `postgres` | assigned by Aspire | PostgreSQL 18. Its data volume keeps the feed across runs; each checkout gets its own |
-| `api` | `http://localhost:5080` | The API, in Development, so it accepts `Authorization: Dev <user>`. Its `https` endpoint gets a port from Aspire |
+| `api` | `http://localhost:5080` | The API, in Development, so it accepts `Authorization: Dev <user>`, and `Dev <user> <device>` to sign in as a device. Its `https` endpoint gets a port from Aspire |
 | `web` | `http://localhost:5173` | The web app's Vite dev server. It proxies `/api` to the API, so the browser sees one origin, as in production |
 | `extension` | port 3000 | The extension's `wxt dev`. It writes `apps/extension/.output/chrome-mv3-dev` and reloads it as the code changes |
 
@@ -60,6 +60,8 @@ flutter run
 ```
 
 The debug build calls the API at `http://10.0.2.2:5080`: `10.0.2.2` is the emulator's address for the host machine. `--dart-define=PASSEL_DYNAMIC_COLOR=false` shows the brand palette instead of the wallpaper's colours. [The app's README](https://github.com/Invex-Games/passel/blob/main/apps/mobile/README.md) has the other build values.
+
+**Push in a local run.** The development sign-in has no device unless it names one: `Authorization: Dev <user> <device>`, for example `Dev dev android`, signs in as that device, created on its first request ([the API contract](api/README.md#under-the-development-scheme)). A debug build that sends it can register its FCM token, and is pushed to when the web app or the extension, signed in as plain `Dev dev`, sends. The API sends pushes only when it has an FCM service account key (`Push:Fcm:ServiceAccountKey`); without one, the token is kept and nothing is pushed.
 
 ## Signing in with Google
 

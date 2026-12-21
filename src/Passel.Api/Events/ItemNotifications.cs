@@ -14,7 +14,8 @@ namespace Passel.Api.Events;
 ///     <see cref="Guid.Empty" /> as the item, so that every API instance ends that user's open streams. A build that
 ///     doesn't know a type ignores it. A build that doesn't know <c>s</c> ignores it too.
 ///     <para />
-///     <see cref="SignedOut" /> is sent by the statement that signs a device out from another device (decision 0018),
+///     <see cref="SignedOut" /> is sent by the statement that deletes an installation (decision 0018): a device signed
+///     out from another device, by its own sign-out, or by presenting a refresh token that was already rotated or expired,
 ///     with <see cref="Guid.Empty" /> as the item and the device's session id as <see cref="SessionId" />, so that every
 ///     API instance ends that device's open streams.
 /// </remarks>

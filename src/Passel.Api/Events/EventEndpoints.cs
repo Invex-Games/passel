@@ -41,7 +41,8 @@ public static class EventEndpoints
         // An account deleted after this request was authenticated, but before the stream subscribed, would never hear
         // that it was: its deletion ends only the streams already open. Looking again now, after subscribing, closes
         // that gap, since a deletion committed from here on reaches this subscription
-        // The same for a device signed out from another one (decision 0018): that ends only the streams already open
+        // The same for a device signed out, by itself, from another device or by a reused refresh token: that ends only
+        // the streams already open
         if (await users.Find(subscription.UserId, context.RequestAborted) is null ||
             (subscription.SessionId is { } sessionId &&
              !await installations.IsActive(sessionId, subscription.UserId, context.RequestAborted)))
@@ -52,7 +53,7 @@ public static class EventEndpoints
         }
 
         // A stream ends when the access token that opened it expires, and the client reconnects with a fresh one.
-        // The development scheme's streams have no token, so they don't
+        // The development scheme's streams have no token, so they don't, with a device or without
         using var expired = new CancellationTokenSource();
 
         await using var expiry = context.User.AccessTokenExpiresAt() is { } expiresAt
@@ -105,7 +106,7 @@ public static class EventEndpoints
         catch (OperationCanceledException) when (ended.IsCancellationRequested)
         {
             // The client left, the server is stopping, the stream fell behind, its account was deleted, its device
-            // was signed out from another one, or its access token expired
+            // was signed out, or its access token expired
         }
     }
 

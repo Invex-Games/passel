@@ -8,16 +8,23 @@ using Passel.Api.Users;
 namespace Passel.Api.Auth;
 
 /// <summary>
-///     The development sign-in, <c>Authorization: Dev &lt;user&gt;</c>. It accepts requests only when the
-///     environment is Development; anywhere else every request fails and gets 401. The scheme is registered in every
-///     environment so that the 401 comes from it, rather than from having no scheme at all.
+///     The development sign-in, <c>Authorization: Dev &lt;user&gt;</c> or <c>Dev &lt;user&gt; &lt;device&gt;</c>. It
+///     accepts requests only when the environment is Development; anywhere else every request fails and gets 401. The
+///     scheme is registered in every environment so that the 401 comes from it, rather than from having no scheme at
+///     all.
 /// </summary>
+/// <remarks>
+///     With a device, the request is signed in as that device's installation, which is created on first use, so a
+///     debug build can describe itself, set a push token and be pushed to. Without one it has no installation, and
+///     so no device of its own.
+/// </remarks>
 public sealed partial class DevAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory loggerFactory,
     UrlEncoder encoder,
     IHostEnvironment environment,
-    UserAccounts users)
+    UserAccounts users,
+    Installations installations)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, loggerFactory, encoder)
 {
     public const string SchemeName = "Dev";
@@ -40,11 +47,13 @@ public sealed partial class DevAuthenticationHandler(
             !value.StartsWith(SchemeName + " ", StringComparison.OrdinalIgnoreCase))
             return AuthenticateResult.NoResult();
 
-        var name = value[(SchemeName.Length + 1)..];
+        // The user, and optionally one space and a device
+        var parts = value[(SchemeName.Length + 1)..].Split(' ');
 
-        if (!UserName().IsMatch(name))
-            return AuthenticateResult.Fail("The development user name breaks the rules");
+        if (parts.Length > 2 || !parts.All(UserName().IsMatch))
+            return AuthenticateResult.Fail("The development user or device name breaks the rules");
 
+        var name = parts[0];
         var user = await users.FindOrCreateDevUser(name, Context.RequestAborted);
 
         var identity = new ClaimsIdentity([
@@ -52,6 +61,14 @@ public sealed partial class DevAuthenticationHandler(
                 new(ClaimTypes.Name, name),
             ],
             SchemeName);
+
+        if (parts.Length == 2)
+        {
+            if (await installations.EnsureDevInstallation(user.Id, parts[1], Context.RequestAborted) is not { } sessionId)
+                return AuthenticateResult.Fail("The development user's account was deleted");
+
+            identity.AddClaim(new(AuthSetup.SessionIdClaim, sessionId.ToString("N")));
+        }
 
         return AuthenticateResult.Success(new(new(identity), SchemeName));
     }
@@ -75,8 +92,8 @@ public static class ClaimsPrincipalExtensions
         Guid.Parse(principal.FindFirstValue(DevAuthenticationHandler.UserIdClaim)!);
 
     /// <summary>
-    ///     The session id of the caller's installation, or null for the development scheme, which signs in no
-    ///     installation.
+    ///     The session id of the caller's installation, or null for the development scheme without a device, which
+    ///     signs in no installation.
     /// </summary>
     public static Guid? SessionId(this ClaimsPrincipal principal) =>
         principal.FindFirstValue(AuthSetup.SessionIdClaim) is { } value ? Guid.ParseExact(value, "N") : null;

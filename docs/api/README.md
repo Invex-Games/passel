@@ -100,9 +100,9 @@ Passel has room for a fixed number of accounts, 100 unless the owner sets anothe
 - **A refresh whose response is lost** leaves the client holding a refresh token the server has already rotated. Sending it again signs the installation out, so the user signs in again. That is the price of reuse detection.
 - **A 401 from refresh** means the installation is signed out (expired, reused, signed out, or its account gone). The client clears its tokens and shows the sign-in page.
 
-**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens are refused from the next request on. An event stream it already has open isn't closed; it ends when its access token expires, within 15 minutes. Another device of the account can sign it out too, and that ends its streams at once ([Signing a device out](#signing-a-device-out)). It answers **204** for any refresh token, known, rotated or not, so a client can sign out without checking anything first; only a body that isn't JSON gets a 400 or 415.
+**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens are refused from the next request on. Its open event streams end at once, on every instance of the API. Another device of the account can sign it out too, to the same effect ([Signing a device out](#signing-a-device-out)), and so does a reused refresh token. It answers **204** for any refresh token, known, rotated or not, so a client can sign out without checking anything first; only a body that isn't JSON gets a 400 or 415.
 
-**Event streams** end when the access token that opened them expires: the server closes the stream, and the client reconnects with a fresh token as after any other close. A stream opened with the development scheme has no token and doesn't end on its own.
+**Event streams** end when the access token that opened them expires: the server closes the stream, and the client reconnects with a fresh token as after any other close. They end sooner, at once, when their installation is signed out: by its own sign-out, by a reused refresh token, or from another device. A stream opened with the development scheme has no token and doesn't end on its own, though one of a development device ends when that device is signed out.
 
 ### The development scheme
 
@@ -116,6 +116,7 @@ Authorization: Dev dev
 - **Only development builds send it.** The web app's and the extension's production builds always sign in with Google.
 - **Every client takes the name from its development configuration, and defaults to `dev`.** With nothing configured, all three clients are the same user, so a note sent from one appears on the others.
 - **A name that breaks the rules** gets 401.
+- **A device, optionally:** `Authorization: Dev <user> <device>`, with one space and a device name under the same rules, signs in as that device ([Under the development scheme](#under-the-development-scheme)), for example `Dev dev android` for a debug Android build that tests push.
 
 ## Conventions
 
@@ -240,7 +241,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 
 - **The body names the account,** by the `id` that `GET /api/me` gives. A body that names another account, or no account, deletes nothing and gets a **400** whose `errors` has `userId`. That guards against a request meant for another account, such as one sent with a token kept from before the user switched accounts. Clients also ask the user to confirm before they send it.
 - **Everything goes:** the user, every item, and every installation with its refresh token and push token. Only the backups keep a copy, for up to 90 days ([0009](../decisions/0009-backups.md)). A send or a sign-in that was already under way when the account was deleted can't leave anything behind either: the database refuses what it would write, and the request gets **401**.
-- **Every token stops working at once,** on every device, from the next request on: access tokens get **401**, and refreshing gets **401**. Unlike [signing out](#google-sign-in), deletion also ends the account's open [event streams](#live-events) at once, on every instance of the API. There is no `item-deleted` for each item: the stream ends, and reconnecting gets 401.
+- **Every token stops working at once,** on every device, from the next request on: access tokens get **401**, and refreshing gets **401**. Deletion also ends every open [event stream](#live-events) of the account at once, on every instance of the API, as [signing out](#google-sign-in) ends one installation's. There is no `item-deleted` for each item: the stream ends, and reconnecting gets 401.
 - **Retrying.** A retry after a lost response gets 401, since the account and its tokens are gone. A client that was deleting treats that 401 as done, clears its tokens and shows the sign-in page.
 - **The place frees up.** The [signup cap](#the-signup-cap) counts the accounts that exist, so another account can be created once this answers. Signing in again with the same Google account creates a new, empty account, with a new `id`, if Passel has room for it.
 - **Under the development scheme** the next request with the same name creates a new, empty user, as a first request always does.
@@ -317,7 +318,9 @@ When an item is sent, every other signed-in device of the account with a token g
 
 ### Under the development scheme
 
-The development scheme signs in no installation, so it has no device: the list is empty, and `PUT /api/devices/current`, `PUT` and `DELETE /api/devices/current/push` get **403**. A debug build that tests push signs in with Google.
+`Authorization: Dev <user>` signs in no installation, so it has no device: the list shows the user's development devices, none of them `current`, and `PUT /api/devices/current`, `PUT` and `DELETE /api/devices/current/push` get **403**.
+
+`Authorization: Dev <user> <device>`, for example `Dev dev android`, signs in as that device: an installation of the user, created on its first request, and the same one for the same user and device on every later request. So a debug build can describe itself, register its FCM token, and be pushed to when another client sends, such as the web app signed in as `Dev dev`. It has no refresh token; its expiry and "last seen" are renewed as it is used. Signed out from another device, its streams end, and its next request creates it again, with no name or push token. This is a development-only detail: production devices are still made only by signing in with Google.
 
 ## Ordering and paging
 

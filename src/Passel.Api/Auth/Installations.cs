@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Npgsql;
 using NpgsqlTypes;
 using Passel.Api.Database;
+using Passel.Api.Events;
 using Weasel.Postgresql;
 using Weasel.Postgresql.Tables;
 
@@ -143,8 +144,12 @@ public sealed partial class Installations(
                 return new(reader.GetGuid(0), reader.GetGuid(1), token);
         }
 
-        // Not the current token, or expired: either way this installation is done
-        await using var delete = dataSource.CreateCommand($"delete from {Table} where id = $1 returning expires_at <= $2");
+        // Not the current token, or expired: either way this installation is done, and its open event streams end
+        await using var delete = dataSource.CreateCommand(
+            $"""
+             with gone as (delete from {Table} where id = $1 returning user_id, session_id, expires_at <= $2 as expired)
+             select gone.expired, {NotifySignedOut} from gone
+             """);
         AddParameters(delete.Parameters, id, now);
 
         switch (await delete.ExecuteScalarAsync(cancellationToken))
@@ -162,16 +167,63 @@ public sealed partial class Installations(
         return null;
     }
 
-    /// <summary>Deletes the installation the refresh token names, whether or not it is the current one.</summary>
+    /// <summary>
+    ///     Deletes the installation the refresh token names, whether or not it is the current one, and ends its open
+    ///     event streams.
+    /// </summary>
     public async Task Revoke(string? refreshToken, CancellationToken cancellationToken)
     {
         if (!TryParse(refreshToken, out var id, out _))
             return;
 
-        await using var delete = dataSource.CreateCommand($"delete from {Table} where id = $1");
+        await using var delete = dataSource.CreateCommand(
+            $"with gone as (delete from {Table} where id = $1 returning user_id, session_id) select {NotifySignedOut} from gone");
         AddParameters(delete.Parameters, id);
         await delete.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    /// <summary>
+    ///     The session id of the development sign-in's installation for <paramref name="device" /> of the user
+    ///     (<c>Authorization: Dev &lt;user&gt; &lt;device&gt;</c>, Development only), creating it on first use, or again
+    ///     after it was signed out. Null when the user no longer exists.
+    /// </summary>
+    /// <remarks>
+    ///     Both its ids are derived from the user and the device, so the same device is always the same installation,
+    ///     and needs no schema of its own. It has no refresh token: its hash is random, and nobody holds the secret.
+    ///     Its expiry and last use are renewed at most once a minute, so most requests write nothing.
+    /// </remarks>
+    public async Task<Guid?> EnsureDevInstallation(Guid userId, string device, CancellationToken cancellationToken)
+    {
+        var id = DevId("installation", userId, device);
+        var sessionId = DevId("session", userId, device);
+        var now = time.GetUtcNow();
+
+        await using var command = dataSource.CreateCommand(
+            $"""
+             insert into {Table} (id, session_id, user_id, token_hash, created_at, last_used_at, expires_at)
+             values ($1, $2, $3, $4, $5, $5, $6)
+             on conflict (id) do update set last_used_at = excluded.last_used_at, expires_at = excluded.expires_at
+             where {Table}.last_used_at < $7 or {Table}.expires_at <= $5
+             """);
+
+        AddParameters(command.Parameters, id, sessionId, userId, RandomNumberGenerator.GetBytes(SecretBytes), now,
+            now + lifetime, now - TimeSpan.FromMinutes(1));
+
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            return null;
+        }
+
+        return sessionId;
+    }
+
+    /// <summary>A Guid derived from the user and the development device, one for each of an installation's two ids.</summary>
+    private static Guid DevId(string purpose, Guid userId, string device) =>
+        new(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"passel-dev-{purpose}:{userId:N}:{device}"))[..16]);
 
     /// <summary>Whether the installation with this session id still exists, for this user, and hasn't expired.</summary>
     public async Task<bool> IsActive(Guid sessionId, Guid userId, CancellationToken cancellationToken)
@@ -183,6 +235,16 @@ public sealed partial class Installations(
 
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
+
+    /// <summary>
+    ///     The <c>pg_notify</c> that tells every API instance an installation was deleted, so that each ends that
+    ///     installation's open event streams (<see cref="ItemNotification.SignedOut" />), for a <c>select</c> from a
+    ///     <c>gone</c> that returned its <c>user_id</c> and <c>session_id</c>. In the deleting statement itself, so it
+    ///     goes only when a row did, and only once that is committed.
+    /// </summary>
+    private static readonly string NotifySignedOut =
+        $"pg_notify('{ItemNotification.Channel}', json_build_object('t', '{ItemNotification.SignedOut}', 'u', gone.user_id, " +
+        $"'i', '{Guid.Empty}'::uuid, 's', gone.session_id)::text)";
 
     /// <summary>Reads a refresh token into its installation id and the SHA-256 of its secret.</summary>
     internal static bool TryParse(string? refreshToken, out Guid installationId, out byte[] secretHash)
