@@ -5,7 +5,8 @@
 // PORT sets the port (5080 by default). It listens on the loopback address only, since anyone can sign in as
 // `Dev dev`; HOST sets another address, such as 0.0.0.0 to reach it from a phone. PASSEL_STUB_CORS=1 adds CORS
 // headers, for opening a client's page outside its own origin. It pings every 20 s like the real API, and starts
-// with a few sample items for the user `dev`. It prints each client error report it takes, and takes at most 10 a
+// with a few sample items for the user `dev`, and three sample devices: as on the real API, the development sign-in
+// is none of them, so it can sign them out but no device is marked as this one. It prints each client error report it takes, and takes at most 10 a
 // minute, answering 429 after that as the real API does.
 //
 // It has the API's rate limits: 60 sends a minute per user, 10 Google sign-ins and 30 refreshes a minute. To see a
@@ -37,6 +38,11 @@ fake.onClientError = (report) => console.error('Client error report:', report);
 fake.store('dev', { kind: 'link', url: 'https://github.com/Invex-Games/passel', title: 'Passel on GitHub' });
 fake.store('dev', { kind: 'note', text: 'Sent from the stub API.\nNotes keep their line breaks.' });
 fake.store('dev', { kind: 'link', url: 'https://example.com/article?id=42', title: null });
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+fake.addDevice('dev', { name: 'Pixel 8', kind: 'android', push: true, signedInAt: ago(60 * 24 * 9), lastSeenAt: ago(4) });
+fake.addDevice('dev', { name: 'Chrome on Windows', kind: 'extension', signedInAt: ago(60 * 24 * 30), lastSeenAt: ago(60 * 26) });
+fake.addDevice('dev', { signedInAt: ago(60 * 24 * 40), lastSeenAt: ago(60 * 24 * 12) });
 
 const server = createServer(async (req, res) => {
     const controller = new AbortController();
@@ -73,5 +79,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
-    console.log(`Passel stub API on http://localhost:${port}/api (user "dev" has sample items)`);
+    console.log(`Passel stub API on http://localhost:${port}/api (user "dev" has sample items and devices)`);
 });

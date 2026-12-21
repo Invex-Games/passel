@@ -2,14 +2,17 @@
     import {
         ApiClient,
         AuthSession,
+        browserDescription,
         defaultDevUser,
+        describeThisDevice,
         FeedStore,
+        loadDevices,
         signInOutcome,
         webLock,
         webStorageTokens,
         type SessionState,
     } from '@passel/core';
-    import { AccountDeletedScreen, AccountScreen, FeedScreen, LegalLinks, SignInScreen } from '@passel/ui/components';
+    import { AccountDeletedScreen, AccountScreen, DeviceList, FeedScreen, LegalLinks, SignInScreen } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
     import { deleteAccount, downloadExport } from '../lib/account.ts';
@@ -53,6 +56,9 @@
         }
         return feed;
     }
+
+    // What this browser calls itself in the device list. The development scheme has no device to describe.
+    const description = session ? browserDescription('web') : null;
 
     async function removeAccount(id: string): Promise<void> {
         const { api, store } = feedFor(id);
@@ -98,7 +104,11 @@
         const signIn = async (idToken: string, nonce: string) => {
             error = null;
             const outcome = await signInOutcome(session!, idToken, nonce);
-            if (outcome.kind === 'signed-in') return;
+            if (outcome.kind === 'signed-in') {
+                // Each sign-in is a new device, which names itself for the device list, best effort.
+                void describeThisDevice(new ApiClient({ credentials: session! }), description!);
+                return;
+            }
             if (outcome.kind === 'full') full = true;
             else error = outcome.message;
             // A new attempt needs a new nonce.
@@ -144,7 +154,16 @@
                 ondelete={() => removeAccount(current.user.id)}
                 onsignout={session ? signOut : undefined}
                 footer={legal}
-            />
+            >
+                {#snippet devices()}
+                    {@const api = feedFor(current.user.id).api}
+                    <DeviceList
+                        load={() => loadDevices(api, description)}
+                        onsignoutdevice={(device) => api.signOutDevice(device.id)}
+                        onsignout={session ? signOut : undefined}
+                    />
+                {/snippet}
+            </AccountScreen>
         {/if}
     {/key}
 {:else if current.status === 'signed-out'}

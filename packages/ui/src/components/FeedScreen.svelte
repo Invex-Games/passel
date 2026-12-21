@@ -53,8 +53,11 @@
     });
 
     onMount(() => {
-        store.start();
-        return () => store.stop();
+        // The store it started, kept: by the time the screen goes, as after a sign-out, the prop's expression may no
+        // longer be one the page can work out.
+        const started = store;
+        started.start();
+        return () => started.stop();
     });
 
     async function loadOlder(): Promise<void> {

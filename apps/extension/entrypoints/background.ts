@@ -2,6 +2,7 @@
 // It sends from the context menu and the keyboard command, runs Google's sign-in for the popup (which closes when
 // Google's window opens), and reports its own unhandled errors.
 
+import { browserDescription, describeThisDevice } from '@passel/core';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { createApiClient, createSession, workerRefreshWait } from '../src/api.ts';
@@ -42,6 +43,8 @@ export default defineBackground(() => {
             const outcome = await signInWithGoogle({ identity: browser.identity, session, clientId: googleExtensionClientId });
             if (outcome.kind === 'full' || outcome.kind === 'failed') await browser.storage.session.set({ [outcomeKey]: outcome });
             respond(outcome);
+            // Each sign-in is a new device, which names itself for the device list, best effort.
+            if (outcome.kind === 'signed-in') await describeThisDevice(api, browserDescription('extension'));
         })().catch(report);
         return true;
     });

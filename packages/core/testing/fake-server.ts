@@ -1,9 +1,9 @@
 // An in-memory Passel API that follows docs/api: the development sign-in and Google sign-in's tokens, the feed with keyset paging, sends and
-// deletes, the event stream, the client error reports, deleting and exporting the account, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, the event stream, the client error reports, deleting and exporting the account, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
 import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
-import type { Item } from '../src/types.ts';
+import type { Device, DeviceKind, Item } from '../src/types.ts';
 
 /**
  * Answers a request instead of the fake, or `undefined` to let the fake answer it. It may wait first, or call `next`
@@ -38,6 +38,14 @@ export interface FakePasselOptions {
 /** An installation: one Google sign-in on one device. */
 interface Installation {
     readonly user: string;
+    /** The public id the device list gives it, as the API's session id: never part of a token. */
+    readonly id: string;
+    name: string | null;
+    kind: DeviceKind | null;
+    readonly signedInAt: string;
+    /** The last sign-in or refresh. */
+    lastSeenAt: string;
+    pushToken: string | null;
     /** The refresh token that works now. */
     refreshToken: string;
     /** The ones it replaced: presenting one again revokes the installation. */
@@ -49,6 +57,21 @@ interface AccessToken {
     readonly installation: Installation;
     readonly expiresAt: number;
 }
+
+/** A device to add with `addDevice`, as if it had signed in elsewhere. */
+export interface NewDevice {
+    readonly name?: string | null;
+    readonly kind?: DeviceKind | null;
+    /** When it signed in; now by default. */
+    readonly signedInAt?: string;
+    /** When it was last seen; when it signed in by default. */
+    readonly lastSeenAt?: string;
+    /** Whether it has a push token. */
+    readonly push?: boolean;
+}
+
+const deviceKinds: readonly string[] = ['android', 'web', 'extension'];
+const pushTokenPattern = /^[A-Za-z0-9\-_:.]{1,4096}$/;
 
 /** An item to store: an item's own properties, with the id and time made up when left out. */
 export type NewItem = DistributiveOmit<Item, 'id' | 'createdAt'> & { readonly id?: string; readonly createdAt?: string };
@@ -74,6 +97,8 @@ interface OpenStream {
     readonly user: string;
     /** The access token that opened it, which ends it when it expires; none under the development scheme. */
     readonly accessToken?: string;
+    /** The installation it was opened by, whose remote sign-out ends it at once; none under the development scheme. */
+    readonly installation?: Installation;
     readonly controller: ReadableStreamDefaultController<Uint8Array>;
     ping: ReturnType<typeof setTimeout> | undefined;
 }
@@ -285,6 +310,25 @@ export class FakePassel {
         return [...this.#installations].filter((i) => !i.revoked && (user === undefined || i.user === user)).length;
     }
 
+    /**
+     * Signs a device in to a user's account, as a Google sign-in on another device would, and answers its id. Its
+     * tokens are no one's, so it only shows in the device list, until something signs it out.
+     */
+    addDevice(user: string, device: NewDevice = {}): string {
+        const signedInAt = device.signedInAt ?? new Date(this.#now()).toISOString();
+        const installation = this.#newInstallation(user, signedInAt);
+        installation.name = device.name ?? null;
+        installation.kind = device.kind ?? null;
+        installation.lastSeenAt = device.lastSeenAt ?? signedInAt;
+        installation.pushToken = device.push ? `fake-push-${newId()}` : null;
+        return installation.id;
+    }
+
+    /** A user's devices, as `GET /api/devices` lists them to a caller that is none of them. */
+    devices(user: string): Device[] {
+        return this.#deviceList(user, undefined);
+    }
+
     /** How many streams are open, for a user or for everyone. */
     openStreams(user?: string): number {
         return [...this.#streams].filter((stream) => user === undefined || stream.user === user).length;
@@ -307,10 +351,14 @@ export class FakePassel {
         const header = request.headers.get('Authorization') ?? '';
         let name: string | undefined = devUserPattern.exec(header)?.[1];
         let accessToken: string | undefined;
+        let installation: Installation | undefined;
         if (name === undefined && header.startsWith('Bearer ')) {
             accessToken = header.slice('Bearer '.length);
             const token = this.#accessTokens.get(accessToken);
-            if (token && !token.installation.revoked && this.#now() < token.expiresAt) name = token.installation.user;
+            if (token && !token.installation.revoked && this.#now() < token.expiresAt) {
+                installation = token.installation;
+                name = installation.user;
+            }
         }
         if (name === undefined) return new Response(null, { status: 401 });
         const user = this.#user(name);
@@ -322,7 +370,13 @@ export class FakePassel {
         if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
         if (path === '/api/items' && request.method === 'POST')
             return this.#limit(this.#sendWindow, this.#options.sendsPerMinute, 'sends', false, user.name) ?? this.#send(user, request);
-        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken);
+        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken, installation);
+        if (path === '/api/devices' && request.method === 'GET') return json(200, { devices: this.#deviceList(user.name, installation) });
+        if (path === '/api/devices/current' && request.method === 'PUT') return this.#describe(user, installation, request);
+        if (path === '/api/devices/current/push' && (request.method === 'PUT' || request.method === 'DELETE'))
+            return this.#pushToken(installation, request);
+        const device = /^\/api\/devices\/([^/]+)$/.exec(path);
+        if (device && device[1] !== 'current' && request.method === 'DELETE') return this.#signOutDevice(user, decodeURIComponent(device[1]!));
 
         const match = /^\/api\/items\/([^/]+)$/.exec(path);
         if (match) {
@@ -369,6 +423,105 @@ export class FakePassel {
         for (const [token, access] of this.#accessTokens) if (access.installation.user === user.name) this.#accessTokens.delete(token);
         this.closeStreams(user.name);
         return new Response(null, { status: 204 });
+    }
+
+    #deviceList(user: string, caller: Installation | undefined): Device[] {
+        return [...this.#installations]
+            .filter((i) => !i.revoked && i.user === user)
+            .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
+            .map((i) => this.#device(i, caller));
+    }
+
+    #device(installation: Installation, caller: Installation | undefined): Device {
+        const { id, name, kind, signedInAt, lastSeenAt } = installation;
+        return { id, name, kind, signedInAt, lastSeenAt, current: installation === caller, push: installation.pushToken !== null };
+    }
+
+    /** The development scheme's 403: it has no device. */
+    #noDevice(): Response {
+        return json(403, {
+            type: 'https://tools.ietf.org/html/rfc9110#section-15.5.4',
+            title: 'Forbidden',
+            status: 403,
+            detail: 'The development sign-in has no device. Sign in with Google.',
+        });
+    }
+
+    /** As the API: 403 under the development scheme, 415, 413, 400 for a body it can't read, then the field rules. */
+    async #describe(user: UserRecord, installation: Installation | undefined, request: Request): Promise<Response> {
+        if (!installation) return this.#noDevice();
+        const body = await this.#smallJsonBody(request);
+        if (body instanceof Response) return body;
+        const errors: Record<string, string[]> = {};
+        const name = typeof body.name === 'string' ? body.name.trim() : null;
+        if (name === null || name.length < 1 || name.length > 64 || /[\u0000-\u001f\u007f-\u009f]/.test(name))
+            errors.name = ['The name must be 1 to 64 characters with no control characters.'];
+        if (typeof body.kind !== 'string' || !deviceKinds.includes(body.kind)) errors.kind = ['The kind must be android, web or extension.'];
+        if (Object.keys(errors).length > 0) return problem(400, 'One or more validation errors occurred.', errors);
+        installation.name = name;
+        installation.kind = body.kind as DeviceKind;
+        return json(200, this.#device(installation, installation));
+    }
+
+    async #pushToken(installation: Installation | undefined, request: Request): Promise<Response> {
+        if (!installation) return this.#noDevice();
+        if (request.method === 'DELETE') {
+            installation.pushToken = null;
+            return new Response(null, { status: 204 });
+        }
+        const body = await this.#smallJsonBody(request);
+        if (body instanceof Response) return body;
+        if (typeof body.token !== 'string' || !pushTokenPattern.test(body.token))
+            return problem(400, 'One or more validation errors occurred.', { token: ['The token is not a valid FCM registration token.'] });
+        // One token, one device: any other device that had it loses it.
+        for (const other of this.#installations) if (other.pushToken === body.token) other.pushToken = null;
+        installation.pushToken = body.token;
+        return new Response(null, { status: 204 });
+    }
+
+    /** Signs the device out and ends its open streams at once; another account's, or one already gone, is a 404. */
+    #signOutDevice(user: UserRecord, id: string): Response {
+        const installation = [...this.#installations].find((i) => !i.revoked && i.user === user.name && i.id === id);
+        if (!installation) return problem(404, 'Not Found');
+        this.#revoke(installation);
+        for (const stream of [...this.#streams]) {
+            if (stream.installation !== installation) continue;
+            this.#close(stream);
+            stream.controller.close();
+        }
+        return new Response(null, { status: 204 });
+    }
+
+    /** A JSON object of at most 16 KB, as the API reads one: 415, 413, then 400. */
+    async #smallJsonBody(request: Request): Promise<Record<string, unknown> | Response> {
+        if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
+            return problem(415, 'Unsupported Media Type');
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (bytes.length > 16 * 1024) return problem(413, 'Content Too Large');
+        try {
+            const body: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+            if (typeof body === 'object' && body !== null && !Array.isArray(body)) return body as Record<string, unknown>;
+        } catch {
+            // Answered below.
+        }
+        return problem(400, 'The request body could not be read.');
+    }
+
+    #newInstallation(user: string, signedInAt = new Date(this.#now()).toISOString()): Installation {
+        const installation: Installation = {
+            user,
+            id: newId(),
+            refreshToken: `rt-${newId()}`,
+            rotated: new Set(),
+            revoked: false,
+            name: null,
+            kind: null,
+            signedInAt,
+            lastSeenAt: signedInAt,
+            pushToken: null,
+        };
+        this.#installations.add(installation);
+        return installation;
     }
 
     #export(user: UserRecord): Response {
@@ -581,9 +734,7 @@ export class FakePassel {
         const record = this.#user(name);
         record.displayName = this.#googleUsers.get(name)!;
 
-        const installation: Installation = { user: name, refreshToken: `rt-${newId()}`, rotated: new Set(), revoked: false };
-        this.#installations.add(installation);
-        return this.#issue(installation);
+        return this.#issue(this.#newInstallation(name));
     }
 
     async #refresh(request: Request): Promise<Response> {
@@ -604,6 +755,7 @@ export class FakePassel {
             if (installation.refreshToken === refreshToken) {
                 installation.rotated.add(refreshToken);
                 installation.refreshToken = `rt-${newId()}`;
+                installation.lastSeenAt = new Date(this.#now()).toISOString();
                 return this.#issue(installation);
             }
         }
@@ -624,15 +776,22 @@ export class FakePassel {
 
     #revoke(installation: Installation): void {
         installation.revoked = true;
+        installation.pushToken = null;
         this.#installations.delete(installation);
         for (const [token, access] of this.#accessTokens) if (access.installation === installation) this.#accessTokens.delete(token);
     }
 
-    #events(user: UserRecord, signal: AbortSignal, accessToken?: string): Response {
+    #events(user: UserRecord, signal: AbortSignal, accessToken?: string, installation?: Installation): Response {
         let open: OpenStream | undefined;
         const body = new ReadableStream<Uint8Array>({
             start: (controller) => {
-                open = { user: user.name, controller, ping: undefined, ...(accessToken !== undefined && { accessToken }) };
+                open = {
+                    user: user.name,
+                    controller,
+                    ping: undefined,
+                    ...(accessToken !== undefined && { accessToken }),
+                    ...(installation !== undefined && { installation }),
+                };
                 this.#streams.add(open);
                 const retry = this.#options.retryMs ?? 3000;
                 controller.enqueue(encoder.encode(`retry: ${retry}\nevent: resync\ndata: {}\n\n`));
@@ -709,7 +868,7 @@ function withCors(response: Response): Response {
     const headers = new Headers(response.headers);
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
-    headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     headers.set('Access-Control-Expose-Headers', 'Content-Disposition, Retry-After');
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

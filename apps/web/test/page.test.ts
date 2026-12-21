@@ -65,6 +65,16 @@ describe('the page', () => {
         expect(document.body.textContent).toContain('Pick up milk');
     });
 
+    it('lists the development user’s devices on the account screen, but never describes one', async () => {
+        fake.addDevice('dev', { name: 'Pixel 8', kind: 'android' });
+        await render();
+        button('Account').click();
+        await settle();
+        expect(document.body.querySelector('li')?.textContent).toContain('Pixel 8');
+        expect(document.body.textContent).not.toContain('This device');
+        expect(fake.requests).not.toContain('PUT /api/devices/current');
+    });
+
     it('keeps a note being written while the account screen is open', async () => {
         await render();
         const field = document.querySelector('textarea')!;

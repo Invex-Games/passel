@@ -108,6 +108,62 @@ export function isBlank(text: string): boolean {
     return text.trim().length === 0;
 }
 
+/** Which client a device is. */
+export type DeviceKind = 'android' | 'web' | 'extension';
+
+const deviceKinds: readonly string[] = ['android', 'web', 'extension'] satisfies DeviceKind[];
+
+/** One of the user's devices: one sign-in of one client, as `GET /api/devices` lists it. */
+export interface Device {
+    /** The public id to sign it out by: its session's, never its installation's. */
+    readonly id: string;
+    /** What the device calls itself, or `null` until it says. */
+    readonly name: string | null;
+    /** Which client it is, or `null` until it says, or when it is a kind this client doesn't know. */
+    readonly kind: DeviceKind | null;
+    readonly signedInAt: string;
+    /** When it last signed in or refreshed its tokens: up to 15 minutes behind real use. */
+    readonly lastSeenAt: string;
+    /** Whether this is the caller's own device. */
+    readonly current: boolean;
+    /** Whether new items are pushed to it. */
+    readonly push: boolean;
+}
+
+/** What a device says about itself, with `PUT /api/devices/current`. */
+export interface DeviceDescription {
+    /** 1 to 64 characters, with no control characters. */
+    readonly name: string;
+    readonly kind: DeviceKind;
+}
+
+const isTimestamp = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+
+/**
+ * Reads one device, or `undefined` for one that isn't a device at all. Unlike an item of an unknown kind, a device
+ * with an unknown `kind` or name is kept, with `null` there, so that it can still be seen and signed out.
+ */
+export function parseDevice(value: unknown): Device | undefined {
+    if (!isRecord(value)) return undefined;
+    const { id, name, kind, signedInAt, lastSeenAt, current, push } = value;
+    if (typeof id !== 'string' || id === '' || !isTimestamp(signedInAt) || !isTimestamp(lastSeenAt)) return undefined;
+    return {
+        id,
+        name: typeof name === 'string' && name.trim() !== '' ? name : null,
+        kind: typeof kind === 'string' && deviceKinds.includes(kind) ? (kind as DeviceKind) : null,
+        signedInAt,
+        lastSeenAt,
+        current: current === true,
+        push: push === true,
+    };
+}
+
+/** Reads the device list, in the API's order (most recently seen first), skipping entries that aren't devices. */
+export function parseDeviceList(value: unknown): Device[] {
+    if (!isRecord(value) || !Array.isArray(value.devices)) throw new TypeError('The response is not a list of devices');
+    return value.devices.map(parseDevice).filter((device): device is Device => device !== undefined);
+}
+
 /** Passel's tokens, as `POST /api/auth/google` and `POST /api/auth/refresh` answer them. */
 export interface Tokens {
     readonly accessToken: string;
