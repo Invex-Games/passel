@@ -266,18 +266,25 @@ final class PushRegistration extends Notifier<PushState> {
       if (epoch != _epoch) return;
 
       _failures = 0;
-      state = state.copyWith(registered: true);
-
-      final answered = await _store.promptAnswered().catchError(
-        (Object _) => false,
-      );
-      if (epoch == _epoch) state = state.copyWith(promptAnswered: answered);
+      await _registered(epoch);
     } on Object catch (e) {
       if (epoch != _epoch) return;
       // A 401 means signed out, which ends the session; anything else is tried again
       if (e is ApiException && e.isUnauthorized) return;
       _retryLater(epoch, e is ApiException ? e.retryAfter : null);
     }
+  }
+
+  /// The API has this session's token: push reaches the phone, and the feed's prompt shows unless
+  /// the user answered it in an earlier run.
+  Future<void> _registered(int epoch) async {
+    if (state.registered) return;
+    state = state.copyWith(registered: true);
+
+    final answered = await _store.promptAnswered().catchError(
+      (Object _) => false,
+    );
+    if (epoch == _epoch) state = state.copyWith(promptAnswered: answered);
   }
 
   /// Sends the newest token, after any upload already under way.
@@ -295,9 +302,7 @@ final class PushRegistration extends Notifier<PushState> {
   Future<void> _sendRotated(int epoch) async {
     try {
       await _upload(epoch);
-      if (epoch == _epoch && _sentToken != null) {
-        state = state.copyWith(registered: true);
-      }
+      if (epoch == _epoch && _sentToken != null) await _registered(epoch);
     } on Object catch (e) {
       if (epoch != _epoch) return;
       if (e is ApiException && (e.isUnauthorized || e.status == 403)) return;

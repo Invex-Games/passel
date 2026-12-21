@@ -187,6 +187,22 @@ void main() {
       });
     });
 
+    test('a first token that FCM gives later registers, with the prompt', () {
+      run(() {
+        messaging.nextToken = null;
+        signIn();
+        answerDescribe();
+        expect(api.pushTokenRequests, isEmpty);
+
+        messaging.rotations.add('token-2');
+        async.elapse(Duration.zero);
+        answerToken();
+
+        expect(push().registered, isTrue);
+        expect(push().showPrompt, isTrue);
+      });
+    });
+
     test('a failure to get the token from FCM is tried again', () {
       run(() {
         messaging.tokenError = StateError('SERVICE_NOT_AVAILABLE');
