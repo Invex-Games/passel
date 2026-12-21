@@ -95,8 +95,8 @@ void main() {
         await start(mode: SignInMode.dev);
 
         expect(state(), isA<AuthSignedIn>());
-        expect(await auth().authorization(), 'Dev dev');
-        expect(await auth().renew('Dev dev'), isNull);
+        expect(await auth().authorization(), 'Dev dev android');
+        expect(await auth().renew('Dev dev android'), isNull);
         expect(auth().canSignOut, isFalse);
       },
     );

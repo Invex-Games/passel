@@ -28,6 +28,15 @@ const apiUrl = String.fromEnvironment(
 /// every client is the same user, `dev`. Used only under [SignInMode.dev].
 const devUser = String.fromEnvironment('PASSEL_DEV_USER', defaultValue: 'dev');
 
+/// The development device, a build value: `--dart-define=PASSEL_DEV_DEVICE=android`, sent as
+/// `Authorization: Dev <user> <device>` so the debug build is a device of its own, which can set a
+/// push token and be pushed to (docs/api/README.md, "Under the development scheme"). Empty sends
+/// `Dev <user>` alone, with no device. Used only under [SignInMode.dev].
+const devDevice = String.fromEnvironment(
+  'PASSEL_DEV_DEVICE',
+  defaultValue: 'android',
+);
+
 /// The Google client id that ID tokens are issued for, a build value:
 /// `--dart-define=PASSEL_GOOGLE_SERVER_CLIENT_ID=<the web client's id>`. Google's Android sign-in calls
 /// it the server client id; it is the `GOOGLE_WEB_CLIENT_ID` repository variable (decision 0014).
