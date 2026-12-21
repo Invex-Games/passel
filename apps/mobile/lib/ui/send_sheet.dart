@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api_exception.dart';
 import '../api/outgoing.dart';
+import '../api/retry_after.dart';
 import '../providers.dart';
 import '../theme/motion.dart';
 import '../theme/passel_tokens.g.dart';
@@ -35,7 +36,9 @@ Future<bool> showSendSheet(
 }
 
 /// Writes and sends a note, or a link when the text is one URL ([Outgoing.fromText]). A failed send
-/// isn't retried: the sheet keeps the text and says what went wrong, and the user sends it again.
+/// isn't retried: the sheet keeps the text and says what went wrong, and the user sends it again. A
+/// send refused with 429 says how long to wait, from its `Retry-After`; it wasn't stored, so
+/// sending it again can't make a duplicate.
 class SendSheet extends ConsumerStatefulWidget {
   const SendSheet({super.key, this.initialText = '', this.initialSubject});
 
@@ -103,9 +106,18 @@ class _SendSheetState extends ConsumerState<SendSheet> {
       if (mounted) {
         setState(() {
           _sending = false;
-          _error = e.status == null
-              ? 'Not sent: Passel could not be reached. Try again.'
-              : 'Not sent: ${e.message}';
+          _error = switch (e) {
+            ApiException(status: null) =>
+              'Not sent: Passel could not be reached. Try again.',
+            // Refreshing the sign-in was refused, so the send never went
+            ApiException(isRateLimited: true, unsent: true) =>
+              'Not sent: too many requests from this network. Try again in '
+                  '${describeWait(e.retryAfter ?? minRetryAfter)}.',
+            ApiException(isRateLimited: true) =>
+              'Not sent: that is more than 60 sends in a minute. Try again in '
+                  '${describeWait(e.retryAfter ?? minRetryAfter)}.',
+            _ => 'Not sent: ${e.message}',
+          };
         });
       }
     }

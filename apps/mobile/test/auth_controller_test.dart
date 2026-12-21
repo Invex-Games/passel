@@ -231,6 +231,33 @@ void main() {
       },
     );
 
+    test('a sign-in refused with 429 says how long to wait', () async {
+      await start();
+
+      final signingIn = auth().signIn();
+      await settle();
+      api.signIns.single.fail(tooManyRequests(42));
+      await signingIn;
+
+      expect(
+        state(),
+        isA<AuthSignedOut>().having(
+          (s) => s.message,
+          'message',
+          'Too many sign-ins from this network. Try again in 42 seconds.',
+        ),
+      );
+      expect(store.written, isEmpty);
+
+      // The page is ready for another try
+      final again = auth().signIn();
+      await settle();
+      expect(api.signIns, hasLength(2));
+      api.signIns.last.succeed(tokens(1));
+      await again;
+      expect(state(), isA<AuthSignedIn>());
+    });
+
     test('a 403 of another type is not "Passel is full"', () async {
       await start();
 
@@ -429,6 +456,115 @@ void main() {
       await expectLater(authorization, throwsA(isA<ApiException>()));
       expect(state(), isA<AuthSignedIn>());
       expect(store.session, isNotNull);
+    });
+
+    test(
+      'a refresh refused with 429 keeps the session and the refresh token',
+      () async {
+        await start(stored: stored);
+
+        final authorization = auth().authorization();
+        await settle();
+        api.refreshes.single.fail(tooManyRequests(20));
+
+        await expectLater(
+          authorization,
+          throwsA(
+            isA<ApiException>()
+                .having((e) => e.isRateLimited, 'isRateLimited', isTrue)
+                .having(
+                  (e) => e.retryAfter,
+                  'retryAfter',
+                  const Duration(seconds: 20),
+                ),
+          ),
+        );
+        expect(state(), isA<AuthSignedIn>());
+        expect(store.session?.refreshToken, 'refresh-0');
+      },
+    );
+
+    test('after a 429, nothing is sent until Retry-After has passed, '
+        'then the same refresh token is sent once for every caller', () async {
+      await start(stored: stored);
+
+      final first = auth().authorization();
+      await settle();
+      api.refreshes.single.fail(tooManyRequests(20));
+      await expectLater(first, throwsA(isA<ApiException>()));
+
+      // Five seconds on, callers are refused at once with the wait that is left
+      clock.now = const Duration(seconds: 5);
+      await expectLater(
+        auth().authorization(),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.isRateLimited, 'isRateLimited', isTrue)
+              .having(
+                (e) => e.retryAfter,
+                'retryAfter',
+                const Duration(seconds: 15),
+              ),
+        ),
+      );
+      expect(api.refreshes, hasLength(1));
+
+      // Past the wait, callers at once share one refresh, with the token that was kept
+      clock.now = const Duration(seconds: 20);
+      final second = auth().authorization();
+      final third = auth().authorization();
+      await settle();
+
+      expect(api.refreshes, hasLength(2));
+      expect(api.refreshes.last.argument, 'refresh-0');
+      api.refreshes.last.succeed(tokens(1));
+
+      expect(await Future.wait([second, third]), [
+        'Bearer access-1',
+        'Bearer access-1',
+      ]);
+      expect(state(), isA<AuthSignedIn>());
+    });
+
+    test('a 401 after a 429 still signs out', () async {
+      await start(stored: stored);
+
+      final first = auth().authorization();
+      await settle();
+      api.refreshes.single.fail(tooManyRequests(1));
+      await expectLater(first, throwsA(isA<ApiException>()));
+
+      clock.now = const Duration(seconds: 1);
+      final second = auth().authorization();
+      await settle();
+      api.refreshes.last.fail(refusedRefresh());
+
+      await expectLater(second, throwsA(isA<ApiException>()));
+      expect(state(), isA<AuthSignedOut>());
+    });
+
+    test('signing out and in again is not held back by a 429', () async {
+      await start(stored: stored);
+
+      final first = auth().authorization();
+      await settle();
+      api.refreshes.single.fail(tooManyRequests(60));
+      await expectLater(first, throwsA(isA<ApiException>()));
+
+      await auth().signOut();
+      final signingIn = auth().signIn();
+      await settle();
+      api.signIns.single.succeed(
+        tokens(1, expiresIn: const Duration(seconds: 30)),
+      );
+      await signingIn;
+
+      // The access token is nearly spent, so the next request refreshes at once
+      final authorization = auth().authorization();
+      await settle();
+      expect(api.refreshes, hasLength(2));
+      api.refreshes.last.succeed(tokens(2));
+      expect(await authorization, 'Bearer access-2');
     });
   });
 

@@ -129,7 +129,11 @@ final class HttpAuthApi implements AuthApi {
     });
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException.fromResponse(response.statusCode, response.body);
+      throw ApiException.fromResponse(
+        response.statusCode,
+        response.body,
+        headers: response.headers,
+      );
     }
   }
 
@@ -145,7 +149,11 @@ final class HttpAuthApi implements AuthApi {
 
   static PasselTokens _tokens(http.Response response) {
     if (response.statusCode != 200) {
-      throw ApiException.fromResponse(response.statusCode, response.body);
+      throw ApiException.fromResponse(
+        response.statusCode,
+        response.body,
+        headers: response.headers,
+      );
     }
 
     try {

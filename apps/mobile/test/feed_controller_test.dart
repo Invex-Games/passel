@@ -10,6 +10,7 @@ import 'package:passel/feed/feed_controller.dart';
 import 'package:passel/feed/feed_state.dart';
 import 'package:passel/providers.dart';
 
+import 'support/fake_auth.dart' show tooManyRequests;
 import 'support/fake_passel_api.dart';
 
 /// The feed's state against a fake of the contract, following docs/api/README.md's "Live events"
@@ -181,6 +182,27 @@ void main() {
             'y',
             'b',
           ], reason: 'x was held before the second resync');
+        });
+      },
+    );
+
+    test(
+      'a first page refused with 429 is fetched again after its Retry-After',
+      () {
+        run(() {
+          api.stream.resync();
+          async.flushMicrotasks();
+          api.pendingLists.single.fail(tooManyRequests(20));
+          async.flushMicrotasks();
+
+          async.elapse(const Duration(milliseconds: 19999));
+          expect(api.listRequests, hasLength(1));
+          async.elapse(const Duration(milliseconds: 1));
+          expect(api.listRequests, hasLength(2));
+          expect(feed().stream, StreamStatus.live);
+
+          answerFirstPage([note('a')]);
+          expect(ids(), ['a']);
         });
       },
     );
@@ -488,6 +510,38 @@ void main() {
   });
 
   group('sending', () {
+    test('a send refused with 429 throws with the wait, and is never sent again on its own', () {
+      run(() {
+        resyncWith([note('a')]);
+
+        final sent = controller().send(const OutgoingNote('Pick up milk'));
+        Object? error;
+        sent.catchError((Object e) {
+          error = e;
+          return note('x');
+        });
+        async.flushMicrotasks();
+        api.sendRequests.single.fail(tooManyRequests(12));
+        async.flushMicrotasks();
+
+        expect(
+          error,
+          isA<ApiException>()
+              .having((e) => e.isRateLimited, 'isRateLimited', isTrue)
+              .having(
+                (e) => e.retryAfter,
+                'retryAfter',
+                const Duration(seconds: 12),
+              ),
+        );
+
+        async.elapse(const Duration(minutes: 5));
+        expect(api.sendRequests, hasLength(1));
+        expect(ids(), ['a']);
+        expect(feed().stream, StreamStatus.live);
+      });
+    });
+
     test("the response puts the item on top, and its item-created event doesn't add it twice", () {
       run(() {
         resyncWith([note('a')]);
@@ -586,6 +640,59 @@ void main() {
   });
 
   group('reconnecting', () {
+    test('a 429 waits its Retry-After, past the 60-second cap, '
+        'and is not a sign-out', () {
+      run(() {
+        api.openFailures.add(tooManyRequests(90));
+        api.stream.close();
+        async.flushMicrotasks();
+
+        // The first attempt, after the 3 seconds, is refused
+        async.elapse(FeedController.defaultRetry);
+        expect(api.lastEventIds, hasLength(2));
+        expect(feed().stream, StreamStatus.reconnecting);
+
+        // 90 seconds, not the 6 the backoff would wait
+        async.elapse(
+          const Duration(seconds: 90) - const Duration(milliseconds: 1),
+        );
+        expect(api.lastEventIds, hasLength(2));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.lastEventIds, hasLength(3));
+        expect(feed().stream, StreamStatus.live);
+      });
+    });
+
+    test('a 429 with jitter waits at least its Retry-After', () {
+      run(jitter: 0.999, () {
+        api.openFailures.add(tooManyRequests(90));
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(const Duration(milliseconds: 4500));
+        expect(api.lastEventIds, hasLength(2));
+
+        async.elapse(const Duration(seconds: 134));
+        expect(api.lastEventIds, hasLength(2));
+        async.elapse(const Duration(seconds: 1));
+        expect(api.lastEventIds, hasLength(3));
+      });
+    });
+
+    test('a Retry-After shorter than the backoff leaves the backoff', () {
+      run(() {
+        api.openFailures.add(tooManyRequests(1));
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+        expect(api.lastEventIds, hasLength(2));
+
+        async.elapse(const Duration(milliseconds: 5999));
+        expect(api.lastEventIds, hasLength(2));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(api.lastEventIds, hasLength(3));
+      });
+    });
+
     test("waits the server's retry: delay after a stream ends", () {
       run(() {
         api.stream.retry(5000);
