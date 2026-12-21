@@ -147,7 +147,11 @@ final class PushRegistration extends Notifier<PushState> {
     final bool enabled;
 
     try {
-      enabled = await _notifications.requestPermission();
+      // A permission granted earlier is answered true at once, though the app's notifications may
+      // be off in Android's settings: what counts is whether they are on now
+      enabled =
+          await _notifications.requestPermission() &&
+          await _notifications.enabled();
     } on Object {
       return false;
     }
@@ -179,7 +183,9 @@ final class PushRegistration extends Notifier<PushState> {
     _failures = 0;
     state = const PushState();
 
-    _syncStore();
+    // A session that starts from none keeps the stored id, this installation's from an earlier run,
+    // so a push still shows while this run's registration waits for the API
+    if (session == null || hadSession) _syncStore();
     if (hadSession && _messaging.available) {
       _forgotten = _messaging.deleteToken().catchError((Object _) {});
     }
@@ -187,7 +193,7 @@ final class PushRegistration extends Notifier<PushState> {
   }
 
   /// Writes the current device id to the store: null between sessions, so the background isolate
-  /// drops a late push for an ended one.
+  /// drops a late push for an ended one, then the id the API answers.
   void _syncStore() {
     _storeQueue = _storeQueue
         .then(

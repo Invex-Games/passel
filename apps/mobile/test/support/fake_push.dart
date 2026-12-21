@@ -51,6 +51,9 @@ final class FakeNotifications implements LocalNotifications {
 
   bool allowed;
 
+  /// The app's notifications switched off in Android's settings, which the permission doesn't show.
+  bool switchedOff = false;
+
   /// What the user answers when asked.
   bool grant;
 
@@ -61,7 +64,7 @@ final class FakeNotifications implements LocalNotifications {
   Future<void> show(ItemCreatedPush push) async => shown.add(push);
 
   @override
-  Future<bool> enabled() async => allowed;
+  Future<bool> enabled() async => allowed && !switchedOff;
 
   @override
   Future<bool> requestPermission() async {

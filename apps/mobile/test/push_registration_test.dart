@@ -116,6 +116,20 @@ void main() {
       });
     });
 
+    test('keeps the id stored by an earlier run while the API answers', () {
+      run(() {
+        store.device = thisDevice;
+        signIn();
+
+        expect(store.device, thisDevice);
+
+        api.describeRequests.last.fail(serverError);
+        async.elapse(Duration.zero);
+
+        expect(store.device, thisDevice);
+      });
+    });
+
     test('names the device by its model when Android gives no name', () {
       run(() {
         signIn();
@@ -366,6 +380,28 @@ void main() {
         expect(push().notificationsEnabled, isFalse);
         expect(push().showPrompt, isFalse);
         expect(store.answered, isTrue);
+      });
+    });
+
+    test('granted but switched off in Android\'s settings is off', () {
+      run(() {
+        notifications
+          ..allowed = true
+          ..switchedOff = true;
+        signIn();
+        answerDescribe();
+        answerToken();
+        expect(push().notificationsEnabled, isFalse);
+
+        late bool enabled;
+        container
+            .read(pushProvider.notifier)
+            .requestNotifications()
+            .then((value) => enabled = value);
+        async.elapse(Duration.zero);
+
+        expect(enabled, isFalse);
+        expect(push().notificationsEnabled, isFalse);
       });
     });
 
