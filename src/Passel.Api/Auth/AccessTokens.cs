@@ -30,10 +30,19 @@ public sealed class AccessTokens(SymmetricSecurityKey key, TimeSpan lifetime, Ti
 
     public TimeSpan Lifetime => lifetime;
 
-    /// <summary>A new access token for the user with this public id, from this installation.</summary>
+    /// <summary>
+    ///     A new access token for the user with this public id, from this installation. It lives at least
+    ///     <see cref="Lifetime" />, and less than a second more: <c>exp</c> is in whole seconds, so the expiry is rounded
+    ///     up to the next one, never down, and the <c>expiresIn</c> a client is given never outlasts the token.
+    /// </summary>
     public string Issue(string publicUserId, Guid sessionId)
     {
         var now = time.GetUtcNow().UtcDateTime;
+        var expires = now + lifetime;
+        var past = expires.Ticks % TimeSpan.TicksPerSecond;
+
+        if (past != 0)
+            expires = expires.AddTicks(TimeSpan.TicksPerSecond - past);
 
         return Handler.CreateToken(new SecurityTokenDescriptor
         {
@@ -45,7 +54,7 @@ public sealed class AccessTokens(SymmetricSecurityKey key, TimeSpan lifetime, Ti
             ]),
             IssuedAt = now,
             NotBefore = now,
-            Expires = now + lifetime,
+            Expires = expires,
             SigningCredentials = new(key, Algorithm),
         });
     }
