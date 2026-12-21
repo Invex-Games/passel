@@ -49,8 +49,11 @@ abstract interface class TokenStore {
 }
 
 /// The platform's secure storage: on Android, values encrypted with a key in the Android Keystore.
-/// The app is left out of Android's backups (`android:allowBackup="false"`), since a restored copy
-/// couldn't be decrypted and would hold a refresh token another device had used.
+/// The app is left out of Android's backups (`android:allowBackup="false"`), and the store's files out
+/// of device-to-device transfer too, which that flag doesn't stop on Android 12 and later
+/// (`res/xml/data_extraction_rules.xml`): a copy couldn't be decrypted without this device's Keystore
+/// key, and would hold a refresh token another device had used. A store that can't be read anyway
+/// signs the user out.
 final class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage])
     : _storage = storage ?? const FlutterSecureStorage();
