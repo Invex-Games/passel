@@ -162,7 +162,11 @@ final class HttpPasselApi implements PasselApi {
             e is http.ClientException ? ApiException.network(e.message) : e,
             s,
           ),
-          onDone: controller.close,
+          // The close waits for onCancel, which has nothing to cancel once the body has ended
+          onDone: () {
+            subscription = null;
+            controller.close();
+          },
         );
       },
       onPause: () => subscription?.pause(),
