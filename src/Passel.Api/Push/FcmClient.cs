@@ -69,16 +69,36 @@ public sealed partial class FcmClient : IDisposable
     public FcmClient(string configuredKey, Uri endpoint, HttpClient http, bool allowHttp, TimeProvider time,
         ILogger<FcmClient> logger)
     {
-        (_key, _rsa) = ServiceAccountKey.Parse(configuredKey);
-        _tokenUri = new(_key.TokenUri ?? "https://oauth2.googleapis.com/token");
-        _sendUri = new(endpoint, $"v1/projects/{Uri.EscapeDataString(_key.ProjectId!)}/messages:send");
+        (_key, _rsa, _tokenUri, _sendUri) = Load(configuredKey, endpoint, allowHttp);
         _http = http;
         _time = time;
         _logger = logger;
+    }
 
-        if (!allowHttp && (_tokenUri.Scheme != Uri.UriSchemeHttps || _sendUri.Scheme != Uri.UriSchemeHttps))
+    /// <summary>
+    ///     Throws <see cref="InvalidOperationException" />, with a message that names the setting and never quotes the
+    ///     key, when the key can't be read or FCM can't be reached safely with it. Checked at startup, before the
+    ///     client is made.
+    /// </summary>
+    public static void Check(string configuredKey, Uri endpoint, bool allowHttp) =>
+        Load(configuredKey, endpoint, allowHttp).PrivateKey.Dispose();
+
+    private static (ServiceAccountKey Key, RSA PrivateKey, Uri TokenUri, Uri SendUri) Load(string configuredKey,
+        Uri endpoint, bool allowHttp)
+    {
+        var (key, rsa) = ServiceAccountKey.Parse(configuredKey);
+        var tokenUri = new Uri(key.TokenUri ?? "https://oauth2.googleapis.com/token");
+        var sendUri = new Uri(endpoint, $"v1/projects/{Uri.EscapeDataString(key.ProjectId!)}/messages:send");
+
+        if (!allowHttp && (tokenUri.Scheme != Uri.UriSchemeHttps || sendUri.Scheme != Uri.UriSchemeHttps))
+        {
+            rsa.Dispose();
+
             throw new InvalidOperationException(
                 $"{FcmOptions.SectionName}: FCM and the key's token_uri must be https outside Development");
+        }
+
+        return (key, rsa, tokenUri, sendUri);
     }
 
     /// <summary>The Firebase project the key belongs to.</summary>
@@ -140,11 +160,11 @@ public sealed partial class FcmClient : IDisposable
             var error = await FcmError.Read(response, cancellationToken);
             var status = (int)response.StatusCode;
 
-            // The token is gone (UNREGISTERED, 404), belongs to another Firebase project (SENDER_ID_MISMATCH, 403), or
-            // isn't a token at all: an INVALID_ARGUMENT that names the message's token. Any other INVALID_ARGUMENT is
-            // about the message, which is the same for every device, so it is a bug here, and no token is dropped for it
-            if (response.StatusCode == HttpStatusCode.NotFound || error.Code is "UNREGISTERED" or "SENDER_ID_MISMATCH" ||
-                (error.Code is "INVALID_ARGUMENT" && error.TokenIsInvalid))
+            // The token is gone (UNREGISTERED), or isn't a token at all: an INVALID_ARGUMENT that names the message's
+            // token. Only those drop it. Any other INVALID_ARGUMENT, or a 404 without UNREGISTERED (a wrong project),
+            // is the same for every device, so it is a bug or a setup mistake, and dropping tokens for it would lose
+            // them all
+            if (error.Code is "UNREGISTERED" || (error.Code is "INVALID_ARGUMENT" && error.TokenIsInvalid))
                 return new(PushOutcome.Unregistered);
 
             switch (response.StatusCode)
@@ -159,7 +179,8 @@ public sealed partial class FcmClient : IDisposable
                     or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout:
                     return new(PushOutcome.Retry, RetryAfter(response));
 
-                // THIRD_PARTY_AUTH_ERROR, PERMISSION_DENIED: the key or the project is set up wrong, and every push fails
+                // THIRD_PARTY_AUTH_ERROR, PERMISSION_DENIED, SENDER_ID_MISMATCH: the key or the project is set up wrong,
+                // or the key is another project's than the app's, and every push fails. No token is dropped
                 case HttpStatusCode.Forbidden:
                     LogFcmRefusedKey(status, error.Code ?? error.Status);
 

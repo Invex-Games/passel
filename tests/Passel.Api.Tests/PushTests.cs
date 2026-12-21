@@ -100,38 +100,49 @@ public sealed class PushTests(ApiFixture fixture)
         using var invalid = await SignedIn.As(api, subject);
         using var badMessage = await SignedIn.As(api, subject);
         using var busy = await SignedIn.As(api, subject);
+        using var wrongProject = await SignedIn.As(api, subject);
+        using var mismatch = await SignedIn.As(api, subject);
 
-        var tokens = new[] { DeviceTests.PushToken(), DeviceTests.PushToken(), DeviceTests.PushToken(), DeviceTests.PushToken() };
+        var tokens = Enumerable.Range(0, 6).Select(_ => DeviceTests.PushToken()).ToArray();
         await SetToken(unregistered, tokens[0]);
         await SetToken(invalid, tokens[1]);
         await SetToken(badMessage, tokens[2]);
         await SetToken(busy, tokens[3]);
+        await SetToken(wrongProject, tokens[4]);
+        await SetToken(mismatch, tokens[5]);
 
         fcm.Answer(tokens[0], FcmAnswer.Unregistered);
         fcm.Answer(tokens[1], FcmAnswer.InvalidToken);
         fcm.Answer(tokens[2], FcmAnswer.InvalidMessage);
         fcm.Answer(tokens[3], FcmAnswer.Unavailable);
+        fcm.Answer(tokens[4], FcmAnswer.ProjectNotFound);
+        fcm.Answer(tokens[5], FcmAnswer.SenderIdMismatch);
 
         Assert.Equal(HttpStatusCode.Created,
             (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
 
-        // Four first tries, and the busy one again after a second
-        var messages = await fcm.WaitFor(5);
+        // Six first tries, and the busy one again after a second
+        var messages = await fcm.WaitFor(7);
         Assert.Equal(2, messages.Count(m => m.Token == tokens[3]));
 
         await Eventually(async () => !await HasPush(unregistered) && !await HasPush(invalid));
 
-        // A refusal of the message, not the token, keeps the token, and so does a busy FCM
+        // A refusal of the message, not the token, keeps the token, and so do a busy FCM, a 404 that isn't
+        // UNREGISTERED and a key from another project: those are the same for every device, so dropping the token
+        // would drop them all
         Assert.True(await HasPush(badMessage));
         Assert.True(await HasPush(busy));
+        Assert.True(await HasPush(wrongProject));
+        Assert.True(await HasPush(mismatch));
 
         var removed = logs.All.Where(e => e.Category == typeof(Passel.Api.Devices.PushTokens).FullName).ToList();
         Assert.Equal(2, removed.Count);
         Assert.All(removed, e => Assert.Equal(LogLevel.Information, e.Level));
 
         // The refused message is a bug, so it is an Error, which alerts (docs/monitoring.md)
-        Assert.Contains(logs.All, e => e.Category == typeof(FcmClient).FullName && e.Level == LogLevel.Error &&
-                                       e.Rendered.Contains("INVALID_ARGUMENT"));
+        foreach (var code in new[] { "INVALID_ARGUMENT", "NOT_FOUND", "SENDER_ID_MISMATCH" })
+            Assert.Contains(logs.All, e => e.Category == typeof(FcmClient).FullName && e.Level == LogLevel.Error &&
+                                           e.Rendered.Contains(code));
 
         AssertNoTokenLogged(logs, tokens);
     }
@@ -220,26 +231,38 @@ public sealed class PushTests(ApiFixture fixture)
     [Theory]
     [InlineData("not base64 or JSON!", "is neither JSON nor base64")]
     [InlineData("""{ "type": "authorized_user" }""", "is not a service account's JSON key")]
-    public async Task A_key_that_cannot_be_read_stops_the_API(string key, string error)
+    public async Task A_key_that_cannot_be_read_turns_push_off_with_an_Error_and_the_API_runs(string key, string error)
     {
-        await using var api = new ApiFactory(fixture.ConnectionString, "Development",
-            settings: new Dictionary<string, string> { ["Push:Fcm:ServiceAccountKey"] = key });
+        using var logs = new CapturedLogs();
+        await using var api = new ApiFactory(fixture.ConnectionString, "Development", logs,
+            new Dictionary<string, string> { ["Push:Fcm:ServiceAccountKey"] = key });
+        api.StartServer();
 
-        var thrown = Assert.ThrowsAny<Exception>(() => api.StartServer());
+        // The .env every release reads holds the key, so stopping would take a rollback down too
+        using var device = await SignedIn.As(api, FakeGoogle.NewSubject());
+        Assert.Equal(HttpStatusCode.Created,
+            (await device.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+        Assert.False(api.Services.GetRequiredService<PushQueue>().Enabled);
 
-        Assert.Contains(error, AllMessages(thrown));
-        Assert.Contains("Push:Fcm:ServiceAccountKey", AllMessages(thrown));
+        var line = Assert.Single(logs.All, e => e.Category == typeof(PushDispatcher).FullName);
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Contains(error, line.Rendered);
+        Assert.Contains("PASSEL_FCM_SERVICE_ACCOUNT_KEY", line.Rendered);
+        Assert.DoesNotContain(key, line.Rendered);
     }
 
     [Fact]
     public async Task Outside_Development_FCM_must_be_reached_over_https()
     {
         await using var fcm = await FakeFcm.Start();
-        await using var production = new ApiFactory(fixture.ConnectionString, "Production", settings: fcm.Settings);
+        using var logs = new CapturedLogs();
+        await using var production = new ApiFactory(fixture.ConnectionString, "Production", logs, fcm.Settings);
+        production.StartServer();
 
-        var thrown = Assert.ThrowsAny<Exception>(() => production.StartServer());
-
-        Assert.Contains("must be https", AllMessages(thrown));
+        Assert.False(production.Services.GetRequiredService<PushQueue>().Enabled);
+        var line = Assert.Single(logs.All, e => e.Category == typeof(PushDispatcher).FullName);
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Contains("must be https", line.Rendered);
     }
 
     private ApiFactory PushApi(FakeFcm fcm, CapturedLogs? logs)
@@ -282,15 +305,5 @@ public sealed class PushTests(ApiFixture fixture)
         foreach (var token in tokens)
             Assert.DoesNotContain(all, e => e.Rendered.Contains(token, StringComparison.Ordinal) ||
                                             e.Rendered.Contains(token[..20], StringComparison.Ordinal));
-    }
-
-    private static string AllMessages(Exception? ex)
-    {
-        var messages = new List<string>();
-
-        for (; ex is not null; ex = ex.InnerException)
-            messages.Add(ex.Message);
-
-        return string.Join(" | ", messages);
     }
 }

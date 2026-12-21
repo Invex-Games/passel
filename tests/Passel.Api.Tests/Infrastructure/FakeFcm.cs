@@ -35,6 +35,15 @@ internal sealed record FcmAnswer(int Status, string Body)
         {"error":{"code":400,"message":"Invalid value at 'message.data'","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"message.data","description":"Invalid value"}]}]}}
         """);
 
+    /// <summary>A 404 that isn't UNREGISTERED, such as a project FCM doesn't know.</summary>
+    public static readonly FcmAnswer ProjectNotFound = new(404, """
+        {"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}
+        """);
+
+    public static readonly FcmAnswer SenderIdMismatch = new(403, """
+        {"error":{"code":403,"message":"SenderId mismatch","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}
+        """);
+
     public static readonly FcmAnswer Unavailable = new(503, """
         {"error":{"code":503,"message":"The service is currently unavailable.","status":"UNAVAILABLE"}}
         """);

@@ -93,12 +93,28 @@ builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<ItemNotificationListener>();
 
 // Devices and their push tokens, and push through FCM (decisions 0012 and 0018). Without a key push is off and the API
-// runs as before; a key that can't be read stops it, rather than run with push quietly broken
+// runs as before
 builder.Services.AddSingleton<DeviceStore>();
 builder.Services.AddSingleton<PushTokens>();
 
 var fcm = builder.Configuration.GetSection(FcmOptions.SectionName).Get<FcmOptions>() ?? new();
 var pushOn = command is null && !string.IsNullOrWhiteSpace(fcm.ServiceAccountKey);
+string? pushProblem = null;
+
+// A key that can't be read turns push off, with an Error, rather than stop the API: .env is shared by every release,
+// so a rollback would fail the same way
+if (pushOn)
+{
+    try
+    {
+        FcmClient.Check(fcm.ServiceAccountKey!, fcm.Endpoint, builder.Environment.IsDevelopment());
+    }
+    catch (InvalidOperationException ex)
+    {
+        pushProblem = ex.Message;
+        pushOn = false;
+    }
+}
 
 if (pushOn)
 {
@@ -115,7 +131,7 @@ if (pushOn)
         sp.GetRequiredService<ILogger<FcmClient>>()));
 }
 
-builder.Services.AddSingleton(sp => new PushQueue(pushOn, sp.GetRequiredService<ILogger<PushQueue>>()));
+builder.Services.AddSingleton(sp => new PushQueue(pushOn, sp.GetRequiredService<ILogger<PushQueue>>(), pushProblem));
 builder.Services.AddHostedService<PushDispatcher>();
 
 // Authentication: Passel's own Bearer tokens, from Google sign-in, and the development scheme in Development only.
@@ -126,10 +142,6 @@ builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 var app = builder.Build();
-
-// Made now, so a key that can't be read, or an http address outside Development, stops the start here
-if (pushOn)
-    app.Services.GetRequiredService<FcmClient>();
 
 // Not before a command: db-migrate applies the schema add-only, and db-patch must see the database as it is
 if (app.Environment.IsDevelopment() && command is null)

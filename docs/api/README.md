@@ -288,7 +288,7 @@ A device is an installation: each sign-in is one, with its own refresh token ([0
 - **`PUT /api/devices/current/push`** sets the device's FCM registration token, replacing any it had, and answers **204**. The Android app sends it after signing in and whenever FCM gives it a new one. A token is 1 to 4,096 characters from `A-Z`, `a-z`, `0-9`, `-`, `_`, `:` and `.`; anything else gets **400**.
 - **One token, one device.** Setting a token takes it from any other device that had it, of any account. So a phone signed in to a second account stops getting the first account's pushes, even if the first never signed out.
 - **`DELETE /api/devices/current/push`** stops pushes to the device, and answers **204** whether or not it had a token. Signing out, by any route, and deleting the account delete the token too.
-- **Tokens FCM refuses are deleted:** when FCM says a token is unregistered, belongs to another Firebase project, or isn't a valid token. The device then shows `push: false`, and the app sets a new token when FCM gives it one.
+- **Tokens FCM refuses are deleted:** when FCM says a token is unregistered, or isn't a valid token. An answer that would be the same for every device, such as a key from the wrong project, deletes none. The device then shows `push: false`, and the app sets a new token when FCM gives it one.
 - **Never logged,** by the API or anything it calls.
 
 ### What a push carries

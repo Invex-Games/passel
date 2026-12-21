@@ -15,8 +15,11 @@ public sealed record PushJob(Guid UserId, Guid? FromSessionId, string ItemId, st
 ///     Pushes are best effort. A job still queued when the API stops is lost, and so is one queued while the queue is
 ///     full; the item is still in the feed, and the app shows it when it next opens.
 /// </remarks>
-public sealed partial class PushQueue(bool enabled, ILogger<PushQueue> logger)
+public sealed partial class PushQueue(bool enabled, ILogger<PushQueue> logger, string? problem = null)
 {
+    /// <summary>Why push is off although a key is set: it couldn't be read. Never quotes the key.</summary>
+    public string? Problem => problem;
+
     /// <summary>How many jobs may wait. Far more than 100 users send in the time FCM takes to answer.</summary>
     private const int Capacity = 1024;
 
@@ -93,8 +96,11 @@ public sealed partial class PushDispatcher(
     {
         if (!queue.Enabled)
         {
-            // Once, at startup: a server without the key is a choice, but in production it is worth seeing
-            if (environment.IsDevelopment())
+            // Once, at startup: a server without the key is a choice, but in production it is worth seeing. A key that
+            // is set but can't be read is a mistake, which alerts
+            if (queue.Problem is { } problem)
+                LogBadKey(problem);
+            else if (environment.IsDevelopment())
                 LogOffInDevelopment();
             else
                 LogOff();
@@ -187,6 +193,10 @@ public sealed partial class PushDispatcher(
     [LoggerMessage(LogLevel.Warning,
         "Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY (Push:Fcm:ServiceAccountKey) is not set, so the Android app gets no notifications. Sends and the live feeds work as before (docs/deploying.md)")]
     private partial void LogOff();
+
+    [LoggerMessage(LogLevel.Error,
+        "Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY is set but can't be used: {Problem}")]
+    private partial void LogBadKey(string problem);
 
     [LoggerMessage(LogLevel.Information,
         "Push notifications are off: Push:Fcm:ServiceAccountKey is not set")]

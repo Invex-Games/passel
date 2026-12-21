@@ -125,9 +125,10 @@ The API's FCM sender ([Deploying](deploying.md#push-notifications)) logs by what
 
 | Level | Line | Means |
 |-|-|-|
+| Error | `Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY is set but can't be used: ...` | Once at startup: the value isn't a service account's JSON key, in base64 or as JSON. Push is off until a good key is in `.env` and the API is deployed again |
 | Error | `Push is failing: Google refused the FCM service account key ...` | The key was deleted or revoked, or the server's clock is far off. Every push fails. Logged at most once a minute while pushes keep trying. Put a good key in `.env` and deploy |
-| Error | `Push is failing: FCM refused the service account ...` | FCM took the key but refused the account (`PERMISSION_DENIED`, `THIRD_PARTY_AUTH_ERROR`): it has lost its Firebase Cloud Messaging role, or the API was turned off in the project |
-| Error | `FCM refused a push message with 400 INVALID_ARGUMENT` | The message itself is wrong, which is a bug in the API: the same happens for every device |
+| Error | `Push is failing: FCM refused the service account ...` | FCM took the key but refused the account (`PERMISSION_DENIED`, `THIRD_PARTY_AUTH_ERROR`): it has lost its Firebase Cloud Messaging role, or the API was turned off in the project. `SENDER_ID_MISMATCH` means the key is another Firebase project's than the app's. No token is dropped for any of these |
+| Error | `FCM refused a push message with 400 INVALID_ARGUMENT` | The message itself is wrong, which is a bug in the API: the same happens for every device. With `404 NOT_FOUND`, FCM doesn't know the key's project. No token is dropped |
 | Warning | `Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY ... is not set` | Once at startup, when the key is unset. Push is off by choice; nothing else is wrong |
 | Warning | `Gave up a push to installation ... after 4 tries` | FCM was busy or unreachable for about 7 seconds; that one push is lost, the item is in the feed. Many at once mean FCM or the server's outbound network is down |
 | Warning | `Dropped a push: the push queue is full` | Pushes are arriving faster than FCM answers; look for the lines above |
