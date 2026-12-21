@@ -299,8 +299,9 @@ internal interface ISmokeTestHelper : IBuildAccessor
     /// <summary>
     ///     The anonymous auth endpoints are reached and answer as the contract says, without a Google token: a refresh
     ///     with a token that isn't one is refused with a problem, 401, never cached. The token doesn't parse, so the
-    ///     API refuses it before it touches the database, and it uses one of the address's 30 refreshes a minute. A 429
-    ///     here means something on the site is hammering the endpoint, or every caller shares one address.
+    ///     API refuses it before it touches the database. It uses one of the address's 30 refreshes a minute, so a 429 with
+    ///     Retry-After passes too, with a warning: the endpoint answered as the contract says, and the runner's address,
+    ///     which other jobs may share, ran out of allowance. Failing on it would roll a healthy release back.
     /// </summary>
     private async Task<IEnumerable<string>> CheckRefreshRefused(
         HttpClient http,
@@ -317,8 +318,11 @@ internal interface ISmokeTestHelper : IBuildAccessor
 
             using var response = await http.SendAsync(request, cancellationToken);
             var problems = new List<string>();
+            var limited = response.StatusCode == HttpStatusCode.TooManyRequests;
 
-            if (response.StatusCode != HttpStatusCode.Unauthorized)
+            if (limited && response.Headers.RetryAfter is null)
+                problems.Add("/api/auth/refresh answered 429 without Retry-After");
+            else if (!limited && response.StatusCode != HttpStatusCode.Unauthorized)
                 problems.Add($"/api/auth/refresh with an unknown token answered {(int)response.StatusCode}, not 401");
 
             if (response.Content.Headers.ContentType?.MediaType != "application/problem+json")
@@ -328,7 +332,9 @@ internal interface ISmokeTestHelper : IBuildAccessor
             if (response.Headers.CacheControl is not { NoStore: true })
                 problems.Add("/api/auth/refresh is not sent with Cache-Control: no-store");
 
-            if (problems.Count == 0)
+            if (problems.Count == 0 && limited)
+                Logger.LogWarning("Smoke test: the refresh endpoint answered 429, the rate limit for this address");
+            else if (problems.Count == 0)
                 Logger.LogInformation("Smoke test: the refresh endpoint refuses an unknown token");
 
             return problems;
