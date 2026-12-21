@@ -206,6 +206,63 @@ public sealed class DeviceTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task The_development_scheme_with_a_device_signs_in_as_that_devices_installation()
+    {
+        var user = Users.New();
+        using var phone = fixture.Api.CreateClient($"{user} android");
+        using var browser = fixture.Api.CreateClient($"{user} web");
+        using var plain = fixture.Api.CreateClient(user);
+
+        // Created on first use: it can describe itself and set a push token
+        Assert.Equal(HttpStatusCode.OK,
+            (await phone.PutAsync("/api/devices/current", Json(Fixtures.Text("devices/describe.json")), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await phone.PutAsJsonAsync("/api/devices/current/push", new { token = PushToken() }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/api/me", Ct)).StatusCode);
+
+        // Two devices of one user; the same device is the same installation on every request
+        var fromPhone = (await (await phone.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices");
+        Assert.Equal(2, fromPhone.GetArrayLength());
+        var phoneDevice = fromPhone.EnumerateArray().Single(d => d.GetProperty("current").GetBoolean());
+        Assert.Equal("android", phoneDevice.GetProperty("kind").GetString());
+        Assert.True(phoneDevice.GetProperty("push").GetBoolean());
+
+        var phoneId = phoneDevice.GetProperty("id").GetString();
+        var again = (await (await phone.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices");
+        Assert.Equal(phoneId, again.EnumerateArray().Single(d => d.GetProperty("current").GetBoolean()).GetProperty("id").GetString());
+
+        // Without a device, the same user sees them both, and neither is its own
+        var fromPlain = (await (await plain.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices");
+        Assert.Equal(2, fromPlain.GetArrayLength());
+        Assert.All(fromPlain.EnumerateArray(), d => Assert.False(d.GetProperty("current").GetBoolean()));
+
+        // Signed out from another device, it ends its stream; its next request starts it again, as new
+        await using var stream = await EventStream.Open(phone, Ct);
+        Assert.Equal("resync", (await stream.Next()).Name);
+        Assert.Equal(HttpStatusCode.NoContent, (await browser.DeleteAsync($"/api/devices/{phoneId}", Ct)).StatusCode);
+        await stream.AssertEnds(TimeSpan.FromSeconds(10));
+
+        var renewed = (await (await phone.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices")
+            .EnumerateArray().Single(d => d.GetProperty("current").GetBoolean());
+        Assert.Equal(JsonNull, renewed.GetProperty("kind").ValueKind);
+        Assert.False(renewed.GetProperty("push").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("dev android extra")]
+    [InlineData("dev  android")]
+    [InlineData("dev android!")]
+    [InlineData("dev 0123456789012345678901234567890123456789012345678901234567890123x")]
+    public async Task A_development_device_name_that_breaks_the_rules_gets_401(string credentials)
+    {
+        using var client = fixture.Api.CreateClient(null);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/me");
+        request.Headers.TryAddWithoutValidation("Authorization", $"Dev {credentials}");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(request, Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task The_development_scheme_has_no_device_of_its_own()
     {
         using var dev = fixture.Api.CreateClient(Users.New());

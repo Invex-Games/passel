@@ -367,6 +367,34 @@ public sealed class PushTests(ApiFixture fixture)
         Assert.Contains("must be https", line.Rendered);
     }
 
+    [Fact]
+    public async Task A_development_device_is_pushed_to_when_another_development_client_sends()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var api = PushApi(fcm, null);
+
+        // As a debug Android build and the web app run against one local API, both signed in as the same user
+        var user = Users.New();
+        using var phone = api.CreateClient($"{user} android");
+        using var web = api.CreateClient(user);
+        var token = DeviceTests.PushToken();
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await phone.PutAsJsonAsync("/api/devices/current/push", new { token }, Ct)).StatusCode);
+
+        using var sent = await web.PostAsJsonAsync("/api/items", new { kind = "note", text = "to the phone" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+
+        var message = Assert.Single(await fcm.WaitFor(1));
+        Assert.Equal(token, message.Token);
+        Assert.Equal((await sent.ReadJson()).GetProperty("id").GetString(), message.Data["itemId"]);
+
+        // What the phone sends itself is never pushed back to it
+        using var own = await phone.PostAsJsonAsync("/api/items", new { kind = "note", text = "from the phone" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, own.StatusCode);
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        Assert.Single(fcm.Messages);
+    }
+
     private ApiFactory PushApi(FakeFcm fcm, CapturedLogs? logs)
     {
         var api = new ApiFactory(fixture.ConnectionString, "Development", logs, fcm.Settings);

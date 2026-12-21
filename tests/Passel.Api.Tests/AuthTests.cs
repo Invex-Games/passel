@@ -429,10 +429,13 @@ public sealed class AuthTests(ApiFixture fixture)
         using var bearer = production.CreateBearerClient(accessToken);
         Assert.Equal(HttpStatusCode.OK, (await bearer.GetAsync("/api/me", Ct)).StatusCode);
 
-        using var dev = production.CreateClient(Users.New());
-        using var refused = await dev.GetAsync("/api/me", Ct);
-        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
-        Assert.Equal("Bearer", refused.Headers.WwwAuthenticate.Single().Scheme);
+        foreach (var credentials in new[] { Users.New(), $"{Users.New()} android" })
+        {
+            using var dev = production.CreateClient(credentials);
+            using var refused = await dev.GetAsync("/api/me", Ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.Equal("Bearer", refused.Headers.WwwAuthenticate.Single().Scheme);
+        }
     }
 
     [Theory]

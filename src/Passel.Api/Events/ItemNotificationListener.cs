@@ -234,7 +234,7 @@ public sealed class ItemNotificationListener(
 
     /// <summary>
     ///     Sends every open stream a resync, after notifications were lost. One of them may have been an account's
-    ///     deletion, or a device signed out from another, which a resync doesn't make up for, so the streams of accounts
+    ///     deletion, or a device signed out, which a resync doesn't make up for, so the streams of accounts
     ///     and installations that no longer exist are closed instead.
     /// </summary>
     private async Task ResyncEveryStream(CancellationToken cancellationToken)
@@ -347,7 +347,7 @@ public sealed class ItemNotificationListener(
 
                 break;
 
-            // A device signed out from another one: only its own streams end
+            // A device signed out: only its own streams end
             case ItemNotification.SignedOut when notification.SessionId is { } sessionId:
                 hub.Close(notification.UserId, sessionId);
 

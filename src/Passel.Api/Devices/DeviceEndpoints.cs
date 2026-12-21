@@ -166,8 +166,8 @@ public static class DeviceEndpoints
         token is { Length: > 0 and <= PushTokens.MaxTokenLength } &&
         token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':' or '.');
 
-    /// <summary>The development scheme signs in no installation, so it has no device of its own.</summary>
+    /// <summary>The development scheme without a device signs in no installation, so it has no device of its own.</summary>
     private static IResult NoInstallation() =>
         TypedResults.Problem(statusCode: StatusCodes.Status403Forbidden,
-            detail: "This needs a device: sign in with Google. The development scheme signs in none.");
+            detail: "This needs a device: sign in with Google, or in Development as Dev <user> <device>.");
 }
