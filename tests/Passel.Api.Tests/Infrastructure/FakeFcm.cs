@@ -17,8 +17,8 @@ namespace Passel.Api.Tests.Infrastructure;
 /// <summary>One message the fake FCM was sent: the token it was for, its <c>data</c>, and the whole body as sent.</summary>
 internal sealed record FcmMessage(string Token, Dictionary<string, string> Data, string Body);
 
-/// <summary>An answer the fake FCM gives: a status and a body.</summary>
-internal sealed record FcmAnswer(int Status, string Body)
+/// <summary>An answer the fake FCM gives: a status, a body, and a <c>Retry-After</c> in seconds if any.</summary>
+internal sealed record FcmAnswer(int Status, string Body, int? RetryAfter = null)
 {
     public static readonly FcmAnswer Ok = new(200, """{"name":"projects/passel-test/messages/0:1"}""");
 
@@ -44,6 +44,14 @@ internal sealed record FcmAnswer(int Status, string Body)
         {"error":{"code":403,"message":"SenderId mismatch","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}
         """);
 
+    /// <summary>FCM's refusal of the project's credentials, which it answers with 401.</summary>
+    public static readonly FcmAnswer ThirdPartyAuthError = new(401, """
+        {"error":{"code":401,"message":"Auth error from APNS or Web Push Service","status":"UNAUTHENTICATED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}
+        """);
+
+    /// <summary>Google's token endpoint, over its quota for a moment.</summary>
+    public static readonly FcmAnswer TokenRateLimited = new(429, """{"error":"rate_limit_exceeded"}""");
+
     public static readonly FcmAnswer Unavailable = new(503, """
         {"error":{"code":503,"message":"The service is currently unavailable.","status":"UNAVAILABLE"}}
         """);
@@ -64,9 +72,16 @@ internal sealed class FakeFcm : IAsyncDisposable
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly ConcurrentQueue<FcmMessage> _messages = new();
     private int _accessTokens;
+    private int _tokenRequests;
 
     /// <summary>What to answer for a token, by token: each answer is used once, in order, then 200.</summary>
     public ConcurrentDictionary<string, ConcurrentQueue<FcmAnswer>> Answers { get; } = new();
+
+    /// <summary>What the token endpoint answers next, each once, in order, before it hands out tokens again.</summary>
+    public ConcurrentQueue<FcmAnswer> TokenAnswers { get; } = new();
+
+    /// <summary>How many times the token endpoint was asked, answered or not.</summary>
+    public int TokenRequests => Volatile.Read(ref _tokenRequests);
 
     /// <summary>The service account's JSON key, base64, as the server's .env holds it.</summary>
     public string Key { get; private set; } = "";
@@ -147,6 +162,10 @@ internal sealed class FakeFcm : IAsyncDisposable
     private async Task<IResult> Token(HttpContext context)
     {
         var form = await context.Request.ReadFormAsync();
+        Interlocked.Increment(ref _tokenRequests);
+
+        if (TokenAnswers.TryDequeue(out var refusal))
+            return Results.Text(refusal.Body, "application/json", statusCode: refusal.Status);
 
         if (form["grant_type"] != "urn:ietf:params:oauth:grant-type:jwt-bearer")
             return Results.Json(new { error = "unsupported_grant_type" }, statusCode: 400);
@@ -190,6 +209,9 @@ internal sealed class FakeFcm : IAsyncDisposable
             body));
 
         var answer = Answers.TryGetValue(token, out var queue) && queue.TryDequeue(out var next) ? next : FcmAnswer.Ok;
+
+        if (answer.RetryAfter is { } seconds)
+            context.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         return Results.Text(answer.Body, "application/json", statusCode: answer.Status);
     }

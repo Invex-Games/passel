@@ -112,6 +112,20 @@ public sealed class DeviceTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task An_installation_that_is_gone_takes_no_token_from_another()
+    {
+        using var phone = await SignedIn.As(fixture.Api, FakeGoogle.NewSubject());
+        var token = PushToken();
+        await SetToken(phone, token);
+
+        // As a caller signed out between its sign-in check and setting the token: nothing is set, and the device
+        // that has the token keeps it
+        var tokens = fixture.Api.Services.GetRequiredService<Passel.Api.Devices.PushTokens>();
+        Assert.False(await tokens.Set(Guid.NewGuid(), Guid.NewGuid(), token, Ct));
+        Assert.True(await HasPush(phone));
+    }
+
+    [Fact]
     public async Task Signing_another_device_out_revokes_its_tokens_and_push_token_and_ends_its_stream()
     {
         var subject = FakeGoogle.NewSubject();

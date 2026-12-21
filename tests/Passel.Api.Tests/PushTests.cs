@@ -175,6 +175,82 @@ public sealed class PushTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task A_credentials_refusal_or_a_wait_past_a_minute_is_tried_once_and_keeps_the_token()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var refused = await SignedIn.As(api, subject);
+        using var waiting = await SignedIn.As(api, subject);
+        var tokens = new[] { DeviceTests.PushToken(), DeviceTests.PushToken() };
+        await SetToken(refused, tokens[0]);
+        await SetToken(waiting, tokens[1]);
+
+        // THIRD_PARTY_AUTH_ERROR comes as a 401, which a new access token can't fix
+        fcm.Answer(tokens[0], FcmAnswer.ThirdPartyAuthError);
+        fcm.Answer(tokens[1], FcmAnswer.Unavailable with { RetryAfter = 120 });
+
+        Assert.Equal(HttpStatusCode.Created,
+            (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+
+        await fcm.WaitFor(2);
+        var gaveUp = await logs.WaitFor(typeof(PushDispatcher).FullName!, 2);
+
+        // No second try: not with a new access token, and not before FCM's two minutes are up
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        Assert.Equal(2, fcm.Messages.Count);
+        Assert.Equal(1, fcm.AccessTokens);
+
+        Assert.Contains(logs.All, e => e.Category == typeof(FcmClient).FullName && e.Level == LogLevel.Error &&
+                                       e.Rendered.Contains("THIRD_PARTY_AUTH_ERROR"));
+        Assert.Contains(gaveUp, e => e.Level == LogLevel.Warning && e.Rendered.Contains("Gave up"));
+        Assert.True(await HasPush(refused));
+        Assert.True(await HasPush(waiting));
+    }
+
+    [Fact]
+    public async Task A_rate_limited_token_endpoint_is_tried_again_without_an_error()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        await SetToken(phone, DeviceTests.PushToken());
+
+        fcm.TokenAnswers.Enqueue(FcmAnswer.TokenRateLimited);
+
+        Assert.Equal(HttpStatusCode.Created,
+            (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+
+        // The second sign-in, a second later, works and the push goes
+        Assert.Single(await fcm.WaitFor(1));
+        Assert.Equal(2, fcm.TokenRequests);
+        Assert.DoesNotContain(logs.All, e => e.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public void A_full_queue_drops_a_push_with_a_warning()
+    {
+        using var logs = new CapturedLogs();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+        var queue = new PushQueue(true, factory.CreateLogger<PushQueue>());
+
+        // Nothing reads it, so the 1,025th job finds it full
+        for (var i = 0; i <= 1024; i++)
+            queue.Enqueue(new(Guid.NewGuid(), null, "x7Kp2mQ9vR4tL8wN3bZ6cHf", "note"));
+
+        var line = Assert.Single(logs.All);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Contains("push queue is full", line.Rendered);
+    }
+
+    [Fact]
     public async Task A_send_does_not_wait_for_FCM()
     {
         await using var fcm = await FakeFcm.Start();

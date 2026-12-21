@@ -26,7 +26,9 @@ public sealed partial class PushQueue(bool enabled, ILogger<PushQueue> logger, s
     private readonly Channel<PushJob> _jobs = Channel.CreateBounded<PushJob>(new BoundedChannelOptions(Capacity)
     {
         SingleReader = true,
-        FullMode = BoundedChannelFullMode.DropWrite,
+        // Not DropWrite, whose TryWrite drops the job and still answers true. Enqueue never waits: when the queue
+        // is full TryWrite answers false, and the job is dropped with a warning
+        FullMode = BoundedChannelFullMode.Wait,
     });
 
     /// <summary>Whether push is on: the API has an FCM key.</summary>
@@ -77,7 +79,7 @@ public sealed partial class PushDispatcher(
     /// <summary>How many times one push is tried before it is given up.</summary>
     internal const int MaxAttempts = 4;
 
-    /// <summary>The longest wait between tries, whatever FCM's <c>Retry-After</c> says.</summary>
+    /// <summary>The longest wait between tries. A push whose <c>Retry-After</c> asks for longer is given up.</summary>
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(60);
 
     /// <summary>
@@ -161,14 +163,16 @@ public sealed partial class PushDispatcher(
 
                         return;
 
-                    case PushOutcome.Retry when attempt >= MaxAttempts:
+                    // Out of tries, or FCM asks for a longer wait than a push is worth: retrying sooner than it
+                    // allows would only be refused again
+                    case PushOutcome.Retry when attempt >= MaxAttempts || result.RetryAfter > MaxDelay:
                         LogGaveUp(Auth.Installations.LogName(target.InstallationId), attempt);
 
                         return;
 
                     case PushOutcome.Retry:
                         var delay = result.RetryAfter ?? TimeSpan.FromSeconds(Math.Pow(2, attempt - 1));
-                        await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay > MaxDelay ? MaxDelay : delay,
+                        await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay,
                             time, cancellationToken);
 
                         break;

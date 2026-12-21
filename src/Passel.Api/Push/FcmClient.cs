@@ -169,6 +169,12 @@ public sealed partial class FcmClient : IDisposable
 
             switch (response.StatusCode)
             {
+                // FCM's own refusal of the project's credentials, answered with 401: a new access token can't fix it
+                case HttpStatusCode.Unauthorized when error.Code is "THIRD_PARTY_AUTH_ERROR":
+                    LogFcmRefusedKey(status, error.Code);
+
+                    return new(PushOutcome.Failed);
+
                 // The access token expired early or was revoked: drop it, and the retry gets a new one
                 case HttpStatusCode.Unauthorized:
                     await ForgetAccessToken(accessToken);
@@ -179,7 +185,7 @@ public sealed partial class FcmClient : IDisposable
                     or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout:
                     return new(PushOutcome.Retry, RetryAfter(response));
 
-                // THIRD_PARTY_AUTH_ERROR, PERMISSION_DENIED, SENDER_ID_MISMATCH: the key or the project is set up wrong,
+                // PERMISSION_DENIED, SENDER_ID_MISMATCH: the key or the project is set up wrong,
                 // or the key is another project's than the app's, and every push fails. No token is dropped
                 case HttpStatusCode.Forbidden:
                     LogFcmRefusedKey(status, error.Code ?? error.Status);
@@ -225,8 +231,8 @@ public sealed partial class FcmClient : IDisposable
 
             if (!response.IsSuccessStatusCode)
             {
-                // Google's own trouble: try again with the next push
-                if ((int)response.StatusCode >= 500)
+                // Google's own trouble, or too many sign-ins at once: the key is fine, so try again
+                if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
                     throw new HttpRequestException($"The token endpoint answered {(int)response.StatusCode}", null,
                         response.StatusCode);
 

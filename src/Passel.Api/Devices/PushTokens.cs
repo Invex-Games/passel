@@ -70,12 +70,17 @@ public sealed partial class PushTokens(NpgsqlDataSource dataSource, TimeProvider
         {
             await using var batch = dataSource.CreateBatch();
 
+            // Only an installation that is still signed in takes the token, and it is locked until the batch commits,
+            // so signing it out meanwhile waits for the insert rather than leaving the token deleted and not set
             batch.BatchCommands.Add(Installations.Command(
                 $"""
-                 delete from {Table} where token_hash = $1
-                 and installation_id is distinct from (select id from {Installations.Table} where session_id = $2)
+                 with caller as (
+                     select id from {Installations.Table}
+                     where session_id = $2 and user_id = $3 and expires_at > $4
+                     for share)
+                 delete from {Table} where token_hash = $1 and installation_id <> (select id from caller)
                  """,
-                hash, sessionId));
+                hash, sessionId, userId, now));
 
             batch.BatchCommands.Add(Installations.Command(
                 $"""
