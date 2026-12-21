@@ -62,7 +62,8 @@ public sealed class MeTests(ApiFixture fixture)
     [InlineData("Bearer abc")]
     [InlineData("Dev")]
     [InlineData("Dev ")]
-    [InlineData("Dev has space")]
+    [InlineData("Dev has two spaces")]
+    [InlineData("Dev user bad/device")]
     [InlineData("Dev bad/char")]
     [InlineData("Dev 12345678901234567890123456789012345678901234567890123456789012345")]
     public async Task Missing_or_bad_credentials_get_401(string? authorization)
