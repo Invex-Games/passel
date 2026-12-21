@@ -86,6 +86,37 @@ public sealed class RateLimitTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task Overlapping_sends_are_logged_in_time_order()
+    {
+        var start = new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+        var time = new ScriptedTime(start);
+        var limiter = new SendLimiter(Options.Create(new RateLimitOptions { SendsPerMinute = 2 }), time);
+        var user = Guid.NewGuid();
+        Task<bool>? overlapping = null;
+
+        // The first send reads the clock, then another send of the user's reads a later time before the first is
+        // logged. Read outside the lock, the later one would be logged first
+        time.Next = () =>
+        {
+            time.Next = () => start + TimeSpan.FromSeconds(10);
+            overlapping = Task.Run(() => limiter.TryAcquire(user, out _));
+            overlapping.Wait(TimeSpan.FromMilliseconds(200));
+
+            return start;
+        };
+
+        Assert.True(limiter.TryAcquire(user, out _));
+        Assert.True(await overlapping!);
+
+        // At 60.5 seconds the first has left the window and the one at 10 seconds hasn't, so there is room for one.
+        // Out of order, the sweep would take the log's tail for its newest send, drop the log and let two through
+        time.Next = () => start + TimeSpan.FromSeconds(60.5);
+        Assert.True(limiter.TryAcquire(user, out _));
+        Assert.False(limiter.TryAcquire(user, out var retryAfter));
+        Assert.Equal(TimeSpan.FromSeconds(9.5), retryAfter);
+    }
+
+    [Fact]
     public void A_user_who_stopped_sending_is_forgotten()
     {
         var time = new ManualTime();
@@ -234,6 +265,14 @@ public sealed class RateLimitTests(ApiFixture fixture)
         int.Parse(Assert.Single(response.Headers.GetValues("Retry-After")));
 
     private static StringContent Json(string json) => new(json, Encoding.UTF8, "application/json");
+
+    /// <summary>A clock that answers whatever the test says it should next.</summary>
+    private sealed class ScriptedTime(DateTimeOffset start) : TimeProvider
+    {
+        public Func<DateTimeOffset> Next { get; set; } = () => start;
+
+        public override DateTimeOffset GetUtcNow() => Next();
+    }
 
     /// <summary>A clock the test moves by hand.</summary>
     private sealed class ManualTime : TimeProvider

@@ -44,11 +44,13 @@ public sealed class SendLimiter(IOptions<RateLimitOptions> options, TimeProvider
     /// <summary>Takes one send's place in the user's minute, or says how long until there is one.</summary>
     public bool TryAcquire(Guid userId, out TimeSpan retryAfter)
     {
-        var now = time.GetUtcNow();
-        var since = now - Window;
-
         lock (_lock)
         {
+            // Read under the lock, so each log is in time order: the sweep and the window take its head as the oldest
+            // send and its tail as the newest
+            var now = time.GetUtcNow();
+            var since = now - Window;
+
             if (now - _lastSweep >= Window)
                 Sweep(now, since);
 
