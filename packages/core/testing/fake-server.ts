@@ -429,6 +429,8 @@ export class FakePassel {
 
         this.#users.delete(user.name);
         this.#googleUsers.delete(user.name);
+        // A development user of the same name is a new account, whose devices get new ids.
+        for (const key of [...this.#devInstallations.keys()]) if (key.startsWith(`${user.name} `)) this.#devInstallations.delete(key);
         for (const installation of [...this.#installations]) if (installation.user === user.name) this.#revoke(installation);
         for (const [token, access] of this.#accessTokens) if (access.installation.user === user.name) this.#accessTokens.delete(token);
         this.closeStreams(user.name);
@@ -489,16 +491,11 @@ export class FakePassel {
         return new Response(null, { status: 204 });
     }
 
-    /** Signs the device out and ends its open streams at once; another account's, or one already gone, is a 404. */
+    /** Signs the device out, which ends its open streams at once; another account's, or one already gone, is a 404. */
     #signOutDevice(user: UserRecord, id: string): Response {
         const installation = [...this.#installations].find((i) => !i.revoked && i.user === user.name && i.id === id);
         if (!installation) return problem(404, 'Not Found');
         this.#revoke(installation);
-        for (const stream of [...this.#streams]) {
-            if (stream.installation !== installation) continue;
-            this.#close(stream);
-            stream.controller.close();
-        }
         return new Response(null, { status: 204 });
     }
 
@@ -519,13 +516,14 @@ export class FakePassel {
 
     /**
      * The installation `Dev <user> <device>` signs in as: created on its first request, and the same one after, until
-     * it is signed out, when the next request creates it again, with no name or push token. Every request is a sighting.
+     * it is signed out, when the next request creates it again, with no name or push token. Its id stays the same, as
+     * the API derives it from the user's account and the device's name. Every request is a sighting.
      */
     #devInstallation(user: string, device: string): Installation {
         const key = `${user} ${device}`;
         let installation = this.#devInstallations.get(key);
         if (!installation || installation.revoked) {
-            installation = this.#newInstallation(user);
+            installation = this.#newInstallation(user, undefined, installation?.id);
             this.#devInstallations.set(key, installation);
         } else {
             installation.lastSeenAt = new Date(this.#now()).toISOString();
@@ -533,10 +531,10 @@ export class FakePassel {
         return installation;
     }
 
-    #newInstallation(user: string, signedInAt = new Date(this.#now()).toISOString()): Installation {
+    #newInstallation(user: string, signedInAt = new Date(this.#now()).toISOString(), id = newId()): Installation {
         const installation: Installation = {
             user,
-            id: newId(),
+            id,
             refreshToken: `rt-${newId()}`,
             rotated: new Set(),
             revoked: false,
@@ -800,11 +798,20 @@ export class FakePassel {
         return new Response(null, { status: 204 });
     }
 
+    /**
+     * Signs an installation out, by any route: its own sign-out, a reused refresh token, another device, or deleting the
+     * account. Its tokens stop working, and its open streams end at once, as the API ends them on every instance.
+     */
     #revoke(installation: Installation): void {
         installation.revoked = true;
         installation.pushToken = null;
         this.#installations.delete(installation);
         for (const [token, access] of this.#accessTokens) if (access.installation === installation) this.#accessTokens.delete(token);
+        for (const stream of [...this.#streams]) {
+            if (stream.installation !== installation) continue;
+            this.#close(stream);
+            stream.controller.close();
+        }
     }
 
     #events(user: UserRecord, signal: AbortSignal, accessToken?: string, installation?: Installation): Response {

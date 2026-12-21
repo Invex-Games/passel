@@ -175,7 +175,8 @@ describe('FakePassel devices', () => {
         // Another user's device of the same name is another device.
         expect(await client('Dev alice android').listDevices()).toMatchObject([{ current: true, name: null }]);
 
-        // Signed out from another device, it ends its stream, and its next request makes it again, unnamed.
+        // Signed out from another device, it ends its stream, and its next request makes it again, unnamed, with the
+        // same id, which the API derives from the account and the device's name.
         const stream = new EventStream({ api: phone, onEvent: () => {} });
         stream.start();
         await settle();
@@ -183,9 +184,48 @@ describe('FakePassel devices', () => {
         await browser.signOutDevice(described.id);
         expect(fake.openStreams('dev')).toBe(0);
         stream.stop();
-        const again = await phone.listDevices();
-        expect(again).toMatchObject([{ current: true, name: null }]);
-        expect(again[0]!.id).not.toBe(described.id);
+        expect(await phone.listDevices()).toMatchObject([{ id: described.id, current: true, name: null }]);
+
+        // A deleted account's development user is a new account, whose device of the same name is a new device.
+        await phone.deleteAccount((await phone.me()).id);
+        expect((await phone.listDevices())[0]!.id).not.toBe(described.id);
+    });
+
+    it('ends an installation’s streams at once on its own sign-out, and on a reused refresh token', async () => {
+        const fake = new FakePassel();
+        const post = async (path: string, body: unknown) =>
+            fake.fetch(`${origin}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        // Signs in, and holds a stream open with the access token.
+        const signIn = async () => {
+            const nonce = newNonce();
+            const tokens = (await (await post('/api/auth/google', { idToken: FakePassel.googleIdToken('sam', nonce), nonce })).json()) as {
+                accessToken: string;
+                refreshToken: string;
+            };
+            const api = new ApiClient({
+                baseUrl: origin,
+                credentials: { authorization: () => Promise.resolve(`Bearer ${tokens.accessToken}`), refreshAfter: () => Promise.resolve(null) },
+                fetch: fake.fetch,
+            });
+            const stream = new EventStream({ api, onEvent: () => {} });
+            stream.start();
+            return { ...tokens, stream };
+        };
+        const own = await signIn();
+        const reused = await signIn();
+        await settle();
+        expect(fake.openStreams('google:sam')).toBe(2);
+
+        await post('/api/auth/sign-out', { refreshToken: own.refreshToken });
+        expect(fake.openStreams('google:sam')).toBe(1);
+
+        // A rotated refresh token presented again is taken as a stolen copy, which signs the installation out.
+        await post('/api/auth/refresh', { refreshToken: reused.refreshToken });
+        expect(fake.openStreams('google:sam')).toBe(1);
+        expect((await post('/api/auth/refresh', { refreshToken: reused.refreshToken })).status).toBe(401);
+        expect(fake.openStreams('google:sam')).toBe(0);
+        own.stream.stop();
+        reused.stream.stop();
     });
 
     it.each(['Dev dev android extra', 'Dev dev  android', 'Dev dev bad!', 'Dev dev ' + 'x'.repeat(65), 'Dev '])(
