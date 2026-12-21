@@ -49,9 +49,11 @@ public static class EventEndpoints
 
         // A stream ends when the access token that opened it expires, and the client reconnects with a fresh one.
         // The development scheme's streams have no token, so they don't
-        using var expired = context.User.AccessTokenExpiresAt() is { } expiresAt
-            ? new CancellationTokenSource(TimeSpan.FromTicks(Math.Max(0, (expiresAt - time.GetUtcNow()).Ticks)), time)
-            : new CancellationTokenSource();
+        using var expired = new CancellationTokenSource();
+
+        await using var expiry = context.User.AccessTokenExpiresAt() is { } expiresAt
+            ? CancelAfterExpiry(expired, expiresAt, time)
+            : null;
 
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
             lifetime.ApplicationStopping,
@@ -101,6 +103,32 @@ public static class EventEndpoints
             // The client left, the server is stopping, the stream fell behind or its account was deleted, or its
             // access token expired
         }
+    }
+
+    /// <summary>
+    ///     Cancels <paramref name="expired" /> once the clock is past <paramref name="expiresAt" />, and never before: a
+    ///     stream that ended sooner would leave its client a token that still opens a new stream. A timer can fire a millisecond or more early, since it rounds its delay down to
+    ///     whole milliseconds and runs on a coarser clock than the one tokens are checked against, so each time it fires
+    ///     it looks at the clock and, if it was early, waits again for what is left.
+    /// </summary>
+    private static ITimer CancelAfterExpiry(CancellationTokenSource expired, DateTimeOffset expiresAt, TimeProvider time)
+    {
+        ITimer? timer = null;
+
+        // Armed only once the callback can see it: a token already expired would otherwise fire before the assignment
+        timer = time.CreateTimer(_ =>
+        {
+            var left = expiresAt - time.GetUtcNow();
+
+            if (left < TimeSpan.Zero)
+                expired.Cancel();
+            else
+                timer!.Change(left + TimeSpan.FromMilliseconds(1), Timeout.InfiniteTimeSpan);
+        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+        timer.Change(TimeSpan.FromTicks(Math.Max(0, (expiresAt - time.GetUtcNow()).Ticks)), Timeout.InfiniteTimeSpan);
+
+        return timer;
     }
 
     /// <summary>Writes frames and flushes each one, so every event leaves as soon as it happens.</summary>
