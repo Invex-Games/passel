@@ -132,6 +132,33 @@ To change either, edit `.env` (`sudo nano /opt/passel/.env`), then deploy again,
 
 The first `compose.yaml` with these values needs the server's files updated once (`cd ~/passel && git pull && sudo bash deploy/server/install.sh`, [Changing the server's files](#changing-the-servers-files)). Until then the API runs with the defaults, which are the same as leaving both unset.
 
+## Push notifications
+
+The API pushes new items to the Android app through FCM ([0018](decisions/0018-devices-and-push.md)), signed in as the service account `passel-fcm@passel-link.iam.gserviceaccount.com`, whose only role is Firebase Cloud Messaging API Admin ([0012](decisions/0012-fcm-authentication.md), [0014](decisions/0014-owner-only-steps.md) step 4). Its JSON key is `PASSEL_FCM_SERVICE_ACCOUNT_KEY` in `/opt/passel/.env`, base64 on one line, which `compose.yaml` hands the API as `Push__Fcm__ServiceAccountKey`. It never goes through CI.
+
+The value is optional. Without it the API starts and runs as before, with no pushes, and logs one warning at startup: `Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY ... is not set`. A value it can't read as a service account key stops it at startup, with an error that names the setting, so a deploy with a broken key fails its smoke test and keeps the previous release.
+
+**The owner's step, to turn push on.** Claude never handles the key.
+
+1. Copy the key file the owner created on 17 December 2026 (from the password manager) to the server, for example to `/root/passel-fcm-key.json`, over the tailnet.
+2. Encode it, and add it to `.env` (`sudo nano /opt/passel/.env`):
+
+   ```
+   sudo base64 -w0 /root/passel-fcm-key.json; echo
+   ```
+
+   ```
+   PASSEL_FCM_SERVICE_ACCOUNT_KEY=<that one line>
+   ```
+
+   The file stays root's, mode 600. Then delete the copy: `sudo shred -u /root/passel-fcm-key.json`.
+3. Update the server's files, since `compose.yaml` changed: `cd ~/passel && git pull && sudo bash deploy/server/install.sh` ([Changing the server's files](#changing-the-servers-files)).
+4. Deploy again, for example by re-running the latest Build run's `Deploy` job: the API reads the key at startup. Its log then says `Push notifications are on, through FCM project passel-link`: `sudo docker logs passel-api-1 2>&1 | grep Push`, or Grafana's Explore ([Monitoring](monitoring.md#push-notifications)).
+
+Steps 3 and 4 can come in either order: the running API ignores `.env` until it is recreated, and a `compose.yaml` without the value ignores it.
+
+**Rotating the key**, yearly ([0012](decisions/0012-fcm-authentication.md)): create a new JSON key for `passel-fcm` in the Google Cloud console (IAM, Service accounts, `passel-fcm`, Keys), put it in the password manager, replace the value in `.env` as above, deploy, check the log says push is on, and then delete the old key in the console. To turn push off, empty the value and deploy.
+
 ## Deploying
 
 Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment, as does `PublishApk`, which publishes the Android APK ([Android releases](android-releases.md)). Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.

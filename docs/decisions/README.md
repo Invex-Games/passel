@@ -21,5 +21,6 @@ Each record says what was decided, when and why. Up to 0015 they were made in th
 | [0015](0015-pull-requests-from-milestone-2.md) | Pull requests from milestone 2 |
 | [0016](0016-milestone-3-deploy.md) | Milestone 3's first deploy, public images, and monitoring and the APK in milestone 3 |
 | [0017](0017-tokens-and-limits.md) | Token lifetimes, file quotas and the send limit |
+| [0018](0018-devices-and-push.md) | Devices and push notifications: data-only pushes, Android only, devices are installations |
 
 A new decision gets the next number, the date and its status, in the same shape.

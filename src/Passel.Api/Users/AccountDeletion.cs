@@ -10,15 +10,16 @@ namespace Passel.Api.Users;
 /// <remarks>
 ///     <para>
 ///         One transaction deletes the user's row, and the foreign keys on <c>user_id</c>, all <c>ON DELETE CASCADE</c>,
-///         delete the rest in the same statement: the items, and the installations with their refresh-token hashes.
+///         delete the rest in the same statement: the items, the installations with their refresh-token hashes, and the
+///         Android devices' push tokens.
 ///         The same keys refuse an item or an installation written for the user once it is gone, so a send or a
 ///         sign-in that was already under way when the account was deleted can't leave anything behind. The
 ///         transaction also notifies every API instance, which ends the user's open event streams.
 ///     </para>
 ///     <para>
-///         <b>What comes later plugs in here.</b> A table of something per user, such as devices and push tokens,
-///         declares its <c>user_id</c> as a foreign key to the user with <c>ON DELETE CASCADE</c>, as the items and
-///         installations do, and goes with the account without a change to this class. Files keep their bytes outside
+///         <b>What comes later plugs in here.</b> A table of something per user declares its <c>user_id</c> as a
+///         foreign key to the user with <c>ON DELETE CASCADE</c>, as the items, installations and push tokens do, and
+///         goes with the account without a change to this class. Files keep their bytes outside
 ///         PostgreSQL, where no transaction reaches: their rows go with the account like the rest, and the bytes are
 ///         deleted after the commit, at the marked step in <see cref="Delete" />.
 ///     </para>

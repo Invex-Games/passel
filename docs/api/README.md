@@ -2,7 +2,7 @@
 
 [`openapi.yaml`](openapi.yaml) is the HTTP contract that the API, the web app, the extension and the Android app are built against. This page covers what OpenAPI expresses badly: authentication, the conventions every endpoint shares, ordering and paging, and the live event stream. Where the two disagree, fix whichever is wrong in the same pull request.
 
-**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, and [deleting and exporting the account](#deleting-and-exporting-the-account). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
+**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, [deleting and exporting the account](#deleting-and-exporting-the-account), and [devices and push](#devices-and-push). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
 
 ## Endpoints
 
@@ -20,6 +20,11 @@
 | `GET /api/items/{id}` | One item |
 | `DELETE /api/items/{id}` | Deletes an item |
 | `GET /api/events` | The live event stream |
+| `GET /api/devices` | The signed-in user's devices |
+| `PUT /api/devices/current` | Names the caller's own device |
+| `PUT /api/devices/current/push` | Sets the caller's own device's FCM token |
+| `DELETE /api/devices/current/push` | Clears it |
+| `DELETE /api/devices/{id}` | Signs a device out |
 | `POST /api/client-errors` | Reports a client's unhandled error. Needs no credentials |
 
 ## Where the API lives
@@ -95,7 +100,7 @@ Passel has room for a fixed number of accounts, 100 unless the owner sets anothe
 - **A refresh whose response is lost** leaves the client holding a refresh token the server has already rotated. Sending it again signs the installation out, so the user signs in again. That is the price of reuse detection.
 - **A 401 from refresh** means the installation is signed out (expired, reused, signed out, or its account gone). The client clears its tokens and shows the sign-in page.
 
-**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens are refused from the next request on. An event stream it already has open isn't closed; it ends when its access token expires, within 15 minutes. It answers **204** for any refresh token, known, rotated or not, so a client can sign out without checking anything first; only a body that isn't JSON gets a 400 or 415.
+**Signing out.** `POST /api/auth/sign-out` with `{ "refreshToken": "..." }` revokes the installation, and its access tokens are refused from the next request on. An event stream it already has open isn't closed; it ends when its access token expires, within 15 minutes. Another device of the account can sign it out too, and that ends its streams at once ([Signing a device out](#signing-a-device-out)). It answers **204** for any refresh token, known, rotated or not, so a client can sign out without checking anything first; only a body that isn't JSON gets a 400 or 415.
 
 **Event streams** end when the access token that opened them expires: the server closes the stream, and the client reconnects with a fresh token as after any other close. A stream opened with the development scheme has no token and doesn't end on its own.
 
@@ -234,7 +239,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 ```
 
 - **The body names the account,** by the `id` that `GET /api/me` gives. A body that names another account, or no account, deletes nothing and gets a **400** whose `errors` has `userId`. That guards against a request meant for another account, such as one sent with a token kept from before the user switched accounts. Clients also ask the user to confirm before they send it.
-- **Everything goes:** the user, every item, and every installation with its refresh token. Only the backups keep a copy, for up to 90 days ([0009](../decisions/0009-backups.md)). A send or a sign-in that was already under way when the account was deleted can't leave anything behind either: the database refuses what it would write, and the request gets **401**.
+- **Everything goes:** the user, every item, and every installation with its refresh token and push token. Only the backups keep a copy, for up to 90 days ([0009](../decisions/0009-backups.md)). A send or a sign-in that was already under way when the account was deleted can't leave anything behind either: the database refuses what it would write, and the request gets **401**.
 - **Every token stops working at once,** on every device, from the next request on: access tokens get **401**, and refreshing gets **401**. Unlike [signing out](#google-sign-in), deletion also ends the account's open [event streams](#live-events) at once, on every instance of the API. There is no `item-deleted` for each item: the stream ends, and reconnecting gets 401.
 - **Retrying.** A retry after a lost response gets 401, since the account and its tokens are gone. A client that was deleting treats that 401 as done, clears its tokens and shows the sign-in page.
 - **The place frees up.** The [signup cap](#the-signup-cap) counts the accounts that exist, so another account can be created once this answers. Signing in again with the same Google account creates a new, empty account, with a new `id`, if Passel has room for it.
@@ -253,6 +258,67 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 - **Streamed.** The API writes the items as it reads them, in one query, so the export is one consistent snapshot, and a large one starts arriving at once.
 - **Files, when they arrive,** appear in `items` like any other kind, and their contents come as a zip from an endpoint of their own, each file named by its item's `id`. This document's shape stays as it is; new properties may be added, which clients ignore.
 
+## Devices and push
+
+A device is an installation: each sign-in is one, with its own refresh token ([0018](../decisions/0018-devices-and-push.md)). New items are pushed to the account's Android devices through FCM, as data-only messages, and the web app and the extension keep their live [event streams](#live-events).
+
+| Endpoint | What it does |
+|-|-|
+| `GET /api/devices` | The caller's signed-in devices, most recently seen first, with the caller's own marked `current` |
+| `PUT /api/devices/current` | Names the caller's own device: `{ "name": "Pixel 8", "kind": "android" }` |
+| `PUT /api/devices/current/push` | Sets the caller's own device's FCM token: `{ "token": "..." }` |
+| `DELETE /api/devices/current/push` | Clears it |
+| `DELETE /api/devices/{id}` | Signs a device out, from any device of the same account |
+
+**Why these paths.** The caller's own device is `current`, never an id, as the signed-in user is `/api/me`: a device only ever describes itself and sets its own token, so it needs no id for that, and can't name another device by mistake. Only signing out names a device, by the `id` the list gives. That `id` is a public id like the others, but of the installation's session, never of the installation itself, which is half its refresh tokens.
+
+### The device list
+
+```json
+{ "devices": [ { "id": "Hq3vN8mXr2Tk7Lp4WcZ9sBd", "name": "Pixel 8", "kind": "android", "signedInAt": "2026-12-21T09:00:00.000Z", "lastSeenAt": "2026-12-21T10:15:30.123Z", "current": true, "push": true } ] }
+```
+
+- **Every device still signed in,** most recently seen first. A device whose refresh token expired is gone from the list.
+- **`name` and `kind` are the device's own,** set by `PUT /api/devices/current`, and `null` until it says. Clients send it after each sign-in, and again when the name changes. `kind` is `android`, `web` or `extension`; `name` is trimmed, and 1 to 64 characters with no control characters. It answers **200** with the device as the list now shows it.
+- **`lastSeenAt`** is when the device last signed in or refreshed its tokens, so it lags real use by up to the 15 minutes an access token lasts.
+- **`push`** says whether the device has an FCM token. The token itself is never returned.
+
+### Push tokens
+
+- **`PUT /api/devices/current/push`** sets the device's FCM registration token, replacing any it had, and answers **204**. The Android app sends it after signing in and whenever FCM gives it a new one. A token is 1 to 4,096 characters from `A-Z`, `a-z`, `0-9`, `-`, `_`, `:` and `.`; anything else gets **400**.
+- **One token, one device.** Setting a token takes it from any other device that had it, of any account. So a phone signed in to a second account stops getting the first account's pushes, even if the first never signed out.
+- **`DELETE /api/devices/current/push`** stops pushes to the device, and answers **204** whether or not it had a token. Signing out, by any route, and deleting the account delete the token too.
+- **Tokens FCM refuses are deleted:** when FCM says a token is unregistered, belongs to another Firebase project, or isn't a valid token. The device then shows `push: false`, and the app sets a new token when FCM gives it one.
+- **Never logged,** by the API or anything it calls.
+
+### What a push carries
+
+When an item is sent, every other signed-in device of the account with a token gets one FCM message. The device it was sent from never does. The message is data only, with no `notification` block, sent at high priority, and its `data` holds no content of the item:
+
+```json
+{ "type": "item-created", "itemId": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "kind": "note", "deviceId": "Hq3vN8mXr2Tk7Lp4WcZ9sBd" }
+```
+
+- **The app fetches the item** with `GET /api/items/{itemId}` over its own signed-in connection, and shows a local notification. Google sees only the ids and the kind.
+- **`deviceId`** is the device the message is for. An app that has since signed in again, perhaps to another account, drops a message whose `deviceId` isn't its own.
+- **A `type` the app doesn't know** is ignored, so later messages can be added.
+- **Best effort.** The API sends pushes in the background, after the send is committed, so a send never waits for FCM. It tries a push up to four times while FCM is busy or unreachable, then gives up; a push still waiting when the API stops is lost. The item is in the feed either way.
+- **Without an FCM key** the API sends no pushes, and everything else works as before ([Deploying](../deploying.md#push-notifications)). The endpoints above still answer as they do with one.
+
+### Signing a device out
+
+`DELETE /api/devices/{id}`, from any device of the account, answers **204**:
+
+- **The device's tokens stop working** from the next request on: its access tokens get **401**, and refreshing gets **401**, as after it [signs out](#google-sign-in) itself.
+- **Its push token goes** with it.
+- **Its open event streams end at once,** on every instance of the API, as when the account is deleted. Reconnecting gets **401**.
+- **Not found:** a malformed id, another account's device, and one already signed out all get **404**.
+- **A device may sign itself out** this way too; `POST /api/auth/sign-out` with its refresh token is the usual way.
+
+### Under the development scheme
+
+The development scheme signs in no installation, so it has no device: the list is empty, and `PUT /api/devices/current`, `PUT` and `DELETE /api/devices/current/push` get **403**. A debug build that tests push signs in with Google.
+
 ## Ordering and paging
 
 - **Newest first.** The feed lists items newest first, on every client. The API orders them by id, in creation order, and that order is the one clients show.
@@ -268,7 +334,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 ### Reading the stream
 
 - **With `fetch`, not `EventSource`.** The stream needs the `Authorization` header, which `EventSource` can't send. The web app and the extension read the response body with `fetch` and parse the frames themselves. The Android app uses Dart's `http` client in the same way.
-- **In the extension, an open page holds the stream,** not the service worker. Chrome stops a Manifest V3 service worker after about 30 seconds without extension events, and the bytes of an open `fetch` stream don't count as activity. So the side panel or popup opens the stream while it is open, and starts from `resync` each time it opens. With no extension page open, the extension has no live stream; push notifications cover that case later ([Later](#later)).
+- **In the extension, an open page holds the stream,** not the service worker. Chrome stops a Manifest V3 service worker after about 30 seconds without extension events, and the bytes of an open `fetch` stream don't count as activity. So the side panel or popup opens the stream while it is open, and starts from `resync` each time it opens. With no extension page open, the extension has no live stream; push notifications don't cover it either: they go to the Android app only ([0018](../decisions/0018-devices-and-push.md)).
 - **The parser follows the specification's rules:**
   - Lines end in LF, CR or CRLF.
   - `event:`, `data:`, `id:` and `retry:` are fields.
@@ -358,8 +424,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 |-|-|
 | Files | A third item kind, `file`: an upload endpoint, then a send that names the upload, a download and a thumbnail. Files are served under `Content-Security-Policy: sandbox` ([poc-notes](../poc-notes.md)) |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
-| Devices | `/api/devices`: one per installation, registered idempotently with a client-generated installation id. A send may name the device it came from. Today every sign-in is a new installation, which this ties to a device |
-| Push tokens | An FCM token per Android device, set and removed under `/api/devices/{id}/push`, never returned or logged. A push goes to the sender's other devices only ([0012](../decisions/0012-fcm-authentication.md)) |
 | Exporting files | The files of an [export](#exporting), as a zip, each named by its item's `id` ([0010](../decisions/0010-privacy-and-deletion.md)) |
 | Limits | Item and storage quotas (files at 100 MB each and 1 GB a user, [0017](../decisions/0017-tokens-and-limits.md)), and caps on open event streams. The [rate limits](#rate-limits) are built |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |

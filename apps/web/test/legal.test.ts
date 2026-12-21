@@ -65,6 +65,11 @@ describe('the privacy policy', () => {
             expect(text).toContain(name);
     });
 
+    it('says a push message carries none of what was sent', () => {
+        render(PrivacyPolicy);
+        expect(document.body.textContent ?? '').toContain('A push message carries none of what you sent');
+    });
+
     it('links to the terms and back to the app', () => {
         expect(render(PrivacyPolicy).footerLinks).toEqual(['/', '/privacy', '/terms']);
     });

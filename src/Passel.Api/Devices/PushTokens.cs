@@ -8,8 +8,8 @@ using Weasel.Postgresql.Tables;
 
 namespace Passel.Api.Devices;
 
-/// <summary>A device to push to: its installation, for cleaning up, and its FCM token.</summary>
-public sealed record PushTarget(Guid InstallationId, string Token);
+/// <summary>A device to push to: its installation, for cleaning up, its session id, which is its device id, and its FCM token.</summary>
+public sealed record PushTarget(Guid InstallationId, Guid SessionId, string Token);
 
 /// <summary>
 ///     The FCM tokens of the Android devices (decision 0018): at most one per installation, and each token on at most
@@ -124,7 +124,7 @@ public sealed partial class PushTokens(NpgsqlDataSource dataSource, TimeProvider
     {
         await using var command = dataSource.CreateCommand(
             $"""
-             select p.installation_id, p.token from {Table} p join {Installations.Table} i on i.id = p.installation_id
+             select p.installation_id, i.session_id, p.token from {Table} p join {Installations.Table} i on i.id = p.installation_id
              where p.user_id = $1 and i.expires_at > $2 and i.session_id is distinct from $3
              """);
 
@@ -136,7 +136,7 @@ public sealed partial class PushTokens(NpgsqlDataSource dataSource, TimeProvider
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
         while (await reader.ReadAsync(cancellationToken))
-            targets.Add(new(reader.GetGuid(0), reader.GetString(1)));
+            targets.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2)));
 
         return targets;
     }

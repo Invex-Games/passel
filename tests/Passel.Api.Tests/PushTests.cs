@@ -44,6 +44,9 @@ public sealed class PushTests(ApiFixture fixture)
         await SetToken(tablet, tokens["tablet"]);
         await SetToken(someoneElse, tokens["someoneElse"]);
 
+        var phoneId = await CurrentId(phone);
+        var tabletId = await CurrentId(tablet);
+
         const string secret = "The note's text, which never goes to Google";
         using var sent = await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = secret }, Ct);
         Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
@@ -60,8 +63,9 @@ public sealed class PushTests(ApiFixture fixture)
         foreach (var message in messages)
         {
             Fixtures.AssertMatches("push/item-created.json",
-                System.Text.Json.JsonSerializer.SerializeToElement(message.Data), except: ["itemId"]);
+                System.Text.Json.JsonSerializer.SerializeToElement(message.Data), except: ["itemId", "deviceId"]);
             Assert.Equal(itemId, message.Data["itemId"]);
+            Assert.Equal(message.Token == tokens["phone"] ? phoneId : tabletId, message.Data["deviceId"]);
             Assert.Matches(Fixtures.IdPattern(), message.Data["itemId"]);
 
             // Data only: no notification block, and nothing of the item but its id and kind
@@ -249,6 +253,10 @@ public sealed class PushTests(ApiFixture fixture)
     private static async Task SetToken(SignedIn device, string token) =>
         Assert.Equal(HttpStatusCode.NoContent,
             (await device.Client.PutAsJsonAsync("/api/devices/current/push", new { token }, Ct)).StatusCode);
+
+    private static async Task<string> CurrentId(SignedIn device) =>
+        (await (await device.Client.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices").EnumerateArray()
+        .Single(d => d.GetProperty("current").GetBoolean()).GetProperty("id").GetString()!;
 
     private static async Task<bool> HasPush(SignedIn device) =>
         (await (await device.Client.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices").EnumerateArray()

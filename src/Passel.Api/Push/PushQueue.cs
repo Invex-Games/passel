@@ -60,6 +60,7 @@ public sealed partial class PushDispatcher(
     PushQueue queue,
     PushTokens tokens,
     IServiceProvider services,
+    Ids.PublicIds ids,
     IHostEnvironment environment,
     TimeProvider time,
     ILogger<PushDispatcher> logger) : BackgroundService
@@ -76,12 +77,16 @@ public sealed partial class PushDispatcher(
     /// <summary>The longest wait between tries, whatever FCM's <c>Retry-After</c> says.</summary>
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(60);
 
-    /// <summary>A message's <c>data</c>: all strings, as FCM requires.</summary>
-    public static Dictionary<string, string> Data(PushJob job) => new()
+    /// <summary>
+    ///     A message's <c>data</c>: all strings, as FCM requires. <c>deviceId</c> names the device it is for, so an app
+    ///     that has since signed in again, perhaps to another account, drops a message meant for its earlier sign-in.
+    /// </summary>
+    public static Dictionary<string, string> Data(PushJob job, string deviceId) => new()
     {
         ["type"] = ItemCreated,
         ["itemId"] = job.ItemId,
         ["kind"] = job.Kind,
+        ["deviceId"] = deviceId,
     };
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -127,9 +132,8 @@ public sealed partial class PushDispatcher(
             return;
         }
 
-        var data = Data(job);
-
-        await Task.WhenAll(targets.Select(target => PushOne(fcm, target, data, cancellationToken)));
+        await Task.WhenAll(targets.Select(target =>
+            PushOne(fcm, target, Data(job, ids.Encode(target.SessionId)), cancellationToken)));
     }
 
     private async Task PushOne(FcmClient fcm, PushTarget target, Dictionary<string, string> data,
