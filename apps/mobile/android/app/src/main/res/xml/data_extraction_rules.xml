@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. android:allowBackup="false" already turns off cloud backup there, but not
+     device-to-device transfer, so the secure token store is excluded from both. flutter_secure_storage
+     keeps the encrypted values in FlutterSecureStorage.xml and their wrapped key in
+     FlutterSecureKeyStorage.xml; the key that unwraps it is in the Android Keystore, which is never
+     copied, so a copied store couldn't be read and would hold a refresh token this device had used.
+     The rules for older versions are in full_backup_content.xml -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
+    </device-transfer>
+</data-extraction-rules>

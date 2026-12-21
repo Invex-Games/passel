@@ -1,8 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Out of backups, and the secure token store out of device-to-device transfer too, which
+         allowBackup="false" doesn't stop on Android 12 and later (res/xml/) -->
     <application
         android:label="Passel"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <!-- singleTask: a share while Passel runs goes to the running activity (onNewIntent),
