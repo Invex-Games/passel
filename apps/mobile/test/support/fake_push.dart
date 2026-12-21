@@ -60,6 +60,12 @@ final class FakeNotifications implements LocalNotifications {
   int requests = 0;
   final List<ItemCreatedPush> shown = [];
 
+  /// The test adds a tap on a notification.
+  final taps = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get opened => taps.stream;
+
   @override
   Future<void> show(ItemCreatedPush push) async => shown.add(push);
 

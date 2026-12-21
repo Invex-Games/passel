@@ -204,6 +204,25 @@ void main() {
 
       await unmount(tester);
     });
+
+    testWidgets('a tap on a notification goes back to the feed', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      await tester.tap(find.byTooltip('More'));
+      await settle(tester);
+      await tester.tap(find.text('Devices'));
+      await settle(tester);
+      expect(find.byType(DevicesScreen), findsOneWidget);
+
+      notifications.taps.add(null);
+      await settle(tester);
+
+      expect(find.byType(DevicesScreen), findsNothing);
+      expect(find.text('Passel'), findsWidgets);
+
+      await unmount(tester);
+    });
   });
 
   group('describing when a device was last seen', () {

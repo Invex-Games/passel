@@ -106,6 +106,12 @@ final class PushRegistration extends Notifier<PushState> {
   // The last session's token deletion, which the next session's token waits for
   Future<void> _forgotten = Future.value();
 
+  // This session's newest FCM token, and the last one the API took. Uploads go one at a time, each
+  // sending the newest, so an older token never lands after a newer one
+  String? _latestToken;
+  String? _sentToken;
+  Future<void> _uploads = Future.value();
+
   @override
   PushState build() {
     _api = ref.read(passelApiProvider);
@@ -181,6 +187,8 @@ final class PushRegistration extends Notifier<PushState> {
     _stopListening();
     _pending = false;
     _failures = 0;
+    _latestToken = null;
+    _sentToken = null;
     state = const PushState();
 
     // A session that starts from none keeps the stored id, this installation's from an earlier run,
@@ -238,17 +246,23 @@ final class PushRegistration extends Notifier<PushState> {
       await _forgotten;
       if (epoch != _epoch) return;
 
-      final String? token;
-      try {
-        token = await _messaging.token();
-      } on Object {
-        // FCM can't register this installation (no Google Play services, or options it refuses):
-        // push stays off, and nothing more is sent
-        return;
-      }
-      if (token == null || epoch != _epoch) return;
+      // Before the token is asked for, so a rotation while it is fetched or sent isn't missed
+      _refreshes ??= _messaging.tokenRefreshes.listen((token) {
+        if (epoch != _epoch) return;
+        _latestToken = token;
+        unawaited(_sendRotated(epoch));
+      });
 
-      await _api.setPushToken(token);
+      // A failure, such as FCM out of reach, is tried again with the rest. No token at all (no
+      // Google Play services) leaves push off, and nothing more is sent
+      final before = _latestToken;
+      final token = await _messaging.token();
+      if (epoch != _epoch) return;
+      if (_latestToken == before) _latestToken = token;
+      if (_latestToken == null) return;
+
+      // Sent on every start of the app, so a device the API made again, with no token, gets it back
+      await _upload(epoch);
       if (epoch != _epoch) return;
 
       _failures = 0;
@@ -258,10 +272,6 @@ final class PushRegistration extends Notifier<PushState> {
         (Object _) => false,
       );
       if (epoch == _epoch) state = state.copyWith(promptAnswered: answered);
-
-      _refreshes ??= _messaging.tokenRefreshes.listen(
-        (token) => unawaited(_setRotated(epoch, token)),
-      );
     } on Object catch (e) {
       if (epoch != _epoch) return;
       // A 401 means signed out, which ends the session; anything else is tried again
@@ -270,12 +280,24 @@ final class PushRegistration extends Notifier<PushState> {
     }
   }
 
-  Future<void> _setRotated(int epoch, String token) async {
-    if (epoch != _epoch) return;
-
-    try {
+  /// Sends the newest token, after any upload already under way.
+  Future<void> _upload(int epoch) {
+    final upload = _uploads.then((_) async {
+      final token = _latestToken;
+      if (epoch != _epoch || token == null || token == _sentToken) return;
       await _api.setPushToken(token);
-      if (epoch == _epoch) state = state.copyWith(registered: true);
+      if (epoch == _epoch) _sentToken = token;
+    });
+    _uploads = upload.catchError((Object _) {});
+    return upload;
+  }
+
+  Future<void> _sendRotated(int epoch) async {
+    try {
+      await _upload(epoch);
+      if (epoch == _epoch && _sentToken != null) {
+        state = state.copyWith(registered: true);
+      }
     } on Object catch (e) {
       if (epoch != _epoch) return;
       if (e is ApiException && (e.isUnauthorized || e.status == 403)) return;

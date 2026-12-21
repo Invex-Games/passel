@@ -175,12 +175,32 @@ void main() {
 
     test('no token from FCM leaves push off, and sends nothing', () {
       run(() {
-        messaging.tokenError = StateError('No Google Play services');
+        messaging.nextToken = null;
         signIn();
         answerDescribe();
 
         expect(api.pushTokenRequests, isEmpty);
         expect(push().registered, isFalse);
+
+        async.elapse(const Duration(hours: 1));
+        expect(api.describeRequests, hasLength(1));
+      });
+    });
+
+    test('a failure to get the token from FCM is tried again', () {
+      run(() {
+        messaging.tokenError = StateError('SERVICE_NOT_AVAILABLE');
+        signIn();
+        answerDescribe();
+        expect(api.pushTokenRequests, isEmpty);
+
+        messaging.tokenError = null;
+        async.elapse(PushRegistration.firstRetry * 2);
+        answerDescribe();
+
+        expect(api.pushTokenRequests.single.argument, 'token-1');
+        answerToken();
+        expect(push().registered, isTrue);
       });
     });
 
@@ -242,6 +262,55 @@ void main() {
         ]);
         answerToken();
         expect(push().registered, isTrue);
+      });
+    });
+
+    test(
+      'a rotation while the first token is sent follows it, newest last',
+      () {
+        run(() {
+          signIn();
+          answerDescribe();
+          expect(api.pushTokenRequests.single.argument, 'token-1');
+
+          // Rotated before the API answers: not sent alongside, but after
+          messaging.rotations.add('token-2');
+          async.elapse(Duration.zero);
+          expect(api.pushTokenRequests, hasLength(1));
+
+          answerToken();
+          expect(api.pushTokenRequests.map((r) => r.argument), [
+            'token-1',
+            'token-2',
+          ]);
+          answerToken();
+          expect(push().registered, isTrue);
+        });
+      },
+    );
+
+    test('rotations while one is sent send only the newest next', () {
+      run(() {
+        signIn();
+        answerDescribe();
+        answerToken();
+
+        messaging.rotations.add('token-2');
+        async.elapse(Duration.zero);
+        messaging.rotations.add('token-3');
+        messaging.rotations.add('token-4');
+        async.elapse(Duration.zero);
+        expect(api.pushTokenRequests, hasLength(2));
+
+        answerToken();
+        expect(api.pushTokenRequests.map((r) => r.argument), [
+          'token-1',
+          'token-2',
+          'token-4',
+        ]);
+        answerToken();
+        async.elapse(Duration.zero);
+        expect(api.pushTokenRequests, hasLength(3));
       });
     });
 

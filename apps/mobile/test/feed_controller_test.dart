@@ -979,5 +979,23 @@ void main() {
         expect(api.lastEventIds, hasLength(attempts));
       });
     });
+
+    test('never cuts a 429\'s Retry-After short', () {
+      run(() {
+        api.openFailures.add(tooManyRequests(90));
+        api.stream.close();
+        async.flushMicrotasks();
+        async.elapse(FeedController.defaultRetry);
+        expect(api.lastEventIds, hasLength(2));
+
+        controller().refresh();
+        async.elapse(Duration.zero);
+        expect(api.lastEventIds, hasLength(2));
+
+        async.elapse(const Duration(seconds: 90));
+        expect(api.lastEventIds, hasLength(3));
+        expect(feed().stream, StreamStatus.live);
+      });
+    });
   });
 }

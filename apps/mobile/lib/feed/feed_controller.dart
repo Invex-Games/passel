@@ -62,6 +62,7 @@ final class FeedController extends Notifier<FeedState> {
   StreamSubscription<SseMessage>? _subscription;
   Timer? _silenceTimer;
   Timer? _reconnectTimer;
+  bool _waitIsTheServers = false; // the reconnect wait is a 429's Retry-After
   Duration _retry = defaultRetry;
   int _failedAttempts = 0;
   String _lastEventId = '';
@@ -224,10 +225,12 @@ final class FeedController extends Notifier<FeedState> {
   }
 
   /// A push said something new was sent: a stream waiting to reconnect opens now, without its
-  /// backoff. A live stream brings the item by itself, and one that is opening, or signed out, is
-  /// left as it is.
+  /// backoff. A live stream brings the item by itself, and one that is opening, signed out, or
+  /// waiting out a 429's `Retry-After`, is left as it is.
   void refresh() {
-    if (_disposed || _reconnectTimer?.isActive != true) return;
+    if (_disposed || _reconnectTimer?.isActive != true || _waitIsTheServers) {
+      return;
+    }
 
     _failedAttempts = 0;
     _connect();
@@ -326,7 +329,8 @@ final class FeedController extends Notifier<FeedState> {
     // The exponent is capped so the shift can't overflow; the delay is capped at 60 s below
     var wait = _retry * (1 << min(_failedAttempts, 16));
     if (wait > maxReconnectDelay) wait = maxReconnectDelay;
-    if (atLeast != null && atLeast > wait) wait = atLeast;
+    _waitIsTheServers = atLeast != null && atLeast >= wait;
+    if (_waitIsTheServers) wait = atLeast!;
 
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(

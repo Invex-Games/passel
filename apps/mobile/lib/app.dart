@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -57,6 +59,7 @@ class _Home extends ConsumerStatefulWidget {
 
 class _HomeState extends ConsumerState<_Home> {
   late final AppLifecycleListener _lifecycle;
+  late final StreamSubscription<void> _notificationTaps;
 
   @override
   void initState() {
@@ -64,11 +67,17 @@ class _HomeState extends ConsumerState<_Home> {
     _lifecycle = AppLifecycleListener(
       onResume: () => ref.read(pushProvider.notifier).resumed(),
     );
+
+    // A notification names something new in the feed: a tap goes back to it from any route over it
+    _notificationTaps = ref.read(localNotificationsProvider).opened.listen((_) {
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    });
   }
 
   @override
   void dispose() {
     _lifecycle.dispose();
+    unawaited(_notificationTaps.cancel());
     super.dispose();
   }
 
