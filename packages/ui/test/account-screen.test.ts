@@ -21,12 +21,14 @@ vi.hoisted(() => {
 
 let component: ReturnType<typeof mount> | undefined;
 
-function render(props: Partial<Record<'onexport' | 'ondelete' | 'onback' | 'onsignout', unknown>> = {}) {
+type Handlers = { onback: () => void; onexport: () => Promise<void>; ondelete: () => Promise<void>; onsignout?: () => void };
+
+function render(props: Partial<Handlers> = {}) {
     const target = document.body.appendChild(document.createElement('div'));
     const handlers = {
-        onback: vi.fn(),
-        onexport: vi.fn(() => Promise.resolve()),
-        ondelete: vi.fn(() => Promise.resolve()),
+        onback: vi.fn<() => void>(),
+        onexport: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+        ondelete: vi.fn<() => Promise<void>>(() => Promise.resolve()),
         ...props,
     };
     component = mount(AccountScreen, { target, props: { user: 'Sam Example', ...handlers } });
