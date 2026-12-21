@@ -131,7 +131,7 @@
             class="bg-scrim/40 fixed inset-0 z-20 transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
         />
         <AlertDialog.Content
-            class="bg-surface-container-high text-on-surface rounded-xl-increased fixed top-1/2 left-1/2 z-30 flex w-[min(34rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 p-7 font-sans shadow-xl transition-[opacity,scale] duration-200 motion-reduce:transition-none starting:scale-95 starting:opacity-0"
+            class="bg-surface-container-high text-on-surface rounded-xl-increased fixed top-1/2 left-1/2 z-30 flex max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100%-2rem))] overflow-y-auto overscroll-contain -translate-x-1/2 -translate-y-1/2 flex-col gap-4 p-7 font-sans shadow-xl transition-[opacity,scale] duration-200 motion-reduce:transition-none starting:scale-95 starting:opacity-0"
         >
             <AlertDialog.Title class="text-headline-medium font-semibold">Delete your account?</AlertDialog.Title>
             <AlertDialog.Description class="text-body-large text-on-surface-variant flex flex-col gap-2">

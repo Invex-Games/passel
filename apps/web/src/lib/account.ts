@@ -62,7 +62,7 @@ export async function deleteAccount({ api, userId, ondeleted, signOut }: DeleteA
     const id = userId ?? (await api.me()).id;
     await api.deleteAccount(id);
     ondeleted?.();
-    // The API has already revoked every token, so the sign-out only clears this device's storage; the other tabs
-    // hear that and sign out too.
+    // The API has already revoked every token, so the sign-out only clears this device's storage, unless another
+    // account signed in meanwhile; the other tabs hear that and sign out too.
     await signOut?.();
 }

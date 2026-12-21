@@ -38,6 +38,11 @@ function button(name: string): HTMLButtonElement {
     return found;
 }
 
+/** The page's headings, but those inside a hidden part. */
+function visibleHeadings(): string[] {
+    return [...document.querySelectorAll('h1')].filter((h) => !h.closest('.hidden')).map((h) => h.textContent!);
+}
+
 async function render(): Promise<void> {
     const target = document.body.appendChild(document.createElement('div'));
     component = mount(Page, { target });
@@ -52,11 +57,25 @@ describe('the page', () => {
 
         button('Account').click();
         await settle();
-        expect(document.querySelector('h1')!.textContent).toBe('Account');
+        expect(visibleHeadings()).toEqual(['Account']);
 
         button('Back to feed').click();
         await settle();
+        expect(visibleHeadings()).toEqual(['Passel']);
         expect(document.body.textContent).toContain('Pick up milk');
+    });
+
+    it('keeps a note being written while the account screen is open', async () => {
+        await render();
+        const field = document.querySelector('textarea')!;
+        field.value = 'Half a thought';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+
+        button('Account').click();
+        await settle();
+        button('Back to feed').click();
+        await settle();
+        expect(document.querySelector('textarea')!.value).toBe('Half a thought');
     });
 
     it('deletes the account once confirmed, shows that it is deleted, then starts again empty', async () => {
@@ -72,7 +91,7 @@ describe('the page', () => {
         await settle();
 
         expect(fake.requests).toContain('DELETE /api/me');
-        expect(document.querySelector('h1')!.textContent).toBe('Your account is deleted');
+        expect(visibleHeadings()).toEqual(['Your account is deleted']);
         expect(fake.openStreams()).toBe(0);
 
         // Under the development scheme the next request makes a new, empty user.

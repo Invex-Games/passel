@@ -156,6 +156,44 @@ describe('deleting the account', () => {
         expect(fake.hasUser('google:sam')).toBe(true);
     });
 
+    it('counts a retry’s 401 as done without refreshing, when the refresh would get no answer', async () => {
+        const { fake, storage, api, user } = await signedIn();
+        let deletes = 0;
+        let refreshes = 0;
+        fake.intercept = async (request, next) => {
+            const path = new URL(request.url).pathname;
+            if (path === '/api/auth/refresh') {
+                refreshes++;
+                return new Response(null, { status: 503 });
+            }
+            if (isDeleteMe(request) && ++deletes === 1) {
+                await next();
+                return new Response(null, { status: 503 });
+            }
+            return undefined;
+        };
+
+        await expect(api.deleteAccount(user.id)).resolves.toBeUndefined();
+        expect(deletes).toBe(2);
+        expect(refreshes).toBe(0);
+        // The tokens are the caller's to forget, as the web app does with forgetDeleted.
+        expect(await storage.load()).not.toBeNull();
+    });
+
+    it('forgets the deleted account’s tokens, but not another account’s that signed in meanwhile', async () => {
+        const { auth, storage, user } = await signedIn();
+        const nonce = newNonce();
+        const other = await auth.signInWithGoogle(FakePassel.googleIdToken('alex', nonce, 'Alex'), nonce);
+
+        await auth.forgetDeleted(user.id);
+        expect(auth.state).toMatchObject({ status: 'signed-in', user: { id: other.id } });
+        expect((await storage.load())?.user.id).toBe(other.id);
+
+        await auth.forgetDeleted(other.id);
+        expect(auth.state.status).toBe('signed-out');
+        expect(await storage.load()).toBeNull();
+    });
+
     it('does not count a 401 on the first attempt as done', async () => {
         const { fake, auth, api, user } = await signedIn();
         await auth.signOut();

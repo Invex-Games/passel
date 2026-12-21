@@ -120,6 +120,8 @@ interface RequestOptions {
     readonly signal?: AbortSignal;
     /** Called after each request is sent, with its status, or 0 when it got no response. */
     readonly onSent?: (status: number) => void;
+    /** Whether a 401 stands as it is, with no refresh and no retry: a deletion's, once the account may be gone. */
+    readonly keep401?: () => boolean;
 }
 
 /**
@@ -161,7 +163,8 @@ export class ApiClient {
      * the user confirmed deleting, as `me()` or the sign-in answered it: if the credentials are another account's,
      * the API deletes nothing and answers 400. Retried like any `DELETE`; once a `DELETE` was sent and got no
      * response or a 5xx, so it may have deleted the account, a later 401 counts as done, because the account and its
-     * tokens are gone. A refresh that failed before any `DELETE` was sent doesn't count.
+     * tokens are gone. A refresh that failed before any `DELETE` was sent doesn't count. That 401 isn't refreshed:
+     * the refresh would fail too, and the credentials are the caller's to forget.
      */
     async deleteAccount(userId: string, signal?: AbortSignal): Promise<void> {
         let reached = false;
@@ -172,6 +175,7 @@ export class ApiClient {
             onSent: (status) => {
                 if (status === 0 || status >= 500) reached = true;
             },
+            keep401: () => reached,
         };
         for (let attempt = 0; ; attempt++) {
             try {
@@ -277,7 +281,7 @@ export class ApiClient {
     async #once(path: string, options: RequestOptions): Promise<Response> {
         const authorization = await this.#credentials.authorization(options.signal);
         let response = await this.#fetchOnce(path, options, authorization);
-        if (response.status === 401) {
+        if (response.status === 401 && !options.keep401?.()) {
             const refreshed = await this.#credentials.refreshAfter(authorization, options.signal);
             if (refreshed !== null) {
                 await response.body?.cancel().catch(() => {});

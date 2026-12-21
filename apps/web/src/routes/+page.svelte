@@ -62,12 +62,14 @@
             userId: session ? id : undefined,
             ondeleted: () => {
                 store.stop();
+                // Another tab signed in to another account while the deletion was under way: that one stays.
+                if (session && session.state.status === 'signed-in' && session.state.user.id !== id) return;
                 // A deleted development user's feed starts again empty, as a new user's.
                 feed = null;
                 view = 'feed';
                 deleted = true;
             },
-            signOut: session ? () => session.signOut() : undefined,
+            signOut: session ? () => session.forgetDeleted(id) : undefined,
         });
     }
 
@@ -115,6 +117,16 @@
     <AccountDeletedScreen ondone={() => (deleted = false)} footer={legal} />
 {:else if current.status === 'signed-in'}
     {#key current.user.id}
+        <!-- The feed stays mounted under the account screen, so a note being written is still there on the way back. -->
+        <div class={view === 'account' ? 'hidden' : 'contents'}>
+            <FeedScreen
+                store={feedFor(current.user.id).store}
+                user={current.user.name ?? 'your Google account'}
+                onaccount={() => (view = 'account')}
+                signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
+                footer={legal}
+            />
+        </div>
         {#if view === 'account'}
             <AccountScreen
                 user={current.user.name ?? 'your Google account'}
@@ -122,14 +134,6 @@
                 onexport={() => downloadExport(feedFor(current.user.id).api)}
                 ondelete={() => removeAccount(current.user.id)}
                 onsignout={session ? signOut : undefined}
-                footer={legal}
-            />
-        {:else}
-            <FeedScreen
-                store={feedFor(current.user.id).store}
-                user={current.user.name ?? 'your Google account'}
-                onaccount={() => (view = 'account')}
-                signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
                 footer={legal}
             />
         {/if}

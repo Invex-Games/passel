@@ -97,7 +97,7 @@ describe('deleteAccount', () => {
         const order: string[] = [];
         session.subscribe((state) => order.push(state.status));
 
-        await deleteAccount({ api, userId: user.id, ondeleted: () => order.push('deleted'), signOut: () => session.signOut() });
+        await deleteAccount({ api, userId: user.id, ondeleted: () => order.push('deleted'), signOut: () => session.forgetDeleted(user.id) });
 
         expect(fake.hasUser('google:sam')).toBe(false);
         expect(session.state.status).toBe('signed-out');
