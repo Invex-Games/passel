@@ -216,6 +216,21 @@ describe('a refresh refused with 429', () => {
         await expect(client(auth).me()).resolves.toBeDefined();
     });
 
+    it('goes on with the token it has when an early refresh gets one, without waiting', async () => {
+        const { fake, session, client, signIn, storage, advance } = setup();
+        const auth = session();
+        await signIn(auth);
+        const before = (await storage.load())!;
+        // 30 s before the token expires: inside the minute in which a request refreshes it first.
+        advance(870_000);
+        fake.limitNext('/api/auth/refresh', 40);
+
+        await expect(client(auth).me()).resolves.toBeDefined();
+        expect(fake.requests.filter((r) => r === 'POST /api/auth/refresh')).toHaveLength(1);
+        expect(await storage.load()).toEqual(before);
+        expect(auth.state.status).toBe('signed-in');
+    });
+
     it('answers a wait longer than it is willing to wait at once', async () => {
         const { fake, session, client, signIn } = setup();
         const auth = session({ maxRefreshWaitMs: 10_000 });

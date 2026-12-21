@@ -3,7 +3,7 @@
 // and its own storage; this is the part they share.
 
 import { ApiError, errorFrom, waitSeconds, type Credentials } from './api.ts';
-import { globalTimers, raceAbort, sleep, type Timers } from './timing.ts';
+import { globalTimers, isAbort, raceAbort, sleep, type Timers } from './timing.ts';
 import { parseTokens, type Tokens, type User } from './types.ts';
 
 /** What a client keeps of a sign-in. */
@@ -298,7 +298,16 @@ export class AuthSession implements Credentials {
         const session = this.#session;
         if (!session) throw new ApiError(401, null, 'Not signed in');
         if (this.#now() < session.accessTokenExpiresAt - this.#marginMs) return bearer(session);
-        const refreshed = await this.refreshAfter(bearer(session), signal);
+        // Refreshed early, while the token still works: a refresh that fails, or that a 429 would hold up, leaves
+        // the request to go with the token it has.
+        const early = this.#now() < session.accessTokenExpiresAt;
+        let refreshed: string | null;
+        try {
+            refreshed = await this.#refresh(bearer(session), signal, !early);
+        } catch (error) {
+            if (early && !isAbort(error) && this.#now() < session.accessTokenExpiresAt) return bearer(session);
+            throw error;
+        }
         if (refreshed === null) throw new ApiError(401, null, 'Signed out');
         return refreshed;
     }
@@ -310,11 +319,19 @@ export class AuthSession implements Credentials {
      * after the retries, keeping the tokens either way. A caller whose `signal` aborts stops waiting; the refresh
      * goes on for the others.
      */
-    async refreshAfter(rejected: string, signal?: AbortSignal): Promise<string | null> {
+    refreshAfter(rejected: string, signal?: AbortSignal): Promise<string | null> {
+        return this.#refresh(rejected, signal, true);
+    }
+
+    /**
+     * `refreshAfter`, where `waitOut429` says whether a 429 is waited out and tried again. An early refresh, made while
+     * the token still works, answers its 429 at once instead. One that joins a refresh already running shares it.
+     */
+    async #refresh(rejected: string, signal: AbortSignal | undefined, waitOut429: boolean): Promise<string | null> {
         // The account the rejected token belonged to, taken now: a refresh already running may be another account's.
         const rejectedUser = this.#tokenUsers.get(rejected);
         // Not aborted by one caller's signal: other callers wait on the same refresh, and its answer must be stored.
-        this.#refreshing ??= this.#refreshWithRetries(rejected).finally(() => {
+        this.#refreshing ??= this.#refreshWithRetries(rejected, waitOut429).finally(() => {
             this.#refreshing = null;
         });
         const refreshed = await raceAbort(this.#refreshing, signal);
@@ -341,13 +358,13 @@ export class AuthSession implements Credentials {
      * sign-out or a sign-in in any context isn't held up by it; each try reads the stored tokens afresh under the
      * lock, so one that another context refreshed meanwhile is used as it is rather than refreshed again.
      */
-    async #refreshWithRetries(rejected: string): Promise<string | null> {
+    async #refreshWithRetries(rejected: string, waitOut429: boolean): Promise<string | null> {
         for (let attempt = 0; ; attempt++) {
             try {
                 return await this.#lock(() => this.#refreshLocked(rejected));
             } catch (error) {
                 const wait = error instanceof ApiError ? error.retryAfterMs : null;
-                if (wait === null || attempt >= this.#refreshRetries || wait > this.#maxRefreshWaitMs) throw error;
+                if (wait === null || !waitOut429 || attempt >= this.#refreshRetries || wait > this.#maxRefreshWaitMs) throw error;
                 await sleep(wait, this.#timers);
             }
         }
