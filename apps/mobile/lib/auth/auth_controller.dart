@@ -44,6 +44,11 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
   int _epoch = 0;
   int _sessions = 0;
 
+  // The session whose deletion is being sent, and the session whose earlier attempt may have gone
+  // through without the app hearing so: either way, the account may be gone
+  int? _deletionInFlight;
+  int? _deletionDoubted;
+
   String? _refreshToken;
   String? _accessToken;
   Duration _accessExpiresAt = Duration.zero;
@@ -220,7 +225,9 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
     switch (state) {
       case AuthSignedIn(session: final current) when current == session:
-      case AuthSignedOut():
+        break;
+      // Signed out with no session since: this one's, by its ended streams or by the user
+      case AuthSignedOut() when session == _sessions:
         break;
       default:
         return;
@@ -231,6 +238,34 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
     await Future.wait([_clearStore(), _google.signOut()]);
   }
+
+  /// A deletion for [session] is on its way to the API ([inFlight] true), or no longer ([inFlight]
+  /// false, once the API has answered it). While it is, a refresh the API refuses means the account
+  /// is gone, and shows [AuthAccountDeleted] rather than the sign-in page.
+  void deletionInFlight({required int session, required bool inFlight}) {
+    if (inFlight) {
+      if (_isSession(session)) _deletionInFlight = session;
+    } else if (_deletionInFlight == session) {
+      _deletionInFlight = null;
+    }
+  }
+
+  /// Whether an earlier deletion for [session] may have deleted the account anyway: it had no
+  /// answer, or a server fault ([doubted] true); or the API has since answered that nothing was
+  /// deleted ([doubted] false). Until the session ends, a refresh the API refuses after a doubted
+  /// deletion means the account is gone, as the contract's retry rule says.
+  void deletionDoubted({required int session, required bool doubted}) {
+    if (doubted) {
+      if (_isSession(session)) _deletionDoubted = session;
+    } else if (_deletionDoubted == session) {
+      _deletionDoubted = null;
+    }
+  }
+
+  bool _isSession(int session) => switch (state) {
+    AuthSignedIn(session: final current) => current == session,
+    _ => false,
+  };
 
   /// From "Account deleted" on to the sign-in page.
   void dismissDeleted() {
@@ -299,6 +334,15 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
       if (epoch != _epoch) return null;
 
       if (e.isUnauthorized) {
+        // After a deletion that may have gone through, the account is gone: its tokens ended with it
+        if (state case AuthSignedIn(:final session)
+            when session == _deletionInFlight || session == _deletionDoubted) {
+          _clear();
+          state = const AuthAccountDeleted();
+          await Future.wait([_clearStore(), _google.signOut()]);
+          return null;
+        }
+
         // Expired, reused, signed out elsewhere, or the account is gone
         _clear();
         state = const AuthSignedOut(
@@ -356,6 +400,8 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
   void _clear() {
     _epoch++;
+    _deletionInFlight = null;
+    _deletionDoubted = null;
     _refreshToken = null;
     _accessToken = null;
     _accessExpiresAt = Duration.zero;

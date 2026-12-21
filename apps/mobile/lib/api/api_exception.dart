@@ -2,7 +2,12 @@ import 'dart:convert';
 
 /// A request that failed: with an HTTP status, or with none when no response arrived.
 final class ApiException implements Exception {
-  const ApiException({this.status, required this.message, this.type});
+  const ApiException({
+    this.status,
+    required this.message,
+    this.type,
+    this.unsent = false,
+  });
 
   /// Reads an error response. Clients branch on the status, and show the problem's `detail`, or its
   /// `title` when there is no `detail`; a validation problem's first message is more useful than its
@@ -51,6 +56,10 @@ final class ApiException implements Exception {
 
   /// The problem's `type` URI, when the response had one.
   final String? type;
+
+  /// True when no request that could have taken effect reached the API: getting or renewing the
+  /// credentials failed first. A deletion that failed so certainly didn't happen.
+  final bool unsent;
 
   /// The `type` of the signup cap's 403: Passel has room for no more accounts.
   static const fullProblemType = 'https://passel.link/problems/full';

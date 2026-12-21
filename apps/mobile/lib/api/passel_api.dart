@@ -25,7 +25,9 @@ abstract interface class PasselApi {
 
   /// Deletes the signed-in user's account, which [userId] must name (`DELETE /api/me`), and answers
   /// once the API has deleted it. A 400 means [userId] isn't the caller's, and nothing was deleted.
-  Future<void> deleteAccount(String userId);
+  /// [inFlight] hears true as each attempt is sent and false once the API answers it, so a request
+  /// that fails with no answer is still in flight: it may have deleted the account.
+  Future<void> deleteAccount(String userId, {void Function(bool)? inFlight});
 }
 
 /// The API over HTTP, with the `Authorization` header from [Credentials]. A request the API answers
@@ -87,11 +89,17 @@ final class HttpPasselApi implements PasselApi {
   }
 
   @override
-  Future<void> deleteAccount(String userId) async {
-    final response = await _send('DELETE', _uri('/api/me'), {
-      ..._headers,
-      'Content-Type': 'application/json',
-    }, body: jsonEncode({'userId': userId}));
+  Future<void> deleteAccount(
+    String userId, {
+    void Function(bool)? inFlight,
+  }) async {
+    final response = await _send(
+      'DELETE',
+      _uri('/api/me'),
+      {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'userId': userId}),
+      inFlight: inFlight,
+    );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException.fromResponse(response.statusCode, response.body);
@@ -204,22 +212,45 @@ final class HttpPasselApi implements PasselApi {
     Uri uri,
     Map<String, String> headers, {
     String? body,
+    void Function(bool)? inFlight,
   }) async {
-    Future<http.Response> attempt(String authorization) => sendRequest(
-      _client,
-      method,
-      uri,
-      {...headers, 'Authorization': authorization},
-      body: body,
-      timeout: requestTimeout,
-    );
+    Future<http.Response> attempt(String authorization) async {
+      inFlight?.call(true);
+      final response = await sendRequest(
+        _client,
+        method,
+        uri,
+        {...headers, 'Authorization': authorization},
+        body: body,
+        timeout: requestTimeout,
+      );
+      inFlight?.call(false);
+      return response;
+    }
 
-    final authorization = await _credentials.authorization();
+    final authorization = await _beforeSending(_credentials.authorization);
     final response = await attempt(authorization);
     if (response.statusCode != 401) return response;
 
-    final renewed = await _credentials.renew(authorization);
+    // The first attempt was refused, so a failure to renew leaves nothing done
+    final renewed = await _beforeSending(
+      () => _credentials.renew(authorization),
+    );
     return renewed == null ? response : attempt(renewed);
+  }
+
+  /// [credentials]' failure, marked [ApiException.unsent]: no request it was for took effect.
+  static Future<T> _beforeSending<T>(Future<T> Function() credentials) async {
+    try {
+      return await credentials();
+    } on ApiException catch (e) {
+      throw ApiException(
+        status: e.status,
+        message: e.message,
+        type: e.type,
+        unsent: true,
+      );
+    }
   }
 
   static T _decode<T>(http.Response response, T Function(Object? json) read) {
