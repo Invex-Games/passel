@@ -111,7 +111,7 @@ public static class EventEndpoints
     ///     whole milliseconds and runs on a coarser clock than the one tokens are checked against, so each time it fires
     ///     it looks at the clock and, if it was early, waits again for what is left.
     /// </summary>
-    private static ITimer CancelAfterExpiry(CancellationTokenSource expired, DateTimeOffset expiresAt, TimeProvider time)
+    internal static ITimer CancelAfterExpiry(CancellationTokenSource expired, DateTimeOffset expiresAt, TimeProvider time)
     {
         ITimer? timer = null;
 
