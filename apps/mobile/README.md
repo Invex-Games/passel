@@ -1,6 +1,6 @@
 # Passel for Android
 
-The Flutter app: Google sign-in, the feed, newest first and live, and a sheet to send a link or a note, which text shared from another app opens. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
+The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link or a note, which text shared from another app opens, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
 
 ## Build and test
 
@@ -54,6 +54,18 @@ The app signs in with Google and then talks to Passel with Passel's own tokens, 
 - **Signed out** only by a 401 from refresh: the refresh token expired, was reused, or was signed out elsewhere. A network failure or a server fault keeps the session, and the request fails as any other would.
 - **The event stream** ends when its access token expires. That is a normal close: the feed reconnects after the `retry:` delay, and the next attempt refreshes first, or, when the server refuses the token sooner than the app expected, after the 401. `test/feed_reconnect_test.dart` runs the feed, the sign-in and the API client together over a fake server to show it.
 - **Signing out**, from the feed's menu, forgets the tokens here at once, then signs the installation out at the API and forgets the Google account chosen, best effort. The feed, and its stream, which the server doesn't close on sign-out, belong to one session and start again with the next.
+
+## Deleting the account
+
+Play needs account deletion in the app ([0010](../../docs/decisions/0010-privacy-and-deletion.md)). The feed's menu opens the account page, which names who is signed in, points to the web app at `passel.link` for export, which the app doesn't do itself, and deletes the account. `lib/account/account_deletion.dart` holds the rules, and `lib/ui/account_screen.dart` the page.
+
+- **Confirmed first:** the delete button opens a dialog, and only its own Delete button sends `DELETE /api/me` ([the contract](../../docs/api/README.md#deleting)). Dismissing it, or "Keep my account", sends nothing, and a second tap while one runs sends nothing either.
+- **The id** is the signed-in user's, from the sign-in, never asked for again with the same token, which would always match and defeat the API's guard against a request meant for another account.
+- **A 204** forgets the tokens in secure storage and the Google account chosen, closes the account page and the feed with the session, and shows "Your account is deleted". Done goes on to the sign-in page. Nothing signs in again on its own: the same Google account would create a new, empty account.
+- **A 400** means the id isn't the caller's account: nothing was deleted, the session stays, and the page says so.
+- **A network failure or a server fault** keeps the session and lets the user try again. Since that attempt may have gone through, a retry's 401 counts as done, as the contract says. A 401 on the first attempt is only a sign-out: the session may have ended another way.
+- **The account's streams end** when it is deleted, so the feed's refresh may be refused, and the app signed out, before the 204 is read. The 204 still shows the deleted page.
+- **Only with Google sign-in:** under the development scheme the user's id is its name, not the API's id, so the menu has no account page.
 
 ## Sending
 

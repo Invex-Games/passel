@@ -22,6 +22,10 @@ abstract interface class PasselApi {
   /// stream ends when the server closes it; cancelling the subscription aborts the request.
   /// [lastEventId] goes in the `Last-Event-ID` header.
   Future<Stream<List<int>>> openEvents({String? lastEventId});
+
+  /// Deletes the signed-in user's account, which [userId] must name (`DELETE /api/me`), and answers
+  /// once the API has deleted it. A 400 means [userId] isn't the caller's, and nothing was deleted.
+  Future<void> deleteAccount(String userId);
 }
 
 /// The API over HTTP, with the `Authorization` header from [Credentials]. A request the API answers
@@ -42,8 +46,9 @@ final class HttpPasselApi implements PasselApi {
   /// that accepts the connection but never answers doesn't leave it open.
   final Duration openTimeout;
 
-  /// How long a list or send request may take, headers and body together. The request is aborted
-  /// after it. A send that timed out isn't retried: it may still have been stored.
+  /// How long a list, send or delete request may take, headers and body together. The request is
+  /// aborted after it. A send that timed out isn't retried: it may still have been stored, as a
+  /// deletion may have gone through.
   final Duration requestTimeout;
 
   final http.Client _client;
@@ -79,6 +84,18 @@ final class HttpPasselApi implements PasselApi {
           Item.tryParse(json) ??
           (throw const FormatException('The sent item is not a known kind')),
     );
+  }
+
+  @override
+  Future<void> deleteAccount(String userId) async {
+    final response = await _send('DELETE', _uri('/api/me'), {
+      ..._headers,
+      'Content-Type': 'application/json',
+    }, body: jsonEncode({'userId': userId}));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException.fromResponse(response.statusCode, response.body);
+    }
   }
 
   @override

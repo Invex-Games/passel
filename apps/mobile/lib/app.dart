@@ -68,6 +68,7 @@ class _Home extends ConsumerWidget {
       AuthStarting() => const StartingScreen(),
       AuthSignedOut() || AuthSigningIn() => const SignInScreen(),
       AuthFull(:final detail) => PasselFullScreen(detail: detail),
+      AuthAccountDeleted() => const AccountDeletedScreen(),
       AuthNotConfigured() => const NotConfiguredScreen(),
       AuthSignedIn() => const FeedScreen(),
     };

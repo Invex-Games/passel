@@ -47,6 +47,16 @@ final class FakePasselApi implements PasselApi {
     return request.future;
   }
 
+  /// The `DELETE /api/me` requests, in order, each with the user id it names.
+  final List<PendingRequest<void>> deleteRequests = [];
+
+  @override
+  Future<void> deleteAccount(String userId) {
+    final request = PendingRequest<void>(userId);
+    deleteRequests.add(request);
+    return request.future;
+  }
+
   @override
   Future<Stream<List<int>>> openEvents({String? lastEventId}) async {
     lastEventIds.add(lastEventId);

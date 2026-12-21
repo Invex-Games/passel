@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../feed/feed_state.dart';
 import '../providers.dart';
 import '../share/share_intents.dart';
+import 'account_screen.dart';
 import 'item_card.dart';
 import 'send_sheet.dart';
 
@@ -83,6 +84,12 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
   }
 
+  void _openAccount() {
+    if (!mounted) return;
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const AccountScreen()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final feed = ref.watch(feedProvider);
@@ -132,6 +139,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                   tooltip: 'More',
                   icon: const Icon(Icons.more_vert_rounded),
                   itemBuilder: (context) => [
+                    PopupMenuItem(
+                      onTap: _openAccount,
+                      child: const Text('Account'),
+                    ),
                     PopupMenuItem(
                       onTap: auth.signOut,
                       child: const Text('Sign out'),

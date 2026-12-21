@@ -51,6 +51,13 @@ final class AuthSignedIn extends AuthState {
   final int session;
 }
 
+/// The account was deleted, and its tokens forgotten: the "Account deleted" page, until the user goes
+/// on to the sign-in page. Nothing signs in again from here on its own, since the same Google account
+/// would create a new, empty account.
+final class AuthAccountDeleted extends AuthState {
+  const AuthAccountDeleted();
+}
+
 /// A release build made without the Google client id.
 final class AuthNotConfigured extends AuthState {
   const AuthNotConfigured();

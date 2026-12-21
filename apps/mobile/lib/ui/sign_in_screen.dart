@@ -71,6 +71,31 @@ class PasselFullScreen extends ConsumerWidget {
   }
 }
 
+/// The account is deleted and this device signed out. The sign-in page comes next, when the user
+/// goes on: signing in again would create a new, empty account.
+class AccountDeletedScreen extends ConsumerWidget {
+  const AccountDeletedScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return _Page(
+      color: scheme.secondaryContainer,
+      foreground: scheme.onSecondaryContainer,
+      icon: Icons.check_circle_rounded,
+      title: 'Your account is deleted',
+      body:
+          'Your Passel account and everything you sent with it are gone, on '
+          'every device. Backups keep a copy for up to 90 days.',
+      action: FilledButton.tonal(
+        onPressed: ref.read(authProvider.notifier).dismissDeleted,
+        child: const Text('Done'),
+      ),
+    );
+  }
+}
+
 /// A release build made without the Google client id: it can't sign in, and says so rather than
 /// falling back to the development scheme.
 class NotConfiguredScreen extends StatelessWidget {

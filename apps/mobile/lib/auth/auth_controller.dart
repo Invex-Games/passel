@@ -24,6 +24,8 @@ import 'token_store.dart';
 ///   repeated.
 /// - **Signed out** only by a 401 from refresh, never by a network failure or a server fault.
 /// - **Signing out** clears the tokens here first, then tells the API, best effort.
+/// - **A deleted account** ([accountDeleted], once `AccountDeletion` has had the API delete it)
+///   clears the tokens here and shows [AuthAccountDeleted].
 ///
 /// [SignInMode.dev] keeps the development scheme, `Authorization: Dev <user>`, with nothing to sign in
 /// to.
@@ -207,6 +209,32 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
       if (refreshToken != null) _forgetOnServer(refreshToken),
       _google.signOut(),
     ]);
+  }
+
+  /// The API deleted the account of [session]: forgets its tokens here, here only since the API has
+  /// already ended them, forgets the Google account chosen, and shows [AuthAccountDeleted]. Applies
+  /// even when a refused refresh has already signed the session out, as the account's streams ending
+  /// can make happen first, but never to a later session.
+  Future<void> accountDeleted({required int session}) async {
+    if (_mode != SignInMode.google) return;
+
+    switch (state) {
+      case AuthSignedIn(session: final current) when current == session:
+      case AuthSignedOut():
+        break;
+      default:
+        return;
+    }
+
+    _clear();
+    state = const AuthAccountDeleted();
+
+    await Future.wait([_clearStore(), _google.signOut()]);
+  }
+
+  /// From "Account deleted" on to the sign-in page.
+  void dismissDeleted() {
+    if (state is AuthAccountDeleted) state = const AuthSignedOut();
   }
 
   // ---- Credentials -----------------------------------------------------------------------------
