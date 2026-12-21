@@ -98,7 +98,7 @@ npm run dev --workspace @passel/web
 npm run dev --workspace @passel/extension
 ```
 
-The stub listens on `http://127.0.0.1:5080`, the API's address, so the clients need no configuration. [AGENTS.md](https://github.com/Invex-Games/passel/blob/main/AGENTS.md) lists the variables that point them elsewhere.
+The stub listens on `http://127.0.0.1:5080`, the API's address, so the clients need no configuration. It has the API's [rate limits](api/README.md#rate-limits); to see how a client shows one, lower the send limit, for example to 3 with `PASSEL_STUB_SENDS_PER_MINUTE=3`, and send four notes. [AGENTS.md](https://github.com/Invex-Games/passel/blob/main/AGENTS.md) lists the variables that point them elsewhere.
 
 ## Build and test
 

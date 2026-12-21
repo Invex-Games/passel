@@ -5,9 +5,9 @@ import ComposeField from '../src/components/ComposeField.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
 
-function render(onsend: (text: string) => Promise<boolean>) {
+function render(onsend: (text: string) => Promise<boolean>, pausedUntil: number | null = null) {
     const target = document.body.appendChild(document.createElement('div'));
-    component = mount(ComposeField, { target, props: { onsend } });
+    component = mount(ComposeField, { target, props: { onsend, pausedUntil } });
     const textarea = target.querySelector('textarea')!;
     const button = target.querySelector('button')!;
     const type = (text: string) => {
@@ -55,6 +55,26 @@ describe('ComposeField', () => {
         await vi.waitFor(() => expect(button.disabled).toBe(false));
         expect(onsend).toHaveBeenCalledOnce();
         expect(textarea.value).toBe('try again');
+    });
+
+    it('counts the seconds down while sending is paused, then lets the kept text be sent', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+        try {
+            const onsend = vi.fn(async () => true);
+            const { button, type, textarea } = render(onsend, Date.now() + 2_500);
+            type('Later');
+            expect(button.disabled).toBe(true);
+            expect(button.textContent).toContain('Wait 3 s');
+            textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+            expect(onsend).not.toHaveBeenCalled();
+
+            await vi.advanceTimersByTimeAsync(2_500);
+            flushSync();
+            expect(button.disabled).toBe(false);
+            expect(button.textContent).toContain('Send');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('sends on Ctrl+Enter', async () => {

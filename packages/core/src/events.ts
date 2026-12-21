@@ -58,7 +58,8 @@ export function toFeedEvent(frame: SseEvent): FeedEvent | undefined {
 /**
  * Holds the live event stream open, reconnecting by the contract's rules: wait the server's `retry:` (3 s by
  * default) plus up to half again at random, double the wait after each failed attempt up to 60 s, send
- * `Last-Event-ID` when an id arrived, treat 45 s without bytes as a dead stream, and stop on a 401.
+ * `Last-Event-ID` when an id arrived, treat 45 s without bytes as a dead stream, and stop on a 401. After a 429,
+ * such as a refresh refused for coming too often, it waits at least the `Retry-After`, even past 60 s.
  */
 export class EventStream {
     readonly #options: EventStreamOptions;
@@ -108,7 +109,8 @@ export class EventStream {
 
             failures = opened === 'opened' ? 0 : failures + 1;
             const base = Math.min(this.#retryMs * 2 ** failures, maxRetryMs);
-            const wait = Math.min(base + base * 0.5 * this.#random(), maxRetryMs);
+            const backoff = Math.min(base + base * 0.5 * this.#random(), maxRetryMs);
+            const wait = typeof opened === 'number' ? Math.max(backoff, opened) : backoff;
             this.#setState('waiting');
             try {
                 await sleep(wait, this.#timers, signal);
@@ -118,8 +120,11 @@ export class EventStream {
         }
     }
 
-    /** One connection, to its end. Answers whether it opened, so a failure can back off further. */
-    async #connectOnce(signal: AbortSignal): Promise<'opened' | 'failed' | 'unauthorized'> {
+    /**
+     * One connection, to its end. Answers whether it opened, so a failure can back off further; for a 429, the
+     * `Retry-After` in ms, which is a failure that must wait at least that long.
+     */
+    async #connectOnce(signal: AbortSignal): Promise<'opened' | 'failed' | 'unauthorized' | number> {
         const attempt = new AbortController();
         const abortAttempt = () => attempt.abort();
         signal.addEventListener('abort', abortAttempt, { once: true });
@@ -137,6 +142,7 @@ export class EventStream {
                 response = await this.#options.api.openEvents({ lastEventId: this.#lastEventId, signal: attempt.signal });
             } catch (error) {
                 if (error instanceof ApiError && error.isUnauthorized) return 'unauthorized';
+                if (error instanceof ApiError && error.retryAfterMs !== null) return error.retryAfterMs;
                 return 'failed';
             }
             // Stopped while the headers were arriving: this run is over, and its state must not overwrite a new one.

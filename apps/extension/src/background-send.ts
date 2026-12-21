@@ -1,7 +1,7 @@
 // Sends from the background service worker (the context menu and the keyboard command), and shows how it went on
 // the toolbar button. The browser calls are passed in, so that its tests run in Node.
 
-import { ApiError, type ApiClient } from '@passel/core';
+import { ApiError, sendLimitMessage, type ApiClient } from '@passel/core';
 import type { SendTarget } from './send-targets.ts';
 
 /**
@@ -13,6 +13,8 @@ export interface SendFeedback {
     sending(tabId: number | undefined, token: number): Promise<void>;
     sent(tabId: number | undefined, token: number): Promise<void>;
     failed(tabId: number | undefined, token: number, message: string): Promise<void>;
+    /** The send was refused for coming too often: nothing was stored, and sending may work after `retryAfterMs`. */
+    limited(tabId: number | undefined, token: number, retryAfterMs: number, message: string): Promise<void>;
 }
 
 export interface BackgroundSendOptions {
@@ -25,6 +27,7 @@ export interface BackgroundSendOptions {
 /** What a failed send says, matching the popup's wording. */
 export function failureMessage(error: unknown): string {
     if (!(error instanceof ApiError)) return "Couldn't send.";
+    if (error.retryAfterMs !== null) return sendLimitMessage(error.retryAfterMs);
     if (error.outcomeUnknown) return "Couldn't send. It may have arrived anyway, so check the feed before sending again.";
     if (error.isUnauthorized) return 'You’re signed out of Passel. Open it from the toolbar to sign in.';
     return `Couldn't send: ${error.message}`;
@@ -65,7 +68,13 @@ export async function sendFromBackground(
         await api.sendItem(target.request);
     } catch (error) {
         if (isReportable(error)) report(error);
-        await show(() => feedback.failed(tabId, token, failureMessage(error)));
+        // Never retried on its own: the badge says how long to wait, and the user sends again.
+        if (error instanceof ApiError && error.retryAfterMs !== null) {
+            const wait = error.retryAfterMs;
+            await show(() => feedback.limited(tabId, token, wait, failureMessage(error)));
+        } else {
+            await show(() => feedback.failed(tabId, token, failureMessage(error)));
+        }
         return false;
     }
     await show(() => feedback.sent(tabId, token));

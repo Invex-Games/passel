@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBadgeFeedback, defaultTitle, shownForMs, type BadgeAction } from '../src/badge.ts';
+import { createBadgeFeedback, defaultTitle, limitedText, shownForMs, type BadgeAction } from '../src/badge.ts';
 
 function setup() {
     const badges = new Map<number | undefined, { text: string; title: string }>();
@@ -30,6 +30,27 @@ describe('createBadgeFeedback', () => {
         runTimers();
         await settle();
         expect(badge(7)).toEqual({ text: '', title: defaultTitle });
+    });
+
+    it('shows the seconds to wait after a rate limit, for the wait or until the worker may stop', async () => {
+        const { feedback, badge, timers, runTimers } = setup();
+        const token = feedback.begin(7);
+        await feedback.limited(7, token, 20_000, 'Slow down, try again in 20 s.');
+        expect(badge(7)).toEqual({ text: '20s', title: 'Passel: Slow down, try again in 20 s.' });
+        expect(timers.map((timer) => timer.ms)).toEqual([20_000]);
+        await feedback.limited(7, feedback.begin(7), 60_000, 'Slow down, try again in 60 s.');
+        expect(timers.at(-1)!.ms).toBe(shownForMs.limitedMax);
+        runTimers();
+        await settle();
+        expect(badge(7)).toEqual({ text: '', title: defaultTitle });
+    });
+
+    it('keeps a short wait on the button as long as any failure', async () => {
+        const { feedback, timers } = setup();
+        await feedback.limited(7, feedback.begin(7), 2_000, 'Slow down, try again in 2 s.');
+        expect(timers.map((timer) => timer.ms)).toEqual([shownForMs.failed]);
+        expect(limitedText(2_000)).toBe('2s');
+        expect(limitedText(5_000_000)).toBe('999s');
     });
 
     it('ignores an older send that finishes while a newer one on the tab is still sending', async () => {

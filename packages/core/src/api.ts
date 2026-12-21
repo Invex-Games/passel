@@ -1,4 +1,4 @@
-import { globalTimers, isAbort, sleep, type Timers } from './timing.ts';
+import { globalTimers, isAbort, retryAfterMs, sleep, type Timers } from './timing.ts';
 import {
     parseItem,
     parseItemPage,
@@ -81,12 +81,26 @@ export interface ApiClientOptions {
 export class ApiError extends Error {
     readonly status: number;
     readonly problem: Problem | null;
+    /**
+     * For a 429, how long to wait before trying again, in ms: the response's `Retry-After`, at least a second, or a
+     * minute when it had none that could be read. `null` for any other status.
+     */
+    readonly retryAfterMs: number | null;
 
-    constructor(status: number, problem: Problem | null, message?: string) {
+    constructor(status: number, problem: Problem | null, message?: string, retryAfterMs?: number) {
         super(message ?? problem?.detail ?? problem?.title ?? (status === 0 ? 'No response from Passel' : `HTTP ${status}`));
         this.name = 'ApiError';
         this.status = status;
         this.problem = problem;
+        this.retryAfterMs = status === 429 ? Math.max(1000, retryAfterMs ?? 60_000) : null;
+    }
+
+    /**
+     * The API refused the request for coming too often (429): it changed nothing, and the same request may work
+     * after `retryAfterMs`. It is not a refusal of the credentials, and a send that gets one wasn't stored.
+     */
+    get isRateLimited(): boolean {
+        return this.status === 429;
     }
 
     /** The credentials were refused: the user is signed out. */
@@ -291,7 +305,7 @@ export class ApiClient {
         }
 
         if (response.ok) return response;
-        throw new ApiError(response.status, await readProblem(response));
+        throw await errorFrom(response);
     }
 
     async #fetchOnce(path: string, options: RequestOptions, authorization: string): Promise<Response> {
@@ -344,6 +358,22 @@ export function attachmentFileName(header: string | null): string | null {
     const match = /(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(header);
     const name = match?.[1] ?? match?.[2];
     return name !== undefined && exportFileNamePattern.test(name) ? name : null;
+}
+
+/** The `ApiError` for a response that isn't a success, with its problem and, for a 429, its `Retry-After`. */
+export async function errorFrom(response: Response, now: number = Date.now()): Promise<ApiError> {
+    const retryAfter = response.status === 429 ? retryAfterMs(response.headers.get('Retry-After'), now) : undefined;
+    return new ApiError(response.status, await readProblem(response), undefined, retryAfter);
+}
+
+/** Whole seconds until a rate limit lets a request through, at least 1, for a message such as "try again in 42 s". */
+export function waitSeconds(ms: number): number {
+    return Math.max(1, Math.ceil(ms / 1000));
+}
+
+/** What a send refused for coming too often says: `Slow down, try again in 42 s.` */
+export function sendLimitMessage(retryAfterMs: number): string {
+    return `Slow down, try again in ${waitSeconds(retryAfterMs)} s.`;
 }
 
 /** Reads a problem body if there is one. A 401's body may be empty, so nothing here requires one. */

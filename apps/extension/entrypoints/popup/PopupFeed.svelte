@@ -5,12 +5,14 @@
 -->
 <script lang="ts">
     import type { FeedStore } from '@passel/core';
-    import { Button, FeedScreen, LegalLinks, Snackbar } from '@passel/ui/components';
+    import { Button, FeedScreen, LegalLinks, secondsUntil, Snackbar } from '@passel/ui/components';
     import { onMount } from 'svelte';
+    import { fromStore } from 'svelte/store';
     import { browser } from 'wxt/browser';
     import { failureMessage } from '../../src/background-send.ts';
     import { websiteOrigin } from '../../src/config.ts';
     import { tabTarget, type SendTarget, type TabInfo } from '../../src/send-targets.ts';
+    import { tabButton } from '../../src/tab-button.ts';
 
     interface Props {
         store: FeedStore;
@@ -28,6 +30,11 @@
     let sending = $state(false);
     let sent = $state(false);
     let message = $state<string | null>(null);
+
+    // svelte-ignore state_referenced_locally
+    const feed = fromStore(store);
+    // A send refused for coming too often pauses the store's sends, the send field's and this button's alike.
+    const wait = secondsUntil(() => feed.current.sendsPausedUntil);
 
     onMount(() => {
         browser.tabs
@@ -52,7 +59,7 @@
         else message = failureMessage(result.error);
     }
 
-    const label = $derived(sending ? 'Sending…' : sent ? 'Sent' : 'Send this tab');
+    const button = $derived(tabButton({ sendable: target?.ok ?? false, sending, sent, waitSeconds: wait.current }));
     const shown = $derived(target?.ok && target.request.kind === 'link' ? (target.request.title ?? target.request.url) : null);
 </script>
 
@@ -76,8 +83,8 @@
                     <p class="text-title-medium truncate font-semibold" title={tab?.url}>{shown ?? '…'}</p>
                 {/if}
             </div>
-            <Button variant="filled" disabled={!target?.ok || sending || sent} onclick={sendTab}>
-                {label}
+            <Button variant="filled" disabled={button.disabled} onclick={sendTab}>
+                {button.label}
             </Button>
         </section>
     {/snippet}

@@ -2,6 +2,7 @@
 // from, and the outcome in the button's tooltip. It needs no permission, unlike a notification. The browser's
 // action API is passed in, so that its tests run in Node.
 
+import { waitSeconds } from '@passel/core';
 import { colors } from '@passel/ui';
 import type { SendFeedback } from './background-send.ts';
 
@@ -18,8 +19,12 @@ export interface BadgeFeedbackOptions {
     readonly setTimeout?: (callback: () => void, ms: number) => unknown;
 }
 
-/** How long the outcome stays on the button. Chrome also clears a tab's badge when the tab navigates. */
-export const shownForMs = { sent: 4_000, failed: 10_000 };
+/**
+ * How long the outcome stays on the button. Chrome also clears a tab's badge when the tab navigates. A rate limit's
+ * stays for its wait, or for `failed` if that is longer, but at most `limitedMax`: Chrome may stop the service worker
+ * after about 30 s idle, and its timer with it, which would leave the badge showing a wait that has ended.
+ */
+export const shownForMs = { sent: 4_000, failed: 10_000, limitedMax: 25_000 };
 
 export const defaultTitle = 'Passel';
 
@@ -27,7 +32,13 @@ const looks = {
     sending: { text: '…', color: colors.light.primary, textColor: colors.light.onPrimary },
     sent: { text: '✓', color: colors.light.primary, textColor: colors.light.onPrimary },
     failed: { text: '!', color: colors.light.error, textColor: colors.light.onError },
+    limited: { text: '', color: colors.light.error, textColor: colors.light.onError },
 };
+
+/** The badge for a rate limit: the seconds to wait, such as `42s`, which fits the badge's four characters. */
+export function limitedText(retryAfterMs: number): string {
+    return `${Math.min(waitSeconds(retryAfterMs), 999)}s`;
+}
 
 /**
  * Badge feedback where only the newest send on a tab shows: an older send's outcome, and its timer, are ignored
@@ -77,6 +88,11 @@ export function createBadgeFeedback({ action, setTimeout = globalThis.setTimeout
             if (!isLatest(tabId, token)) return;
             clearLater(tabId, token, shownForMs.failed);
             await show(tabId, looks.failed, `Passel: ${message}`);
+        },
+        async limited(tabId, token, retryAfterMs, message) {
+            if (!isLatest(tabId, token)) return;
+            clearLater(tabId, token, Math.min(Math.max(shownForMs.failed, retryAfterMs), shownForMs.limitedMax));
+            await show(tabId, { ...looks.limited, text: limitedText(retryAfterMs) }, `Passel: ${message}`);
         },
     };
 }

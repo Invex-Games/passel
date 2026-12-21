@@ -12,5 +12,6 @@ export { default as LegalLinks } from './LegalLinks.svelte';
 export { default as SignInScreen } from './SignInScreen.svelte';
 export { default as Snackbar } from './Snackbar.svelte';
 export { default as StatusChip } from './StatusChip.svelte';
+export { secondsUntil } from './countdown.svelte.ts';
 export { focusRing, stateLayer } from './focus.ts';
 export { svelteSpring, type SvelteSpringOptions } from '../motion.ts';

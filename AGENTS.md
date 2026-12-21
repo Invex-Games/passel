@@ -136,7 +136,7 @@ Start the stub API, in memory, and then either client:
 
 | What | Command | Configuration |
 |-|-|-|
-| The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset) |
+| The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset). `PASSEL_STUB_SENDS_PER_MINUTE`, `PASSEL_STUB_SIGN_INS_PER_MINUTE`, `PASSEL_STUB_REFRESHES_PER_MINUTE`: the rate limits (the API's 60, 10 and 30 when unset; 0 turns one off), lowered to see a client meet a 429 |
 | The web app, on port 5173 | `npm run dev --workspace @passel/web` | `PASSEL_API_URL`: where the dev server proxies `/api` (the stub when unset). `VITE_PASSEL_DEV_USER`: the development user (`dev` when unset). `VITE_PASSEL_AUTH=google`: sign in with Google instead, which a production build always does ([docs/running-locally.md](docs/running-locally.md#signing-in-with-google)) |
 | The extension | `npm run dev --workspace @passel/extension`, then load `apps/extension/.output/chrome-mv3-dev` unpacked | `WXT_PASSEL_API_URL`: the API's origin, which also sets the host permission (the stub when unset; `https://passel.link` in a production build). `WXT_PASSEL_DEV_USER`: the development user. `WXT_PASSEL_AUTH=google`: sign in with Google instead, which a production build always does |
 

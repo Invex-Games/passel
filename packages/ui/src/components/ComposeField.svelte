@@ -1,10 +1,12 @@
 <!--
     Where a note is written and sent. The Send button is disabled while the text is blank or a send is in flight;
-    Ctrl+Enter (⌘+Enter on a Mac) sends too. The text is kept until the send succeeds.
+    Ctrl+Enter (⌘+Enter on a Mac) sends too. The text is kept until the send succeeds. While a rate limit pauses
+    sending (`pausedUntil`), the button counts down the seconds instead, and the text can still be edited.
 -->
 <script lang="ts">
     import { isBlank } from '@passel/core';
     import Button from './Button.svelte';
+    import { secondsUntil } from './countdown.svelte.ts';
     import { focusRing } from './focus.ts';
 
     interface Props {
@@ -14,6 +16,8 @@
         disabled?: boolean;
         label?: string;
         placeholder?: string;
+        /** When sending may work again after a rate limit, in ms since the epoch, or `null` when it isn't paused. */
+        pausedUntil?: number | null;
     }
 
     let {
@@ -22,10 +26,12 @@
         disabled = false,
         label = 'Note',
         placeholder = 'Write a note to send to your devices',
+        pausedUntil = null,
     }: Props = $props();
 
     let sending = $state(false);
-    const canSend = $derived(!disabled && !sending && !isBlank(value));
+    const wait = secondsUntil(() => pausedUntil);
+    const canSend = $derived(!disabled && !sending && wait.current === 0 && !isBlank(value));
     const id = $props.id();
 
     async function send(): Promise<void> {
@@ -70,7 +76,7 @@
     <div class="flex items-center justify-end gap-3">
         <Button type="submit" size="large" disabled={!canSend} aria-busy={sending}>
             <svg viewBox="0 0 24 24" class="size-5 fill-current" aria-hidden="true"><path d="M3 20V4l19 8Zm2-3 11.85-5L5 7v3.5l6 1.5-6 1.5Z" /></svg>
-            {sending ? 'Sending' : 'Send'}
+            {sending ? 'Sending' : wait.current > 0 ? `Wait ${wait.current} s` : 'Send'}
         </Button>
     </div>
 </form>

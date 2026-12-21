@@ -1,11 +1,11 @@
-import { ApiClient } from '@passel/core';
+import { ApiClient, ApiError } from '@passel/core';
 import { FakePassel } from '@passel/core/testing';
 import { describe, expect, it } from 'vitest';
 import { failureMessage, isReportable, sendFromBackground, type SendFeedback } from '../src/background-send.ts';
 import { linkTarget, noteTarget } from '../src/send-targets.ts';
 
-function setup(options: { fetch?: typeof globalThis.fetch; feedbackFails?: boolean } = {}) {
-    const fake = new FakePassel();
+function setup(options: { fetch?: typeof globalThis.fetch; feedbackFails?: boolean; sendsPerMinute?: number } = {}) {
+    const fake = new FakePassel({ sendsPerMinute: options.sendsPerMinute });
     const api = new ApiClient({ baseUrl: 'http://localhost:5080', fetch: options.fetch ?? fake.fetch, retryDelays: [] });
     const shown: string[] = [];
     const reported: unknown[] = [];
@@ -18,6 +18,7 @@ function setup(options: { fetch?: typeof globalThis.fetch; feedbackFails?: boole
         sending: (tabId) => record(`sending ${tabId}`)(),
         sent: (tabId) => record(`sent ${tabId}`)(),
         failed: (tabId, _, message) => record(`failed ${tabId}: ${message}`)(),
+        limited: (tabId, _, ms, message) => record(`limited ${tabId} ${ms}: ${message}`)(),
     };
     return { fake, shown, reported, options: { api, feedback, report: (error: unknown) => reported.push(error) } };
 }
@@ -60,6 +61,17 @@ describe('sendFromBackground', () => {
         expect(reported).toHaveLength(1);
     });
 
+    // The context menu and the keyboard shortcut both send through here.
+    it('shows the wait when the send limit refuses a send, without retrying or reporting it', async () => {
+        const { fake, shown, reported, options } = setup({ sendsPerMinute: 1 });
+        await expect(sendFromBackground(noteTarget('first'), 7, options)).resolves.toBe(true);
+        await expect(sendFromBackground(noteTarget('second'), 7, options)).resolves.toBe(false);
+        expect(shown.at(-1)).toBe('limited 7 60000: Slow down, try again in 60 s.');
+        expect(fake.requests.filter((r) => r === 'POST /api/items')).toHaveLength(2);
+        expect(fake.items('dev').map((item) => item.kind === 'note' && item.text)).toEqual(['first']);
+        expect(reported).toEqual([]);
+    });
+
     it('still answers the outcome when the feedback fails, and reports that', async () => {
         const { fake, reported, options } = setup({ feedbackFails: true });
         await expect(sendFromBackground(noteTarget('hi'), 7, options)).resolves.toBe(true);
@@ -72,5 +84,11 @@ describe('failureMessage', () => {
     it('says the same as the popup for anything else', () => {
         expect(failureMessage(new Error('boom'))).toBe("Couldn't send.");
         expect(isReportable(new Error('boom'))).toBe(true);
+    });
+
+    it('says how long to wait after a 429, and does not report it', () => {
+        const error = new ApiError(429, null, undefined, 41_200);
+        expect(failureMessage(error)).toBe('Slow down, try again in 42 s.');
+        expect(isReportable(error)).toBe(false);
     });
 });

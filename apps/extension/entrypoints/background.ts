@@ -4,7 +4,7 @@
 
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { createApiClient, createSession } from '../src/api.ts';
+import { createApiClient, createSession, workerRefreshWait } from '../src/api.ts';
 import { createBadgeFeedback } from '../src/badge.ts';
 import { sendFromBackground } from '../src/background-send.ts';
 import { googleExtensionClientId } from '../src/config.ts';
@@ -26,7 +26,7 @@ export default defineBackground(() => {
         void reporter?.report(error);
     };
 
-    const session = createSession();
+    const session = createSession(workerRefreshWait);
     void session?.start();
     const api = createApiClient(session);
     const badgeFeedback = createBadgeFeedback({ action: browser.action });
