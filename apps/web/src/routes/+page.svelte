@@ -75,8 +75,9 @@
                 signOut: session ? () => session.forgetDeleted(id) : undefined,
             });
         } catch (error) {
-            // Nothing was deleted, or it isn't known yet: the feed carries on.
-            if (!deleted) store.start();
+            // Nothing was deleted, or it isn't known yet: the feed carries on, if it is still the one on screen. When
+            // another tab switched accounts meanwhile, its screen is gone, and starting it would leave a stream open.
+            if (!deleted && feed?.store === store && current.status === 'signed-in' && current.user.id === id) store.start();
             throw error;
         }
     }
