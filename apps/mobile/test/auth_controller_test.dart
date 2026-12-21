@@ -526,6 +526,44 @@ void main() {
       expect(state(), isA<AuthSignedIn>());
     });
 
+    test('a refresh refused with 429 inside the margin keeps using the token '
+        'until it expires', () async {
+      await start();
+      final signingIn = auth().signIn();
+      await settle();
+      api.signIns.single.succeed(tokens(1));
+      await signingIn;
+
+      // 50 seconds left: refreshed early, and refused
+      clock.now = const Duration(minutes: 14, seconds: 10);
+      final early = auth().authorization();
+      await settle();
+      api.refreshes.single.fail(tooManyRequests(60));
+      expect(await early, 'Bearer access-1');
+
+      // Still held back, the token still works
+      clock.now = const Duration(minutes: 14, seconds: 30);
+      expect(await auth().authorization(), 'Bearer access-1');
+      expect(api.refreshes, hasLength(1));
+
+      // Expired and still held back: refused with the wait that is left
+      clock.now = const Duration(minutes: 15);
+      api.refreshes.clear();
+      await expectLater(
+        auth().authorization(),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.isRateLimited, 'isRateLimited', isTrue)
+              .having(
+                (e) => e.retryAfter,
+                'retryAfter',
+                const Duration(seconds: 10),
+              ),
+        ),
+      );
+      expect(api.refreshes, isEmpty);
+    });
+
     test('a 401 after a 429 still signs out', () async {
       await start(stored: stored);
 

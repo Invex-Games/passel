@@ -25,8 +25,9 @@ import 'token_store.dart';
 ///   repeated.
 /// - **Signed out** only by a 401 from refresh, never by a network failure, a server fault or a 429.
 /// - **A refresh refused with 429** keeps the refresh token. Until its `Retry-After` has passed, no
-///   refresh is sent: every caller is refused at once with a 429 carrying the wait that is left, so a
-///   send doesn't sit past its own timeout waiting on it. The first caller after the wait sends the
+///   refresh is sent: a caller keeps the access token while it lasts, as it may after an early
+///   refresh, and is otherwise refused at once with a 429 carrying the wait that is left, so a send
+///   doesn't sit past its own timeout waiting on it. The first caller after the wait sends the
 ///   next refresh, through the same single flight; the feed's stream, which reconnects no sooner than
 ///   `Retry-After`, is that caller when nothing else is.
 /// - **A sign-in refused with 429** shows the sign-in page again with the wait.
@@ -302,7 +303,20 @@ final class AuthController extends Notifier<AuthState> implements Credentials {
 
     if (_accessToken case final token? when _fresh) return 'Bearer $token';
 
-    final token = await _refresh();
+    final String? token;
+
+    try {
+      token = await _refresh();
+    } on ApiException catch (e) {
+      // Refreshed early, inside the margin: the token in hand still works until it expires
+      if (e.isRateLimited) {
+        if (_accessToken case final current? when _now() < _accessExpiresAt) {
+          return 'Bearer $current';
+        }
+      }
+      rethrow;
+    }
+
     if (token == null) throw _signedOut;
     return 'Bearer $token';
   }
