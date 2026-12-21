@@ -223,6 +223,16 @@ final class FeedController extends Notifier<FeedState> {
     _connect();
   }
 
+  /// A push said something new was sent: a stream waiting to reconnect opens now, without its
+  /// backoff. A live stream brings the item by itself, and one that is opening, or signed out, is
+  /// left as it is.
+  void refresh() {
+    if (_disposed || _reconnectTimer?.isActive != true) return;
+
+    _failedAttempts = 0;
+    _connect();
+  }
+
   // ---- The stream ------------------------------------------------------------------------------
 
   Future<void> _connect() async {

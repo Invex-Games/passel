@@ -269,8 +269,13 @@ void main() {
     await pumpApp(tester, mode: SignInMode.dev);
 
     expect(find.text('Sign in with Google'), findsNothing);
-    expect(find.byTooltip('More'), findsNothing);
     expect(api.streams, hasLength(1));
+
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Sign out'), findsNothing);
 
     await unmount(tester);
   });

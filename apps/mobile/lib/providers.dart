@@ -12,6 +12,10 @@ import 'auth/google_id_tokens.dart';
 import 'auth/token_store.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
+import 'push/messaging.dart';
+import 'push/notifications.dart';
+import 'push/push_registration.dart';
+import 'push/push_store.dart';
 
 /// The API's origin, a build value: `--dart-define=PASSEL_API_URL=http://10.0.2.2:5080`. The default
 /// is the emulator's address for the host, on the API's fixed port under Aspire (5080).
@@ -105,4 +109,28 @@ final randomProvider = Provider<Random>((ref) => Random());
 
 final feedProvider = NotifierProvider<FeedController, FeedState>(
   FeedController.new,
+);
+
+/// FCM, when the build has the Firebase options and Firebase started: `main` puts it in place. No
+/// push otherwise, and in tests.
+final pushMessagingProvider = Provider<PushMessaging>(
+  (ref) => const NoPushMessaging(),
+);
+
+/// The app's notifications: only with push, since nothing else shows one.
+final localNotificationsProvider = Provider<LocalNotifications>(
+  (ref) => ref.watch(pushMessagingProvider).available
+      ? PlatformLocalNotifications()
+      : const NoLocalNotifications(),
+);
+
+final pushStoreProvider = Provider<PushStore>((ref) => SecurePushStore());
+
+final deviceNamesProvider = Provider<DeviceNames>(
+  (ref) => const PlatformDeviceNames(),
+);
+
+/// This installation's device and its pushes, for as long as the app runs.
+final pushProvider = NotifierProvider<PushRegistration, PushState>(
+  PushRegistration.new,
 );

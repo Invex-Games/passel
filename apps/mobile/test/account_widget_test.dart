@@ -209,7 +209,11 @@ void main() {
   testWidgets('the development scheme has no account page', (tester) async {
     await pumpApp(tester, mode: SignInMode.dev);
 
-    expect(find.byTooltip('More'), findsNothing);
+    // The menu has the device list only
+    await tester.tap(find.byTooltip('More'));
+    await settle(tester);
+    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Account'), findsNothing);
 
     await unmount(tester);
   });

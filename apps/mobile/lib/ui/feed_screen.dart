@@ -5,6 +5,8 @@ import '../feed/feed_state.dart';
 import '../providers.dart';
 import '../share/share_intents.dart';
 import 'account_screen.dart';
+import 'devices_screen.dart';
+import 'notification_prompt.dart';
 import 'item_card.dart';
 import 'send_sheet.dart';
 
@@ -90,11 +92,18 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         .push(MaterialPageRoute<void>(builder: (_) => const AccountScreen()));
   }
 
+  void _openDevices() {
+    if (!mounted) return;
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const DevicesScreen()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final feed = ref.watch(feedProvider);
     final theme = Theme.of(context);
     final auth = ref.read(authProvider.notifier);
+    final showPrompt = ref.watch(pushProvider.select((p) => p.showPrompt));
 
     ref.listen(shareInboxProvider, (_, next) {
       if (next != null) _takeShare();
@@ -134,11 +143,15 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
             title: Text('Passel', style: theme.textTheme.displaySmall),
             actions: [
               _StreamBadge(feed.stream),
-              if (auth.canSignOut)
-                PopupMenuButton<void>(
-                  tooltip: 'More',
-                  icon: const Icon(Icons.more_vert_rounded),
-                  itemBuilder: (context) => [
+              PopupMenuButton<void>(
+                tooltip: 'More',
+                icon: const Icon(Icons.more_vert_rounded),
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    onTap: _openDevices,
+                    child: const Text('Devices'),
+                  ),
+                  if (auth.canSignOut) ...[
                     PopupMenuItem(
                       onTap: _openAccount,
                       child: const Text('Account'),
@@ -148,11 +161,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                       child: const Text('Sign out'),
                     ),
                   ],
-                )
-              else
-                const SizedBox(width: 12),
+                ],
+              ),
             ],
           ),
+          if (showPrompt) const SliverToBoxAdapter(child: NotificationPrompt()),
           if (feed.stream == StreamStatus.signedOut)
             SliverToBoxAdapter(
               child: _Banner(

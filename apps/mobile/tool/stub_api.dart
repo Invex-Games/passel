@@ -2,7 +2,14 @@
 // docs/api: the development scheme, items with keyset paging, and the event stream starting with
 // `resync`. Items live in memory only.
 //
-//   dart run tool/stub_api.dart [--port 5080] [--seed 0]
+//   dart run tool/stub_api.dart [--port 5080] [--seed 0] [--devices 0] [--own-device]
+//
+// --devices lists that many made-up devices of other clients in GET /api/devices, which the real
+// API's development scheme never has, so the device list can be seen and its sign-out tried. As
+// under the real API, the development scheme has no device of its own: PUT /api/devices/current
+// and the push token endpoints answer 403. --own-device gives it one, as Google sign-in would, so
+// the app's push registration runs: the stub takes the token, logs only its length, and sends
+// nothing to FCM.
 //
 // The emulator reaches it at http://10.0.2.2:<port>. Send from another "device" with curl:
 //
@@ -30,10 +37,14 @@ final class _Item {
 final class _User {
   final items = <_Item>[]; // oldest first
   final streams = <HttpResponse>{};
+  final devices = <Map<String, Object?>>[]; // most recently seen first
 }
 
 final _users = <String, _User>{};
 var _sequence = 0;
+
+// The development user's own device, with --own-device: shared by every client signed in as it
+Map<String, Object?>? _ownDevice;
 
 Future<void> main(List<String> args) async {
   final port = int.parse(_option(args, '--port') ?? '5080');
@@ -41,6 +52,42 @@ Future<void> main(List<String> args) async {
 
   for (var i = 1; i <= seed; i++) {
     _store(_user('dev'), {'kind': 'note', 'text': 'Seeded note $i'});
+  }
+
+  final devices = int.parse(_option(args, '--devices') ?? '0');
+  const kinds = [
+    ('web', 'Chrome on Windows'),
+    ('extension', 'Chrome extension'),
+    ('android', 'Pixel 7a'),
+  ];
+  for (var i = 0; i < devices; i++) {
+    final (kind, name) = kinds[i % kinds.length];
+    final seen = DateTime.now().toUtc().subtract(
+      Duration(hours: i * 7, minutes: 3),
+    );
+    _user('dev').devices.add({
+      'id': _newId(),
+      'name': i < kinds.length ? name : '$name ${i + 1}',
+      'kind': kind,
+      'signedInAt': _timestamp(seen.subtract(const Duration(days: 3))),
+      'lastSeenAt': _timestamp(seen),
+      'current': false,
+      'push': kind == 'android',
+    });
+  }
+
+  if (args.contains('--own-device')) {
+    final now = _timestamp(DateTime.now());
+    _ownDevice = {
+      'id': _newId(),
+      'name': null,
+      'kind': null,
+      'signedInAt': now,
+      'lastSeenAt': now,
+      'current': true,
+      'push': false,
+    };
+    _user('dev').devices.insert(0, _ownDevice!);
   }
 
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
@@ -69,14 +116,16 @@ String _newId() => List.generate(
   (_) => _alphabet[_random.nextInt(_alphabet.length)],
 ).join();
 
+String _timestamp(DateTime time) => time
+    .toUtc()
+    .toIso8601String()
+    .replaceFirstMapped(RegExp(r'\.(\d{3})\d*Z$'), (m) => '.${m[1]}Z');
+
 Map<String, Object?> _store(_User user, Map<String, Object?> body) {
   final json = <String, Object?>{
     'kind': body['kind'],
     'id': _newId(),
-    'createdAt': DateTime.now().toUtc().toIso8601String().replaceFirstMapped(
-      RegExp(r'\.(\d{3})\d*Z$'),
-      (m) => '.${m[1]}Z',
-    ),
+    'createdAt': _timestamp(DateTime.now()),
     if (body['kind'] == 'note') 'text': body['text'],
     if (body['kind'] == 'link') ...{'url': body['url'], 'title': body['title']},
   };
@@ -112,6 +161,43 @@ Future<void> _handle(HttpRequest request) async {
 
       case ('GET', '/api/events'):
         return await _events(request, user);
+
+      case ('GET', '/api/devices'):
+        return await _json(response, 200, {'devices': user.devices});
+
+      case ('PUT', '/api/devices/current') when _ownDevice != null:
+        final body = await _body(request);
+        _ownDevice!['name'] = body['name'];
+        _ownDevice!['kind'] = body['kind'];
+        return await _json(response, 200, _ownDevice!);
+
+      case ('PUT', '/api/devices/current/push') when _ownDevice != null:
+        final token = (await _body(request))['token'];
+        stdout.writeln(
+          'Push token set (${token is String ? token.length : 0} characters)',
+        );
+        _ownDevice!['push'] = token is String && token.isNotEmpty;
+        response.statusCode = 204;
+        return await response.close();
+
+      case ('DELETE', '/api/devices/current/push') when _ownDevice != null:
+        _ownDevice!['push'] = false;
+        response.statusCode = 204;
+        return await response.close();
+
+      // The development scheme has no device of its own
+      case (_, '/api/devices/current' || '/api/devices/current/push'):
+        return await _problem(response, 403, 'Forbidden');
+
+      case ('DELETE', final p) when p.startsWith('/api/devices/'):
+        final id = p.substring('/api/devices/'.length);
+        final before = user.devices.length;
+        user.devices.removeWhere((d) => d['id'] == id);
+        if (user.devices.length == before) {
+          return await _problem(response, 404, 'Not Found');
+        }
+        response.statusCode = 204;
+        return await response.close();
 
       case (final method, final p) when p.startsWith('/api/items/'):
         final id = p.substring('/api/items/'.length);
@@ -276,4 +362,9 @@ Future<void> _problem(
     ..headers.contentType = ContentType('application', 'problem+json')
     ..write(jsonEncode({'title': title, 'status': status, 'errors': ?errors}));
   await response.close();
+}
+
+Future<Map<String, Object?>> _body(HttpRequest request) async {
+  final json = jsonDecode(await utf8.decoder.bind(request).join());
+  return json is Map<String, Object?> ? json : const {};
 }

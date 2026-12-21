@@ -61,6 +61,10 @@ internal interface IAndroidRelease : IMobileApp, IImages
             .UsesParam(nameof(AndroidReleaseKeySha1))
             .UsesParam(nameof(AndroidApiUrl))
             .UsesParam(nameof(GoogleWebClientId))
+            .UsesParam(nameof(FirebaseAndroidAppId))
+            .UsesParam(nameof(FirebaseAndroidApiKey))
+            .UsesParam(nameof(FirebaseProjectNumber))
+            .UsesParam(nameof(FirebaseProjectId))
             .UsesParam(nameof(ImageTag))
             .Executes(async cancellationToken =>
             {
@@ -81,6 +85,10 @@ internal interface IAndroidRelease : IMobileApp, IImages
             .UsesParam(nameof(AndroidReleaseKeySha1))
             .UsesParam(nameof(AndroidApiUrl))
             .UsesParam(nameof(GoogleWebClientId))
+            .UsesParam(nameof(FirebaseAndroidAppId))
+            .UsesParam(nameof(FirebaseAndroidApiKey))
+            .UsesParam(nameof(FirebaseProjectNumber))
+            .UsesParam(nameof(FirebaseProjectId))
             .UsesParam(nameof(PublishApkRelease))
             .UsesParam(nameof(GithubToken))
             .Executes(async cancellationToken =>
@@ -162,6 +170,8 @@ internal interface IAndroidRelease : IMobileApp, IImages
         if (string.IsNullOrWhiteSpace(GoogleWebClientId))
             Logger.LogWarning("No google-web-client-id: the APK can't sign in, and opens on Not set up");
 
+        // Before the keystore is written, so a partial set fails with nothing to clean up
+        var firebase = FirebaseDefines();
         var keystore = WriteKeystore();
 
         try
@@ -177,6 +187,8 @@ internal interface IAndroidRelease : IMobileApp, IImages
                     ..(string.IsNullOrWhiteSpace(GoogleWebClientId)
                         ? Array.Empty<string>()
                         : [$"--dart-define=PASSEL_GOOGLE_SERVER_CLIENT_ID={GoogleWebClientId.Trim()}"]),
+                    // Push; without the Firebase options the app runs with push off
+                    ..firebase,
                 ],
                 MobileAppDirectory,
                 new()

@@ -48,13 +48,37 @@ class PasselApp extends StatelessWidget {
 
 /// The screen for where signing in stands: the feed once signed in, otherwise the sign-in page or
 /// one of its outcomes.
-class _Home extends ConsumerWidget {
+class _Home extends ConsumerStatefulWidget {
   const _Home();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends ConsumerState<_Home> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => ref.read(pushProvider.notifier).resumed(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // Held from the start, so a share that starts the app waits through signing in
     ref.watch(shareInboxProvider);
+
+    // This installation's device and its pushes follow the session from the start
+    ref.watch(pushProvider);
 
     // The send sheet and any other route over the feed belong to its session: a sign-out, or a new
     // sign-in, closes them, so nothing is sent from a session that has ended

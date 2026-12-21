@@ -36,7 +36,7 @@ Android installs an update only when it is signed with the same key as the insta
 There is nothing to tag or upload by hand. Every push to `main` (a merged pull request) runs the Build workflow, whose `PublishApk` job:
 
 1. waits, like `Deploy`, for the owner's approval in the `production` environment, which holds the keystore's secrets. Both jobs start after `PublishImages`, so both deployments can be approved in one review;
-2. builds the release APK with the version `PublishImages` gave the images, so the APK and the server it talks to share a version. It calls `https://passel.link` (`--android-api-url` changes it), where a debug build calls the emulator's host, and signs in with the Google web client id from the `GOOGLE_WEB_CLIENT_ID` repository variable;
+2. builds the release APK with the version `PublishImages` gave the images, so the APK and the server it talks to share a version. It calls `https://passel.link` (`--android-api-url` changes it), where a debug build calls the emulator's host, signs in with the Google web client id from the `GOOGLE_WEB_CLIENT_ID` repository variable, and gets push from the four `FIREBASE_*` repository variables ([Push and devices](../apps/mobile/README.md#push-and-devices));
 3. checks it with `apksigner verify`, and fails unless it is signed by the release key above. The job's log prints the certificate's SHA-1 and SHA-256, to check against the Android OAuth client;
 4. creates the release `v<version>` on the commit, as a pre-release when the version has a pre-release label, with `passel-<version>.apk` attached.
 
@@ -68,7 +68,7 @@ dotnet user-secrets set android-keystore-password "<the keystore's password>" --
 Then build it, with the release key's alias and the version, since GitVersion can't read a worktree:
 
 ```
-dotnet atom BuildMobileRelease --android-key-alias passel-release --google-web-client-id <the web client id> --image-version <version>
+dotnet atom BuildMobileRelease --android-key-alias passel-release --google-web-client-id <the web client id> --firebase-android-app-id <app id> --firebase-android-api-key <API key> --firebase-project-number <project number> --firebase-project-id <project id> --image-version <version>
 ```
 
-The web client id is in [0014](decisions/0014-owner-only-steps.md); without it the APK can't sign in. It writes `apps/mobile/build/app/outputs/flutter-apk/passel-<version>.apk`, verified as CI's is. The keystore is decoded to a temporary file outside the repository for the build and deleted after it.
+The web client id and the four Firebase values are in [0014](decisions/0014-owner-only-steps.md); without the client id the APK can't sign in, and without the Firebase values it gets no pushes. It writes `apps/mobile/build/app/outputs/flutter-apk/passel-<version>.apk`, verified as CI's is. The keystore is decoded to a temporary file outside the repository for the build and deleted after it.

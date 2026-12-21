@@ -292,5 +292,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           android-key-alias: ${{ vars.ANDROID_KEY_ALIAS }}
           google-web-client-id: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          firebase-android-app-id: ${{ vars.FIREBASE_ANDROID_APP_ID }}
+          firebase-android-api-key: ${{ vars.FIREBASE_ANDROID_API_KEY }}
+          firebase-project-number: ${{ vars.FIREBASE_PROJECT_NUMBER }}
+          firebase-project-id: ${{ vars.FIREBASE_PROJECT_ID }}
           publish-apk: true
 

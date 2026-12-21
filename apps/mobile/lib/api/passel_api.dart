@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../auth/credentials.dart';
 import 'api_exception.dart';
+import 'devices.dart';
 import 'http_send.dart';
 import 'items.dart';
 import 'outgoing.dart';
@@ -28,6 +29,23 @@ abstract interface class PasselApi {
   /// [inFlight] hears true as each attempt is sent and false once the API answers it, so a request
   /// that fails with no answer is still in flight: it may have deleted the account.
   Future<void> deleteAccount(String userId, {void Function(bool)? inFlight});
+
+  /// The user's signed-in devices, most recently seen first (`GET /api/devices`).
+  Future<List<Device>> listDevices();
+
+  /// Names this device (`PUT /api/devices/current`), and answers with it as the list now shows it.
+  /// A 403 means the session has no device: the development scheme signs in none.
+  Future<Device> describeDevice({required String name, required String kind});
+
+  /// Sets this device's FCM token (`PUT /api/devices/current/push`). A 403 as for [describeDevice].
+  Future<void> setPushToken(String token);
+
+  /// Stops pushes to this device (`DELETE /api/devices/current/push`).
+  Future<void> clearPushToken();
+
+  /// Signs the device [id] out (`DELETE /api/devices/{id}`). A 404, a device already signed out,
+  /// is success too.
+  Future<void> signOutDevice(String id);
 }
 
 /// The API over HTTP, with the `Authorization` header from [Credentials]. A request the API answers
@@ -101,6 +119,68 @@ final class HttpPasselApi implements PasselApi {
       inFlight: inFlight,
     );
 
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException.fromResponse(
+        response.statusCode,
+        response.body,
+        headers: response.headers,
+      );
+    }
+  }
+
+  @override
+  Future<List<Device>> listDevices() async => _decode(
+    await _send('GET', _uri('/api/devices'), _headers),
+    Device.listFromJson,
+  );
+
+  @override
+  Future<Device> describeDevice({
+    required String name,
+    required String kind,
+  }) async {
+    final response = await _send('PUT', _uri('/api/devices/current'), {
+      ..._headers,
+      'Content-Type': 'application/json',
+    }, body: jsonEncode({'name': name, 'kind': kind}));
+
+    return _decode(
+      response,
+      (json) =>
+          Device.tryParse(json) ??
+          (throw const FormatException(
+            'The device is not in the expected shape',
+          )),
+    );
+  }
+
+  @override
+  Future<void> setPushToken(String token) async => _expectSuccess(
+    await _send('PUT', _uri('/api/devices/current/push'), {
+      ..._headers,
+      'Content-Type': 'application/json',
+    }, body: jsonEncode({'token': token})),
+  );
+
+  @override
+  Future<void> clearPushToken() async => _expectSuccess(
+    await _send('DELETE', _uri('/api/devices/current/push'), _headers),
+  );
+
+  @override
+  Future<void> signOutDevice(String id) async {
+    final response = await _send(
+      'DELETE',
+      _uri('/api/devices/${Uri.encodeComponent(id)}'),
+      _headers,
+    );
+
+    // Already signed out, or never this account's: either way it isn't signed in here
+    if (response.statusCode == 404) return;
+    _expectSuccess(response);
+  }
+
+  static void _expectSuccess(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException.fromResponse(
         response.statusCode,
