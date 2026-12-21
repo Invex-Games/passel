@@ -8,6 +8,7 @@ using Npgsql;
 using Passel.Api.Auth;
 using Passel.Api.Ids;
 using Passel.Api.Tests.Infrastructure;
+using Passel.Api.Users;
 
 namespace Passel.Api.Tests;
 
@@ -300,8 +301,9 @@ public sealed class AuthTests(ApiFixture fixture)
     public async Task A_bad_access_token_gets_401_with_a_Bearer_challenge(string kind)
     {
         var services = fixture.Api.Services;
-        var userId = Guid.CreateVersion7();
-        var (sessionId, _) = await services.GetRequiredService<Installations>().Create(userId, Ct);
+        // A real user, since an installation needs one
+        var userId = (await services.GetRequiredService<UserAccounts>().FindOrCreateDevUser($"bad-token-{kind}", Ct)).Id;
+        var (sessionId, _) = (await services.GetRequiredService<Installations>().Create(userId, Ct))!.Value;
         var publicId = services.GetRequiredService<PublicIds>().Encode(userId);
 
         var key = kind == "forged" ? AccessTokens.RandomKey() : services.GetRequiredService<AccessTokens>().Key;
@@ -362,7 +364,7 @@ public sealed class AuthTests(ApiFixture fixture)
             .FindOrCreateSignedInUser(new(FakeGoogle.Issuer, FakeGoogle.NewSubject(), "Prod User"), Ct) ??
                    throw new InvalidOperationException("The signup cap refused the user");
 
-        var (sessionId, _) = await services.GetRequiredService<Installations>().Create(user.Id, Ct);
+        var (sessionId, _) = (await services.GetRequiredService<Installations>().Create(user.Id, Ct))!.Value;
         var accessToken = services.GetRequiredService<AccessTokens>()
             .Issue(services.GetRequiredService<PublicIds>().Encode(user.Id), sessionId);
 

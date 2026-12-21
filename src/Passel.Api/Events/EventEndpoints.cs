@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Passel.Api.Auth;
+using Passel.Api.Users;
 
 namespace Passel.Api.Events;
 
@@ -28,12 +29,23 @@ public static class EventEndpoints
         EventHub hub,
         IOptions<EventOptions> options,
         IHostApplicationLifetime lifetime,
-        TimeProvider time)
+        TimeProvider time,
+        UserAccounts users)
     {
         // Subscribe before the resync is written, so every change after it is either in the client's fetch of the
         // first page or arrives as an event. The server keeps no log of events, so it ignores Last-Event-ID and
         // always starts with resync.
         using var subscription = hub.Subscribe(context.User.UserId());
+
+        // An account deleted after this request was authenticated, but before the stream subscribed, would never hear
+        // that it was: its deletion ends only the streams already open. Looking again now, after subscribing, closes
+        // that gap, since a deletion committed from here on reaches this subscription
+        if (await users.Find(subscription.UserId, context.RequestAborted) is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+
+            return;
+        }
 
         // A stream ends when the access token that opened it expires, and the client reconnects with a fresh one.
         // The development scheme's streams have no token, so they don't
@@ -43,7 +55,7 @@ public static class EventEndpoints
 
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
             lifetime.ApplicationStopping,
-            subscription.Overflowed,
+            subscription.Closed,
             expired.Token);
 
         var response = context.Response;
@@ -86,7 +98,8 @@ public static class EventEndpoints
         }
         catch (OperationCanceledException) when (ended.IsCancellationRequested)
         {
-            // The client left, the server is stopping, the stream fell behind, or its access token expired
+            // The client left, the server is stopping, the stream fell behind or its account was deleted, or its
+            // access token expired
         }
     }
 

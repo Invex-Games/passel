@@ -5,7 +5,7 @@ namespace Passel.Api.Tests;
 
 /// <summary>
 ///     The guard that keeps migrations add-only (docs/database.md). <c>schema-baseline.txt</c> lists every table,
-///     column with its type, index with its definition, and function that <c>db-migrate</c> makes on an empty
+///     column with its type, index with its definition, function, sequence and foreign key that <c>db-migrate</c> makes on an empty
 ///     database. A change that removes or alters a line would drop, rename or rewrite something that the previous
 ///     release may still use after a rollback, so this test fails on it. A change that only adds lines fails too,
 ///     until the baseline records them, so that the next change is checked against them as well.
@@ -34,6 +34,10 @@ public sealed class SchemaBaselineTests(ApiFixture fixture)
         union all
         select 'sequence ' || sequencename
         from pg_sequences where schemaname = 'passel'
+        union all
+        select format('foreign key %s.%s: %s', c.relname, k.conname, pg_get_constraintdef(k.oid))
+        from pg_constraint k join pg_class c on c.oid = k.conrelid
+        where k.connamespace = 'passel'::regnamespace and k.contype = 'f'
         order by 1
         """;
 

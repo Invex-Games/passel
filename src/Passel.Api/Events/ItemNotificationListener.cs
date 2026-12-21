@@ -207,7 +207,7 @@ public sealed class ItemNotificationListener(
                     }
 
                     logger.LogWarning("The item change backlog overflowed: sent resync to every stream");
-                    hub.PublishToAll(ServerEvent.Resync);
+                    await ResyncEveryStream(cancellationToken);
 
                     continue;
                 }
@@ -233,6 +233,43 @@ public sealed class ItemNotificationListener(
     }
 
     /// <summary>
+    ///     Sends every open stream a resync, after notifications were lost. One of them may have been an account's
+    ///     deletion, which a resync doesn't make up for, so the streams of accounts that no longer exist are closed
+    ///     instead.
+    /// </summary>
+    private async Task ResyncEveryStream(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var subscribed = hub.SubscribedUsers();
+
+            if (subscribed.Length > 0)
+            {
+                await using var command = dataSource.CreateCommand(
+                    $"select id from {Database.PasselStore.SchemaName}.{Auth.Installations.UserTableName} where id = any($1)");
+
+                command.Parameters.Add(new() { Value = subscribed });
+
+                var existing = new HashSet<Guid>();
+
+                await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+                    while (await reader.ReadAsync(cancellationToken))
+                        existing.Add(reader.GetGuid(0));
+
+                foreach (var userId in subscribed.Where(u => !existing.Contains(u)))
+                    hub.Close(userId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The resync still goes out: a deleted account's stream then lasts until its access token expires
+            logger.LogWarning(ex, "Could not check which streams' accounts still exist");
+        }
+
+        hub.PublishToAll(ServerEvent.Resync);
+    }
+
+    /// <summary>
     ///     Queues a payload for the dispatcher. When the backlog is full the payload is dropped and the dispatcher told,
     ///     so it sends a resync instead: a slow database never makes the backlog grow without limit.
     /// </summary>
@@ -252,7 +289,7 @@ public sealed class ItemNotificationListener(
     {
         if (payload == ResyncAll)
         {
-            hub.PublishToAll(ServerEvent.Resync);
+            await ResyncEveryStream(cancellationToken);
 
             return;
         }
@@ -281,6 +318,12 @@ public sealed class ItemNotificationListener(
                         new("item-created",
                             JsonSerializer.Serialize<ItemResponse>(response, jsonOptions.Value.SerializerOptions)));
                 }
+
+                break;
+
+            // Every item went with the account, and the streams end rather than announce each one
+            case ItemNotification.AccountDeleted:
+                hub.Close(notification.UserId);
 
                 break;
 

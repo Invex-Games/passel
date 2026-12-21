@@ -1,14 +1,15 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.2.0
+  version: 0.3.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
     built against. It covers milestone 2's thin slice (the current user, sending a note or a link,
     the feed, deleting an item and the live event stream), the anonymous health check that deploys
-    use, milestone 3's anonymous client error reports, and Google sign-in with Passel's own access
-    and refresh tokens. The development sign-in stays, in Development only.
+    use, milestone 3's anonymous client error reports, Google sign-in with Passel's own access
+    and refresh tokens, and deleting and exporting the account. The development sign-in stays, in
+    Development only.
 
     Read [README.md](README.md) alongside this document. It covers what OpenAPI expresses badly:
     the event stream's frames and reconnection, authentication, the error format, ids, ordering
@@ -37,7 +38,7 @@ tags:
   - name: Auth
     description: Google sign-in, refreshing Passel's tokens, and signing out.
   - name: Me
-    description: The signed-in user.
+    description: The signed-in user, deleting their account, and exporting what they sent.
   - name: Items
     description: The things a user sends, and the feed of them.
   - name: Events
@@ -214,6 +215,79 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Me]
+      operationId: deleteMe
+      summary: Delete the signed-in user's account
+      description: |
+        Deletes the account at once, with everything stored for it: the user, every item, and
+        every installation with its refresh token. Every access token and refresh token of the
+        account stops working from the next request on, on every device, and the account's open
+        event streams end. Only the backups keep a copy, for up to 90 days. Nothing is announced as
+        `item-deleted`: the streams end instead.
+
+        The body must name the account by its `id`, as `GET /api/me` gives it. A body that names
+        another account, or no account, deletes nothing and answers 400. Clients ask the user to confirm
+        first; the id guards against a request meant for another account, such as one made with a
+        token kept from before the user switched accounts.
+
+        The account's place under the signup cap is free once this answers. Signing in again with
+        the same Google account creates a new, empty account, if Passel has room for it.
+
+        A retry after a lost response gets 401, because the account and its tokens are gone: a
+        client that was deleting treats that 401 as done. Under the development scheme the next
+        request with the same name creates a new, empty user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteAccountRequest'
+      responses:
+        '204':
+          description: The account and everything in it is deleted.
+        '400':
+          $ref: '#/components/responses/ValidationProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/me/export:
+    get:
+      tags: [Me]
+      operationId: exportMe
+      summary: Export the signed-in user's items
+      description: |
+        Every item of the caller, newest first, as one JSON document to save as a file. It holds
+        the caller's own items only, in the same shape as the feed's, and leaves out any kind this
+        API version doesn't know, as the feed does. The response is streamed as it is read, so a
+        large export starts at once.
+
+        Files arrive later: then file items appear in `items` like the others, and the files'
+        contents come as a zip, from an endpoint of their own, with each file named by its item's
+        `id`. This document's shape stays as it is.
+      responses:
+        '200':
+          description: The export.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+            Content-Disposition:
+              description: |
+                `attachment`, with a file name of `passel-export-<date>.json`, the date in UTC.
+              schema:
+                type: string
+                example: attachment; filename="passel-export-2026-12-21.json"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountExport'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/items:
@@ -617,6 +691,41 @@ components:
       example:
         id: Rb4nT8kWq2Lm9Zx3VcP7sYd
         name: dev
+    DeleteAccountRequest:
+      type: object
+      description: The account to delete, which must be the caller's.
+      required: [userId]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+      example:
+        userId: Rb4nT8kWq2Lm9Zx3VcP7sYd
+    AccountExport:
+      type: object
+      description: |
+        A user's export: who it is for, when it was made, and every item, newest first. Unknown
+        properties may be added later, as everywhere in the contract.
+      required: [exportedAt, user, items]
+      properties:
+        exportedAt:
+          $ref: '#/components/schemas/Timestamp'
+        user:
+          $ref: '#/components/schemas/User'
+        items:
+          type: array
+          description: Every item, newest first.
+          items:
+            $ref: '#/components/schemas/Item'
+      example:
+        exportedAt: '2026-12-21T09:30:00.000Z'
+        user:
+          id: Rb4nT8kWq2Lm9Zx3VcP7sYd
+          name: dev
+        items:
+          - kind: note
+            id: x7Kp2mQ9vR4tL8wN3bZ6cHf
+            createdAt: '2026-12-17T10:15:30.123Z'
+            text: Pick up milk
     GoogleSignInRequest:
       type: object
       description: A Google ID token, and the nonce the client gave Google when it asked for it.
@@ -896,7 +1005,8 @@ components:
               type: object
               description: |
                 Messages keyed by the field's JSON name (`text`, `url`, `title`, `kind`, `cursor`,
-                `limit`, and an error report's `client`, `appVersion`, `message` and `stack`). The messages are for people, not for matching.
+                `limit`, an error report's `client`, `appVersion`, `message` and `stack`, and a
+                deletion's `userId`). The messages are for people, not for matching.
               additionalProperties:
                 type: array
                 items:

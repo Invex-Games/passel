@@ -50,6 +50,12 @@ Outside Development, before anything else starts, the API compares the database 
 
 Anything beyond that is accepted and logged at Information: extra columns, indexes or functions, and objects whose definition differs. A newer release's migration may have made them, and the previous release must still start on that schema after a rollback. Marten's own `db-assert` refuses any difference, so it would turn every rollback into an outage.
 
+## Foreign keys to the user
+
+Everything stored for a user has a foreign key from its `user_id` to the user's row, `passel.mt_doc_user(id)`, with `ON DELETE CASCADE`: the items (`mt_doc_item`) and the installations with their refresh-token hashes (`installation`). So deleting the user's row, which is what deleting an account does, deletes the rest in the same statement, and a row written for a user that no longer exists is refused, so a send or a sign-in that raced the deletion leaves nothing behind ([the API contract](api/README.md#deleting)).
+
+A new table of something per user, such as devices or push tokens, declares the same foreign key, and then goes with the account with no other change. Something stored outside PostgreSQL, such as the files' bytes, can't, and is deleted after the account's transaction commits (`AccountDeletion` in the API).
+
 ## Rollback
 
 Production is deployed by image digest, with a one-command rollback to the previous tag ([0007](decisions/0007-no-pre-prod.md)). That is safe because migrations are add-only:
@@ -64,7 +70,7 @@ One consequence to keep in mind when reviewing: rows written while the previous 
 
 ## Keeping migrations add-only
 
-`SchemaBaselineTests` keeps the rule. [`tests/Passel.Api.Tests/schema-baseline.txt`](https://github.com/Invex-Games/passel/blob/main/tests/Passel.Api.Tests/schema-baseline.txt) lists every table, column with its type, index with its definition, function with its signature and sequence that `db-migrate` makes on an empty database. The test migrates an empty database and compares:
+`SchemaBaselineTests` keeps the rule. [`tests/Passel.Api.Tests/schema-baseline.txt`](https://github.com/Invex-Games/passel/blob/main/tests/Passel.Api.Tests/schema-baseline.txt) lists every table, column with its type, index with its definition, function with its signature, sequence and foreign key that `db-migrate` makes on an empty database. The test migrates an empty database and compares:
 
 - **A line removed or changed** fails the test. The change drops, renames or rewrites something the previous release may still use after a rollback. Renaming a document's alias or a duplicated field, changing a column's type, removing a field's index or changing which fields an index covers all show up here.
 - **New lines** fail the test too, until the baseline records them, so that the next change is checked against them as well. Review them, then update the baseline:

@@ -191,7 +191,17 @@ public sealed class UserAccounts(
 
         await using var session = store.LightweightSession();
         session.Update(user);
-        await session.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await session.SaveChangesAsync(cancellationToken);
+        }
+        // The account was deleted since it was found. An update never recreates it; the sign-in goes on, and the
+        // installation's foreign key refuses it
+        catch (Marten.Exceptions.NonExistentDocumentException)
+        {
+            logger.LogDebug("A signed-in user's account was deleted while it signed in");
+        }
 
         return user;
     }

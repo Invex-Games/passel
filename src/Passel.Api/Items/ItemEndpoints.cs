@@ -108,7 +108,17 @@ public static class ItemEndpoints
 
         session.Insert(item);
         session.QueueNotification(new(ItemNotification.Created, userId, id));
-        await session.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await session.SaveChangesAsync(cancellationToken);
+        }
+        // The account was deleted after this request was authenticated: the foreign key refuses the item, and the
+        // caller is signed out
+        catch (Exception ex) when (IsForeignKeyViolation(ex))
+        {
+            return TypedResults.Unauthorized();
+        }
 
         var response = item.ToResponse(ids)!;
 
@@ -163,6 +173,15 @@ public static class ItemEndpoints
     }
 
     private static IResult NotFound() => TypedResults.Problem(statusCode: StatusCodes.Status404NotFound);
+
+    private static bool IsForeignKeyViolation(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+            if (ex is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.ForeignKeyViolation })
+                return true;
+
+        return false;
+    }
 
     /// <summary>
     ///     Reads a send's body by hand, so each way it can be wrong gets the contract's status: 415 when it isn't

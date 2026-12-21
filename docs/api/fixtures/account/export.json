@@ -1,0 +1,8 @@
+{
+  "exportedAt": "2026-12-21T09:30:00.000Z",
+  "user": { "id": "Rb4nT8kWq2Lm9Zx3VcP7sYd", "name": "dev" },
+  "items": [
+    { "kind": "note", "id": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "createdAt": "2026-12-17T10:15:30.123Z", "text": "Pick up milk" },
+    { "kind": "link", "id": "Gm3xV9pQ2wK7rT4nB8cZ5hL", "createdAt": "2026-12-17T10:14:02.481Z", "url": "https://example.com/article?id=42", "title": "An example article" }
+  ]
+}

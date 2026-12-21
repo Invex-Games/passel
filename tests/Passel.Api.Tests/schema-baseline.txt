@@ -19,6 +19,8 @@ column mt_doc_user.mt_dotnet_type character varying
 column mt_doc_user.mt_last_modified timestamp with time zone
 column mt_doc_user.mt_version uuid not null
 column mt_doc_user.subject character varying
+foreign key installation.installation_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
+foreign key mt_doc_item.mt_doc_item_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
 function mt_grams_array(words text, use_unaccent boolean) returns text[]
 function mt_grams_query(text, use_unaccent boolean) returns tsquery
 function mt_grams_vector(text, use_unaccent boolean) returns tsvector
