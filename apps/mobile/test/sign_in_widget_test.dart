@@ -7,11 +7,13 @@ import 'package:passel/app.dart';
 import 'package:passel/auth/auth_state.dart';
 import 'package:passel/auth/token_store.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/push/push_store.dart';
 import 'package:passel/share/share_intents.dart';
 import 'package:passel/theme/passel_tokens.g.dart';
 
 import 'support/fake_auth.dart';
 import 'support/fake_passel_api.dart';
+import 'support/fake_push.dart';
 
 void main() {
   late FakePasselApi api;
@@ -26,6 +28,8 @@ void main() {
     WidgetTester tester, {
     StoredSession? session,
     SignInMode mode = SignInMode.google,
+    FakePushMessaging? messaging,
+    MemoryPushStore? pushStore,
   }) async {
     api = FakePasselApi();
     authApi = FakeAuthApi();
@@ -43,6 +47,14 @@ void main() {
           passelApiProvider.overrideWithValue(api),
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
+          if (messaging != null) ...[
+            pushMessagingProvider.overrideWithValue(messaging),
+            localNotificationsProvider.overrideWithValue(FakeNotifications()),
+            deviceNamesProvider.overrideWithValue(
+              const FixedDeviceNames('Pixel 8'),
+            ),
+          ],
+          if (pushStore != null) pushStoreProvider.overrideWithValue(pushStore),
         ],
         child: const PasselApp(useDynamicColor: false),
       ),
@@ -79,6 +91,67 @@ void main() {
 
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
     expect(scaffold.backgroundColor, PasselColorsLight.primaryContainer);
+
+    await unmount(tester);
+  });
+
+  testWidgets('starting signed out forgets a device an earlier run left', (
+    tester,
+  ) async {
+    // The earlier run's session was never stored, so nothing signed it out
+    final messaging = FakePushMessaging();
+    final pushStore = MemoryPushStore(device: 'Hq3vN8mXr2Tk7Lp4WcZ9sBd');
+    await pumpApp(tester, messaging: messaging, pushStore: pushStore);
+    await settle(tester);
+
+    expect(find.text('Sign in with Google'), findsOneWidget);
+    expect(pushStore.device, isNull);
+    expect(messaging.deletes, 1);
+
+    // The next session is a device of its own, and signing out of it deletes its token once
+    await signIn(tester);
+    api.describeRequests.single.succeed(fixtureDevice());
+    await settle(tester);
+    expect(pushStore.device, fixtureDevice().id);
+    expect(messaging.deletes, 1);
+
+    await tester.tap(find.byTooltip('More'));
+    await settle(tester);
+    await tester.tap(find.text('Sign out'));
+    await settle(tester);
+    expect(pushStore.device, isNull);
+    expect(messaging.deletes, 2);
+
+    await unmount(tester);
+  });
+
+  testWidgets('starting signed out with no device left deletes no token', (
+    tester,
+  ) async {
+    final messaging = FakePushMessaging();
+    await pumpApp(tester, messaging: messaging, pushStore: MemoryPushStore());
+    await settle(tester);
+
+    expect(messaging.deletes, 0);
+
+    await unmount(tester);
+  });
+
+  testWidgets('starting signed in keeps the device an earlier run stored', (
+    tester,
+  ) async {
+    final messaging = FakePushMessaging();
+    final pushStore = MemoryPushStore(device: 'Hq3vN8mXr2Tk7Lp4WcZ9sBd');
+    await pumpApp(
+      tester,
+      session: stored,
+      messaging: messaging,
+      pushStore: pushStore,
+    );
+    await settle(tester);
+
+    expect(pushStore.device, 'Hq3vN8mXr2Tk7Lp4WcZ9sBd');
+    expect(messaging.deletes, 0);
 
     await unmount(tester);
   });

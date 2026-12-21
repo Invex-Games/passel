@@ -113,6 +113,15 @@ final sessionProvider = Provider<int?>(
   },
 );
 
+/// Whether the app knows it is signed out: false while the stored session is still being read, when
+/// [sessionProvider] is null too.
+final signedOutProvider = Provider<bool>(
+  (ref) => switch (ref.watch(authProvider)) {
+    AuthStarting() || AuthSignedIn() => false,
+    _ => true,
+  },
+);
+
 /// The randomness for reconnection jitter and backoff; tests replace it with a seeded one.
 final randomProvider = Provider<Random>((ref) => Random());
 

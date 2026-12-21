@@ -103,6 +103,9 @@ final class PushRegistration extends Notifier<PushState> {
   // session's late write can't land over the next one's
   Future<void> _storeQueue = Future.value();
 
+  // Whether this run has had a session, or has already forgotten an earlier run's device
+  bool _startSettled = false;
+
   // The last session's token deletion, which the next session's token waits for
   Future<void> _forgotten = Future.value();
 
@@ -131,6 +134,9 @@ final class PushRegistration extends Notifier<PushState> {
       (previous, next) => _sessionChanged(next),
       fireImmediately: true,
     );
+    ref.listen<bool>(signedOutProvider, (previous, next) {
+      if (next) _startedSignedOut();
+    }, fireImmediately: true);
 
     return const PushState();
   }
@@ -193,11 +199,32 @@ final class PushRegistration extends Notifier<PushState> {
 
     // A session that starts from none keeps the stored id, this installation's from an earlier run,
     // so a push still shows while this run's registration waits for the API
+    if (session != null) _startSettled = true;
     if (session == null || hadSession) _syncStore();
     if (hadSession && _messaging.available) {
       _forgotten = _messaging.deleteToken().catchError((Object _) {});
     }
     if (session != null) unawaited(_register(_epoch));
+  }
+
+  /// The app started signed out, so no session's end here forgets the device an earlier run left:
+  /// one whose session was never stored, or was cleared just before the app stopped. The API may
+  /// still push to it, so its id and FCM's token go now.
+  void _startedSignedOut() {
+    if (_startSettled) return;
+    _startSettled = true;
+
+    final leftover = _storeQueue.then((_) => _store.deviceId());
+    _storeQueue = leftover.then<void>((_) {}, onError: (Object _) {});
+    _syncStore();
+
+    _forgotten = leftover
+        .then((id) async {
+          if (id != null && _messaging.available) {
+            await _messaging.deleteToken();
+          }
+        })
+        .catchError((Object _) {});
   }
 
   /// Writes the current device id to the store: null between sessions, so the background isolate
