@@ -20,6 +20,9 @@ public static class AuthSetup
     /// <summary>The claim that holds when the access token expires, in Unix milliseconds.</summary>
     public const string ExpiresClaim = "passel:expires";
 
+    /// <summary>The claim that holds the caller's installation's session id, as <c>N</c>-format hex.</summary>
+    public const string SessionIdClaim = "passel:session-id";
+
     /// <param name="serving">
     ///     False for a command such as <c>db-migrate</c>, which serves no request and so needs no signing key.
     /// </param>
@@ -119,6 +122,7 @@ public static class AuthSetup
         }
 
         identity.AddClaim(new(DevAuthenticationHandler.UserIdClaim, userId.ToString()));
+        identity.AddClaim(new(SessionIdClaim, sessionId.ToString("N")));
         identity.AddClaim(new(ExpiresClaim,
             new DateTimeOffset(token.ValidTo, TimeSpan.Zero).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)));
     }

@@ -12,17 +12,23 @@ namespace Passel.Api.Events;
 /// <remarks>
 ///     <see cref="AccountDeleted" /> is sent by the transaction that deletes an account, with
 ///     <see cref="Guid.Empty" /> as the item, so that every API instance ends that user's open streams. A build that
-///     doesn't know a type ignores it.
+///     doesn't know a type ignores it. A build that doesn't know <c>s</c> ignores it too.
+///     <para />
+///     <see cref="SignedOut" /> is sent by the statement that signs a device out from another device (decision 0018),
+///     with <see cref="Guid.Empty" /> as the item and the device's session id as <see cref="SessionId" />, so that every
+///     API instance ends that device's open streams.
 /// </remarks>
 public sealed record ItemNotification(
     [property: JsonPropertyName("t")] string Type,
     [property: JsonPropertyName("u")] Guid UserId,
-    [property: JsonPropertyName("i")] Guid ItemId)
+    [property: JsonPropertyName("i")] Guid ItemId,
+    [property: JsonPropertyName("s")] Guid? SessionId = null)
 {
     public const string Channel = "passel_items";
     public const string Created = "created";
     public const string Deleted = "deleted";
     public const string AccountDeleted = "account-deleted";
+    public const string SignedOut = "signed-out";
 
     public string ToJson() => JsonSerializer.Serialize(this);
 

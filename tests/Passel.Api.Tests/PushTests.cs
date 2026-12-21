@@ -1,0 +1,288 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Passel.Api.Auth;
+using Passel.Api.Ids;
+using Passel.Api.Push;
+using Passel.Api.Tests.Infrastructure;
+
+namespace Passel.Api.Tests;
+
+/// <summary>
+///     Push through FCM (decisions 0012 and 0018), against <see cref="FakeFcm" />: who gets a push, what it carries,
+///     cleaning up tokens FCM refuses, retries, and the API without a key.
+/// </summary>
+public sealed class PushTests(ApiFixture fixture)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_send_pushes_once_to_each_other_device_with_a_token_and_never_to_its_own()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        using var tablet = await SignedIn.As(api, subject);
+        using var browser = await SignedIn.As(api, subject);
+        using var someoneElse = await SignedIn.As(api, FakeGoogle.NewSubject());
+
+        var tokens = new Dictionary<string, string>
+        {
+            ["sender"] = DeviceTests.PushToken(),
+            ["phone"] = DeviceTests.PushToken(),
+            ["tablet"] = DeviceTests.PushToken(),
+            ["someoneElse"] = DeviceTests.PushToken(),
+        };
+
+        await SetToken(sender, tokens["sender"]);
+        await SetToken(phone, tokens["phone"]);
+        await SetToken(tablet, tokens["tablet"]);
+        await SetToken(someoneElse, tokens["someoneElse"]);
+
+        const string secret = "The note's text, which never goes to Google";
+        using var sent = await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = secret }, Ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var itemId = (await sent.ReadJson()).GetProperty("id").GetString();
+
+        var messages = await fcm.WaitFor(2);
+
+        // Nothing more comes: not to the sender, the browser without a token, or another user
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        messages = fcm.Messages;
+
+        Assert.Equal(new[] { tokens["phone"], tokens["tablet"] }.Order(), messages.Select(m => m.Token).Order());
+
+        foreach (var message in messages)
+        {
+            Fixtures.AssertMatches("push/item-created.json",
+                System.Text.Json.JsonSerializer.SerializeToElement(message.Data), except: ["itemId"]);
+            Assert.Equal(itemId, message.Data["itemId"]);
+            Assert.Matches(Fixtures.IdPattern(), message.Data["itemId"]);
+
+            // Data only: no notification block, and nothing of the item but its id and kind
+            Assert.DoesNotContain(secret, message.Body);
+            Assert.DoesNotContain("\"notification\"", message.Body);
+            Assert.Contains("\"priority\":\"HIGH\"", message.Body);
+        }
+
+        // One access token, kept for the second push
+        Assert.Equal(1, fcm.AccessTokens);
+
+        // A link says so
+        using var link = await phone.Client.PostAsJsonAsync("/api/items", new { kind = "link", url = "https://example.com/" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+        messages = await fcm.WaitFor(4);
+        Assert.Equal(["link", "link"], messages.Skip(2).Select(m => m.Data["kind"]).ToArray());
+        Assert.Equal(new[] { tokens["sender"], tokens["tablet"] }.Order(), messages.Skip(2).Select(m => m.Token).Order());
+
+        AssertNoTokenLogged(logs, tokens.Values);
+    }
+
+    [Fact]
+    public async Task Tokens_FCM_says_are_gone_or_invalid_are_removed_and_others_are_kept()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var unregistered = await SignedIn.As(api, subject);
+        using var invalid = await SignedIn.As(api, subject);
+        using var badMessage = await SignedIn.As(api, subject);
+        using var busy = await SignedIn.As(api, subject);
+
+        var tokens = new[] { DeviceTests.PushToken(), DeviceTests.PushToken(), DeviceTests.PushToken(), DeviceTests.PushToken() };
+        await SetToken(unregistered, tokens[0]);
+        await SetToken(invalid, tokens[1]);
+        await SetToken(badMessage, tokens[2]);
+        await SetToken(busy, tokens[3]);
+
+        fcm.Answer(tokens[0], FcmAnswer.Unregistered);
+        fcm.Answer(tokens[1], FcmAnswer.InvalidToken);
+        fcm.Answer(tokens[2], FcmAnswer.InvalidMessage);
+        fcm.Answer(tokens[3], FcmAnswer.Unavailable);
+
+        Assert.Equal(HttpStatusCode.Created,
+            (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+
+        // Four first tries, and the busy one again after a second
+        var messages = await fcm.WaitFor(5);
+        Assert.Equal(2, messages.Count(m => m.Token == tokens[3]));
+
+        await Eventually(async () => !await HasPush(unregistered) && !await HasPush(invalid));
+
+        // A refusal of the message, not the token, keeps the token, and so does a busy FCM
+        Assert.True(await HasPush(badMessage));
+        Assert.True(await HasPush(busy));
+
+        var removed = logs.All.Where(e => e.Category == typeof(Passel.Api.Devices.PushTokens).FullName).ToList();
+        Assert.Equal(2, removed.Count);
+        Assert.All(removed, e => Assert.Equal(LogLevel.Information, e.Level));
+
+        // The refused message is a bug, so it is an Error, which alerts (docs/monitoring.md)
+        Assert.Contains(logs.All, e => e.Category == typeof(FcmClient).FullName && e.Level == LogLevel.Error &&
+                                       e.Rendered.Contains("INVALID_ARGUMENT"));
+
+        AssertNoTokenLogged(logs, tokens);
+    }
+
+    [Fact]
+    public async Task A_push_FCM_keeps_refusing_as_busy_is_given_up_with_a_warning()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        var token = DeviceTests.PushToken();
+        await SetToken(phone, token);
+
+        fcm.Answer(token, Enumerable.Repeat(FcmAnswer.Unavailable, PushDispatcher.MaxAttempts).ToArray());
+
+        Assert.Equal(HttpStatusCode.Created,
+            (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+
+        // 1 + 2 + 4 seconds between the four tries
+        await fcm.WaitFor(PushDispatcher.MaxAttempts);
+        var gaveUp = await logs.WaitFor(typeof(PushDispatcher).FullName!, 2);
+
+        Assert.Contains(gaveUp, e => e.Level == LogLevel.Warning && e.Rendered.Contains("Gave up"));
+        Assert.True(await HasPush(phone));
+        AssertNoTokenLogged(logs, [token]);
+    }
+
+    [Fact]
+    public async Task A_send_does_not_wait_for_FCM()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var api = PushApi(fcm, null);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        var token = DeviceTests.PushToken();
+        await SetToken(phone, token);
+
+        // FCM busy for the first three tries: the push takes 7 seconds, the send doesn't
+        fcm.Answer(token, FcmAnswer.Unavailable, FcmAnswer.Unavailable, FcmAnswer.Unavailable);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(HttpStatusCode.Created,
+            (await sender.Client.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(3), $"The send took {started.Elapsed}");
+
+        Assert.Equal(4, (await fcm.WaitFor(4)).Count);
+    }
+
+    [Fact]
+    public async Task Without_a_key_push_is_off_the_API_runs_and_Production_warns_once()
+    {
+        using var logs = new CapturedLogs();
+        await using var production = new ApiFactory(fixture.ConnectionString, "Production", logs);
+        production.StartServer();
+
+        // Production can't reach the fake Google over http, so the tokens are made as a sign-in would make them
+        var services = production.Services;
+        var user = await services.GetRequiredService<Passel.Api.Users.UserAccounts>()
+            .FindOrCreateSignedInUser(new(FakeGoogle.Issuer, FakeGoogle.NewSubject(), "Prod User"), Ct) ??
+                   throw new InvalidOperationException("The signup cap refused the user");
+
+        var (sessionId, _) = (await services.GetRequiredService<Installations>().Create(user.Id, Ct))!.Value;
+        using var bearer = production.CreateBearerClient(services.GetRequiredService<AccessTokens>()
+            .Issue(services.GetRequiredService<PublicIds>().Encode(user.Id), sessionId));
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await bearer.PutAsJsonAsync("/api/devices/current/push", new { token = DeviceTests.PushToken() }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created,
+            (await bearer.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+
+        Assert.False(services.GetRequiredService<PushQueue>().Enabled);
+        Assert.Null(services.GetService<FcmClient>());
+
+        var warnings = logs.All.Where(e => e.Category == typeof(PushDispatcher).FullName).ToList();
+        var warning = Assert.Single(warnings);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("PASSEL_FCM_SERVICE_ACCOUNT_KEY", warning.Rendered);
+    }
+
+    [Theory]
+    [InlineData("not base64 or JSON!", "is neither JSON nor base64")]
+    [InlineData("""{ "type": "authorized_user" }""", "is not a service account's JSON key")]
+    public async Task A_key_that_cannot_be_read_stops_the_API(string key, string error)
+    {
+        await using var api = new ApiFactory(fixture.ConnectionString, "Development",
+            settings: new Dictionary<string, string> { ["Push:Fcm:ServiceAccountKey"] = key });
+
+        var thrown = Assert.ThrowsAny<Exception>(() => api.StartServer());
+
+        Assert.Contains(error, AllMessages(thrown));
+        Assert.Contains("Push:Fcm:ServiceAccountKey", AllMessages(thrown));
+    }
+
+    [Fact]
+    public async Task Outside_Development_FCM_must_be_reached_over_https()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var production = new ApiFactory(fixture.ConnectionString, "Production", settings: fcm.Settings);
+
+        var thrown = Assert.ThrowsAny<Exception>(() => production.StartServer());
+
+        Assert.Contains("must be https", AllMessages(thrown));
+    }
+
+    private ApiFactory PushApi(FakeFcm fcm, CapturedLogs? logs)
+    {
+        var api = new ApiFactory(fixture.ConnectionString, "Development", logs, fcm.Settings);
+        api.StartServer();
+
+        return api;
+    }
+
+    private static async Task SetToken(SignedIn device, string token) =>
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await device.Client.PutAsJsonAsync("/api/devices/current/push", new { token }, Ct)).StatusCode);
+
+    private static async Task<bool> HasPush(SignedIn device) =>
+        (await (await device.Client.GetAsync("/api/devices", Ct)).ReadJson()).GetProperty("devices").EnumerateArray()
+        .Single(d => d.GetProperty("current").GetBoolean()).GetProperty("push").GetBoolean();
+
+    private static async Task Eventually(Func<Task<bool>> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+
+        while (!await condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The condition never held");
+            await Task.Delay(100, Ct);
+        }
+    }
+
+    /// <summary>Logs never hold a push token (decision 0011), in any entry, the request log's included.</summary>
+    private static void AssertNoTokenLogged(CapturedLogs logs, IEnumerable<string> tokens)
+    {
+        var all = logs.All;
+        Assert.NotEmpty(all);
+
+        foreach (var token in tokens)
+            Assert.DoesNotContain(all, e => e.Rendered.Contains(token, StringComparison.Ordinal) ||
+                                            e.Rendered.Contains(token[..20], StringComparison.Ordinal));
+    }
+
+    private static string AllMessages(Exception? ex)
+    {
+        var messages = new List<string>();
+
+        for (; ex is not null; ex = ex.InnerException)
+            messages.Add(ex.Message);
+
+        return string.Join(" | ", messages);
+    }
+}

@@ -6,12 +6,14 @@ using OpenTelemetry.Trace;
 using Passel.Api.Auth;
 using Passel.Api.ClientErrors;
 using Passel.Api.Database;
+using Passel.Api.Devices;
 using Passel.Api.Events;
 using Passel.Api.Health;
 using Passel.Api.Ids;
 using Passel.Api.Items;
 using Passel.Api.Limits;
 using Passel.Api.Logging;
+using Passel.Api.Push;
 using Passel.Api.Json;
 using Passel.Api.Users;
 
@@ -90,6 +92,32 @@ builder.Services.AddSingleton<AccountDeletion>();
 builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<ItemNotificationListener>();
 
+// Devices and their push tokens, and push through FCM (decisions 0012 and 0018). Without a key push is off and the API
+// runs as before; a key that can't be read stops it, rather than run with push quietly broken
+builder.Services.AddSingleton<DeviceStore>();
+builder.Services.AddSingleton<PushTokens>();
+
+var fcm = builder.Configuration.GetSection(FcmOptions.SectionName).Get<FcmOptions>() ?? new();
+var pushOn = command is null && !string.IsNullOrWhiteSpace(fcm.ServiceAccountKey);
+
+if (pushOn)
+{
+    var key = fcm.ServiceAccountKey!;
+
+    builder.Services.AddSingleton(sp => new FcmClient(key,
+        fcm.Endpoint,
+        new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(15) })
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        },
+        builder.Environment.IsDevelopment(),
+        sp.GetRequiredService<TimeProvider>(),
+        sp.GetRequiredService<ILogger<FcmClient>>()));
+}
+
+builder.Services.AddSingleton(sp => new PushQueue(pushOn, sp.GetRequiredService<ILogger<PushQueue>>()));
+builder.Services.AddHostedService<PushDispatcher>();
+
 // Authentication: Passel's own Bearer tokens, from Google sign-in, and the development scheme in Development only.
 // Outside Development the API refuses to start without its signing key
 builder.AddPasselAuthentication(serving: command is null);
@@ -98,6 +126,10 @@ builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 var app = builder.Build();
+
+// Made now, so a key that can't be read, or an http address outside Development, stops the start here
+if (pushOn)
+    app.Services.GetRequiredService<FcmClient>();
 
 // Not before a command: db-migrate applies the schema add-only, and db-patch must see the database as it is
 if (app.Environment.IsDevelopment() && command is null)
@@ -116,6 +148,7 @@ app.MapAuthEndpoints();
 app.MapMeEndpoints();
 app.MapItemEndpoints();
 app.MapEventEndpoints();
+app.MapDeviceEndpoints();
 app.MapClientErrorEndpoints();
 
 // db-migrate, which the deploy runs before the API starts, and JasperFx's own commands

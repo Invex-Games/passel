@@ -1,7 +1,9 @@
 column installation.created_at timestamp with time zone not null
 column installation.expires_at timestamp with time zone not null
 column installation.id uuid not null
+column installation.kind text
 column installation.last_used_at timestamp with time zone not null
+column installation.name text
 column installation.session_id uuid not null
 column installation.token_hash bytea not null
 column installation.user_id uuid not null
@@ -19,8 +21,15 @@ column mt_doc_user.mt_dotnet_type character varying
 column mt_doc_user.mt_last_modified timestamp with time zone
 column mt_doc_user.mt_version uuid not null
 column mt_doc_user.subject character varying
+column push_token.installation_id uuid not null
+column push_token.token text not null
+column push_token.token_hash bytea not null
+column push_token.updated_at timestamp with time zone not null
+column push_token.user_id uuid not null
 foreign key installation.installation_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
 foreign key mt_doc_item.mt_doc_item_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
+foreign key push_token.push_token_installation_id_fkey: FOREIGN KEY (installation_id) REFERENCES passel.installation(id) ON DELETE CASCADE
+foreign key push_token.push_token_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
 function mt_grams_array(words text, use_unaccent boolean) returns text[]
 function mt_grams_query(text, use_unaccent boolean) returns tsquery
 function mt_grams_vector(text, use_unaccent boolean) returns tsvector
@@ -50,6 +59,10 @@ index mt_doc_item.pkey_mt_doc_item_id: CREATE UNIQUE INDEX pkey_mt_doc_item_id O
 index mt_doc_user.mt_doc_user_idx_dev_name: CREATE UNIQUE INDEX mt_doc_user_idx_dev_name ON passel.mt_doc_user USING btree (dev_name)
 index mt_doc_user.mt_doc_user_idx_issuer_subject: CREATE UNIQUE INDEX mt_doc_user_idx_issuer_subject ON passel.mt_doc_user USING btree (issuer, subject)
 index mt_doc_user.pkey_mt_doc_user_id: CREATE UNIQUE INDEX pkey_mt_doc_user_id ON passel.mt_doc_user USING btree (id)
+index push_token.pkey_push_token_installation_id: CREATE UNIQUE INDEX pkey_push_token_installation_id ON passel.push_token USING btree (installation_id)
+index push_token.push_token_idx_token_hash: CREATE UNIQUE INDEX push_token_idx_token_hash ON passel.push_token USING btree (token_hash)
+index push_token.push_token_idx_user_id: CREATE INDEX push_token_idx_user_id ON passel.push_token USING btree (user_id)
 table installation
 table mt_doc_item
 table mt_doc_user
+table push_token

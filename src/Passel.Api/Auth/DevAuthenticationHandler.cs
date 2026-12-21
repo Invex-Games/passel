@@ -74,6 +74,13 @@ public static class ClaimsPrincipalExtensions
     public static Guid UserId(this ClaimsPrincipal principal) =>
         Guid.Parse(principal.FindFirstValue(DevAuthenticationHandler.UserIdClaim)!);
 
+    /// <summary>
+    ///     The session id of the caller's installation, or null for the development scheme, which signs in no
+    ///     installation.
+    /// </summary>
+    public static Guid? SessionId(this ClaimsPrincipal principal) =>
+        principal.FindFirstValue(AuthSetup.SessionIdClaim) is { } value ? Guid.ParseExact(value, "N") : null;
+
     /// <summary>When the caller's access token expires, or null for the development scheme, which has none.</summary>
     public static DateTimeOffset? AccessTokenExpiresAt(this ClaimsPrincipal principal) =>
         principal.FindFirstValue(AuthSetup.ExpiresClaim) is { } value

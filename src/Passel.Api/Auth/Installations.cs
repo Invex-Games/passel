@@ -42,7 +42,8 @@ public sealed partial class Installations(
 {
     public const string TableName = "installation";
 
-    private const string Table = $"{PasselStore.SchemaName}.{TableName}";
+    /// <summary>The table, qualified by its schema.</summary>
+    internal const string Table = $"{PasselStore.SchemaName}.{TableName}";
 
     /// <summary>Marten's table for <see cref="Users.UserDocument" />, whose alias is <c>user</c>.</summary>
     internal const string UserTableName = "mt_doc_user";
@@ -64,6 +65,10 @@ public sealed partial class Installations(
         table.AddColumn("created_at", "timestamp with time zone").NotNull();
         table.AddColumn("last_used_at", "timestamp with time zone").NotNull();
         table.AddColumn("expires_at", "timestamp with time zone").NotNull();
+        // What the device calls itself, and which client it is (PUT /api/devices/current). Null until it says: a
+        // rollback's build, or a client from before devices, never does
+        table.AddColumn("name", "text");
+        table.AddColumn("kind", "text");
         table.Indexes.Add(new IndexDefinition($"{TableName}_idx_session_id") { Columns = ["session_id"], IsUnique = true });
         table.Indexes.Add(new IndexDefinition($"{TableName}_idx_user_id") { Columns = ["user_id"] });
 
@@ -212,7 +217,7 @@ public sealed partial class Installations(
         return ($"{installationId:N}.{Base64Url.EncodeToString(secret)}", SHA256.HashData(secret));
     }
 
-    private static NpgsqlBatchCommand Command(string sql, params object[] values)
+    internal static NpgsqlBatchCommand Command(string sql, params object[] values)
     {
         var command = new NpgsqlBatchCommand(sql);
         AddParameters(command.Parameters, values);
@@ -220,7 +225,7 @@ public sealed partial class Installations(
         return command;
     }
 
-    private static void AddParameters(NpgsqlParameterCollection parameters, params object[] values)
+    internal static void AddParameters(NpgsqlParameterCollection parameters, params object[] values)
     {
         foreach (var value in values)
             parameters.Add(value is DateTimeOffset at

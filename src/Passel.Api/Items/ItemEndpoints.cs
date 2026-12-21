@@ -6,6 +6,7 @@ using Passel.Api.Auth;
 using Passel.Api.Events;
 using Passel.Api.Ids;
 using Passel.Api.Limits;
+using Passel.Api.Push;
 using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Passel.Api.Items;
@@ -69,6 +70,7 @@ public static class ItemEndpoints
         IdGenerator idGenerator,
         PublicIds ids,
         SendLimiter limiter,
+        PushQueue push,
         IOptions<JsonOptions> jsonOptions,
         CancellationToken cancellationToken)
     {
@@ -129,6 +131,9 @@ public static class ItemEndpoints
         }
 
         var response = item.ToResponse(ids)!;
+
+        // The sender's other Android devices, in the background: the send doesn't wait for FCM (decision 0018)
+        push.Enqueue(new(userId, context.User.SessionId(), response.Id, item.Kind));
 
         return TypedResults.Created($"/api/items/{response.Id}", response);
     }
