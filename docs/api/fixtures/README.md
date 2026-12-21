@@ -21,6 +21,11 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `account/delete.json` | A `DELETE /api/me` body. Its `userId` is only an example: the tests put the caller's own id in its place |
 | `account/export.json` | `GET /api/me/export`: the user and their items, newest first. `exportedAt` is compared by type only |
 | `problems/too-many-requests.json` | A 429 past a [rate limit](../README.md#rate-limits), here a send's. It comes with `Retry-After`; the other limits' `detail` differs |
+| `devices/describe.json` | A `PUT /api/devices/current` body |
+| `devices/device.json` | Its answer: the caller's device, before it has a push token. `id`, `signedInAt` and `lastSeenAt` are compared by pattern |
+| `devices/list.json` | `GET /api/devices` from the Android device, with a browser of the same account signed in after it |
+| `devices/push-token.json` | A `PUT /api/devices/current/push` body. The token is only an example, which FCM would refuse |
+| `push/item-created.json` | Not an HTTP payload: the `data` of the FCM message the Android app gets for a new item ([Devices and push](../README.md#what-a-push-carries)). `itemId` and `deviceId` are compared by pattern |
 | `problems/full.json` | The 403 of a sign-in that would create an account past the signup cap: the "Passel is full" page |
 | `compose/link-or-note.json` | Not a payload: the clients' rule for whether typed text is sent as a link or a note. Each case has a `name` and the `text` typed; a link has the `url` it is sent with, the text trimmed, and a note is sent with the text exactly as typed. The web app's and the Android app's tests both read it, and the API's tests check its links ([below](#the-link-or-note-cases)) |
 
@@ -28,7 +33,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 
 A response matches a fixture when both have the same properties, recursively, with the same JSON types and the same values, except for values the server makes:
 
-- `id`, `createdAt` and `traceId` must match the contract's patterns, not the fixture's values.
+- `id`, `createdAt`, `signedInAt`, `lastSeenAt` and `traceId` must match the contract's patterns, not the fixture's values.
 - `nextCursor`, when the fixture's isn't `null`, must match the cursor pattern.
 - A problem's `errors` must have the same keys; the messages are for people and may differ.
 

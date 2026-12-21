@@ -30,17 +30,21 @@ public static class EventEndpoints
         IOptions<EventOptions> options,
         IHostApplicationLifetime lifetime,
         TimeProvider time,
-        UserAccounts users)
+        UserAccounts users,
+        Installations installations)
     {
         // Subscribe before the resync is written, so every change after it is either in the client's fetch of the
         // first page or arrives as an event. The server keeps no log of events, so it ignores Last-Event-ID and
         // always starts with resync.
-        using var subscription = hub.Subscribe(context.User.UserId());
+        using var subscription = hub.Subscribe(context.User.UserId(), context.User.SessionId());
 
         // An account deleted after this request was authenticated, but before the stream subscribed, would never hear
         // that it was: its deletion ends only the streams already open. Looking again now, after subscribing, closes
         // that gap, since a deletion committed from here on reaches this subscription
-        if (await users.Find(subscription.UserId, context.RequestAborted) is null)
+        // The same for a device signed out from another one (decision 0018): that ends only the streams already open
+        if (await users.Find(subscription.UserId, context.RequestAborted) is null ||
+            (subscription.SessionId is { } sessionId &&
+             !await installations.IsActive(sessionId, subscription.UserId, context.RequestAborted)))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
 
@@ -100,8 +104,8 @@ public static class EventEndpoints
         }
         catch (OperationCanceledException) when (ended.IsCancellationRequested)
         {
-            // The client left, the server is stopping, the stream fell behind or its account was deleted, or its
-            // access token expired
+            // The client left, the server is stopping, the stream fell behind, its account was deleted, its device
+            // was signed out from another one, or its access token expired
         }
     }
 

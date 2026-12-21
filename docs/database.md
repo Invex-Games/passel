@@ -52,9 +52,9 @@ Anything beyond that is accepted and logged at Information: extra columns, index
 
 ## Foreign keys to the user
 
-Everything stored for a user has a foreign key from its `user_id` to the user's row, `passel.mt_doc_user(id)`, with `ON DELETE CASCADE`: the items (`mt_doc_item`) and the installations with their refresh-token hashes (`installation`). So deleting the user's row, which is what deleting an account does, deletes the rest in the same statement, and a row written for a user that no longer exists is refused, so a send or a sign-in that raced the deletion leaves nothing behind ([the API contract](api/README.md#deleting)).
+Everything stored for a user has a foreign key from its `user_id` to the user's row, `passel.mt_doc_user(id)`, with `ON DELETE CASCADE`: the items (`mt_doc_item`), the installations with their refresh-token hashes (`installation`), and the Android devices' push tokens (`push_token`), which also cascade from their installation, so signing a device out deletes its token. So deleting the user's row, which is what deleting an account does, deletes the rest in the same statement, and a row written for a user that no longer exists is refused, so a send or a sign-in that raced the deletion leaves nothing behind ([the API contract](api/README.md#deleting)).
 
-A new table of something per user, such as devices or push tokens, declares the same foreign key, and then goes with the account with no other change. Something stored outside PostgreSQL, such as the files' bytes, can't, and is deleted after the account's transaction commits (`AccountDeletion` in the API).
+A new table of something per user declares the same foreign key, and then goes with the account with no other change. Something stored outside PostgreSQL, such as the files' bytes, can't, and is deleted after the account's transaction commits (`AccountDeletion` in the API).
 
 ## Rollback
 

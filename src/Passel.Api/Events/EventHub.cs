@@ -29,11 +29,16 @@ public sealed class EventHub(ILogger<EventHub> logger)
             return _byUser.ContainsKey(userId);
     }
 
-    /// <summary>Opens a queue for one stream of <paramref name="userId" />'s events. Dispose it when the stream ends.</summary>
-    public Subscription Subscribe(Guid userId)
+    /// <summary>
+    ///     Opens a queue for one stream of <paramref name="userId" />'s events, from the installation with
+    ///     <paramref name="sessionId" />, or null for the development scheme, which has none. Dispose it when the stream
+    ///     ends.
+    /// </summary>
+    public Subscription Subscribe(Guid userId, Guid? sessionId = null)
     {
         var subscription = new Subscription(this,
             userId,
+            sessionId,
             Channel.CreateBounded<ServerEvent>(new BoundedChannelOptions(QueueCapacity)
             {
                 SingleReader = true,
@@ -75,6 +80,29 @@ public sealed class EventHub(ILogger<EventHub> logger)
             subscription.Close();
     }
 
+    /// <summary>
+    ///     Ends the open streams of one installation of <paramref name="userId" />, which was signed out from another
+    ///     device, at once, as <see cref="Close" /> does.
+    /// </summary>
+    public void Close(Guid userId, Guid sessionId)
+    {
+        foreach (var subscription in Snapshot(userId).Where(s => s.SessionId == sessionId))
+            subscription.Close();
+    }
+
+    /// <summary>The installations with an open stream in this process, with their users; none of the development scheme's.</summary>
+    public (Guid UserId, Guid SessionId)[] SubscribedSessions()
+    {
+        lock (_lock)
+            return
+            [
+                .._byUser.Values.SelectMany(l => l)
+                    .Where(s => s.SessionId is not null)
+                    .Select(s => (s.UserId, s.SessionId!.Value))
+                    .Distinct(),
+            ];
+    }
+
     /// <summary>The users with an open stream in this process.</summary>
     public Guid[] SubscribedUsers()
     {
@@ -107,9 +135,13 @@ public sealed class EventHub(ILogger<EventHub> logger)
     }
 
     /// <summary>One stream's queue of events.</summary>
-    public sealed class Subscription(EventHub hub, Guid userId, Channel<ServerEvent> channel) : IDisposable
+    public sealed class Subscription(EventHub hub, Guid userId, Guid? sessionId, Channel<ServerEvent> channel)
+        : IDisposable
     {
         public Guid UserId { get; } = userId;
+
+        /// <summary>The installation the stream was opened from, or null under the development scheme.</summary>
+        public Guid? SessionId { get; } = sessionId;
 
         private readonly CancellationTokenSource _closed = new();
 
@@ -117,7 +149,7 @@ public sealed class EventHub(ILogger<EventHub> logger)
 
         /// <summary>
         ///     Cancelled when the stream must end at once, even in the middle of a write, rather than drain its queue:
-        ///     it fell behind, so its events are stale, or its account was deleted.
+        ///     it fell behind, so its events are stale, or its account was deleted, or its installation was signed out.
         /// </summary>
         public CancellationToken Closed => _closed.Token;
 

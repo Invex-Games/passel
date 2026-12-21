@@ -50,6 +50,9 @@ public static class PasselStore
         // Installations and their refresh tokens: a plain table, so that a refresh is one conditional update
         options.Storage.ExtendedSchemaObjects.Add(Installations.Definition());
 
+        // The Android devices' FCM tokens, one per installation, after the installations they refer to
+        options.Storage.ExtendedSchemaObjects.Add(Devices.PushTokens.Definition());
+
         options.AutoCreateSchemaObjects = isDevelopment ? AutoCreate.CreateOrUpdate : AutoCreate.None;
     }
 }

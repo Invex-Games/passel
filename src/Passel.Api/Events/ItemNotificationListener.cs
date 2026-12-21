@@ -234,8 +234,8 @@ public sealed class ItemNotificationListener(
 
     /// <summary>
     ///     Sends every open stream a resync, after notifications were lost. One of them may have been an account's
-    ///     deletion, which a resync doesn't make up for, so the streams of accounts that no longer exist are closed
-    ///     instead.
+    ///     deletion, or a device signed out from another, which a resync doesn't make up for, so the streams of accounts
+    ///     and installations that no longer exist are closed instead.
     /// </summary>
     private async Task ResyncEveryStream(CancellationToken cancellationToken)
     {
@@ -259,10 +259,30 @@ public sealed class ItemNotificationListener(
                 foreach (var userId in subscribed.Where(u => !existing.Contains(u)))
                     hub.Close(userId);
             }
+
+            var sessions = hub.SubscribedSessions();
+
+            if (sessions.Length > 0)
+            {
+                await using var command = dataSource.CreateCommand(
+                    $"select session_id from {Auth.Installations.Table} where session_id = any($1)");
+
+                command.Parameters.Add(new() { Value = sessions.Select(s => s.SessionId).ToArray() });
+
+                var existing = new HashSet<Guid>();
+
+                await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+                    while (await reader.ReadAsync(cancellationToken))
+                        existing.Add(reader.GetGuid(0));
+
+                foreach (var (userId, sessionId) in sessions.Where(s => !existing.Contains(s.SessionId)))
+                    hub.Close(userId, sessionId);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The resync still goes out: a deleted account's stream then lasts until its access token expires
+            // The resync still goes out: a deleted account's or signed-out device's stream then lasts until its access
+            // token expires
             logger.LogWarning(ex, "Could not check which streams' accounts still exist");
         }
 
@@ -324,6 +344,12 @@ public sealed class ItemNotificationListener(
             // Every item went with the account, and the streams end rather than announce each one
             case ItemNotification.AccountDeleted:
                 hub.Close(notification.UserId);
+
+                break;
+
+            // A device signed out from another one: only its own streams end
+            case ItemNotification.SignedOut when notification.SessionId is { } sessionId:
+                hub.Close(notification.UserId, sessionId);
 
                 break;
 

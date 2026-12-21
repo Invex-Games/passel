@@ -1,15 +1,15 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.3.0
+  version: 0.4.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
     built against. It covers milestone 2's thin slice (the current user, sending a note or a link,
     the feed, deleting an item and the live event stream), the anonymous health check that deploys
     use, milestone 3's anonymous client error reports, Google sign-in with Passel's own access
-    and refresh tokens, and deleting and exporting the account. The development sign-in stays, in
-    Development only.
+    and refresh tokens, deleting and exporting the account, and the user's devices with the
+    Android app's push tokens. The development sign-in stays, in Development only.
 
     Read [README.md](README.md) alongside this document. It covers what OpenAPI expresses badly:
     the event stream's frames and reconnection, authentication, the error format, ids, ordering
@@ -43,6 +43,8 @@ tags:
     description: The things a user sends, and the feed of them.
   - name: Events
     description: The live stream of changes to the user's items.
+  - name: Devices
+    description: The user's devices, their push tokens, and signing a device out.
   - name: Client errors
     description: The clients' unhandled errors, for monitoring.
 paths:
@@ -491,6 +493,127 @@ paths:
 
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/devices:
+    get:
+      tags: [Devices]
+      operationId: listDevices
+      summary: List the signed-in user's devices
+      description: |
+        Every device of the caller that is still signed in, most recently seen first, the
+        caller's own marked `current`. A device is an installation: each sign-in is one. Under
+        the development scheme, which signs in no installation, the list is empty.
+      responses:
+        '200':
+          description: The devices.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/devices/current:
+    put:
+      tags: [Devices]
+      operationId: describeCurrentDevice
+      summary: Name the caller's own device
+      description: |
+        Sets the name and kind of the caller's own device, as the device list shows them. Clients
+        call it after signing in, and again when the name changes; until then both are `null`.
+        Saying the same again changes nothing. The development scheme gets 403: it has no device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DescribeDeviceRequest'
+      responses:
+        '200':
+          description: The caller's device, as the list now shows it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '400':
+          $ref: '#/components/responses/ValidationProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoDevice'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/devices/current/push:
+    put:
+      tags: [Devices]
+      operationId: setPushToken
+      summary: Set the caller's own device's FCM token
+      description: |
+        Registers the Android app's FCM registration token for the caller's own device, replacing
+        any it had. A token belongs to one device: setting it here takes it from any other device
+        that had it, of any account, such as the same phone signed in to another account. The
+        token is never returned and never logged. New items of the account are then pushed to
+        this device, unless it sent them ([Devices and push](README.md#devices-and-push)). The
+        development scheme gets 403: it has no device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushTokenRequest'
+      responses:
+        '204':
+          description: The token is set.
+        '400':
+          $ref: '#/components/responses/ValidationProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoDevice'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+    delete:
+      tags: [Devices]
+      operationId: clearPushToken
+      summary: Clear the caller's own device's FCM token
+      description: |
+        Stops pushes to the caller's own device, for example when the user turns notifications
+        off. Answers 204 whether or not it had a token. Signing out clears it too.
+      responses:
+        '204':
+          description: The device has no token.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoDevice'
+  /api/devices/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: |
+          The device's `id`, from the device list. A malformed id, another account's device and
+          one already signed out all answer 404.
+        schema:
+          $ref: '#/components/schemas/Id'
+    delete:
+      tags: [Devices]
+      operationId: signOutDevice
+      summary: Sign a device out
+      description: |
+        Signs the device out, from any device of the same account: its refresh token and its
+        access tokens stop working from the next request on, its push token is deleted, and its
+        open event streams end at once, on every instance of the API. The device finds out at its
+        next request or refresh, which gets 401. A device may sign itself out this way too.
+      responses:
+        '204':
+          description: The device is signed out.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/client-errors:
     post:
       tags: [Client errors]
@@ -551,8 +674,9 @@ components:
         `Authorization: Bearer <access token>`, with the access token from `POST /api/auth/google`
         or `POST /api/auth/refresh`. It lasts 15 minutes (`expiresIn`); refresh it before then, or
         on a 401. The token is opaque to clients. It is refused from the next request on once its
-        installation signs out or is signed out by a reused refresh token; an event stream already
-        open ends only when the token expires.
+        installation signs out, is signed out by a reused refresh token, or is signed out from
+        another device. An event stream already open ends at once when the device is signed out
+        from another device, and otherwise only when the token expires.
     dev:
       type: apiKey
       in: header
@@ -617,6 +741,14 @@ components:
             $ref: '#/components/schemas/Problem'
     UnsupportedMediaType:
       description: The request body is not `application/json`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NoDevice:
+      description: |
+        The development scheme signs in no installation, so it has no device of its own to
+        describe or to push to. Sign in with Google.
       content:
         application/problem+json:
           schema:
@@ -967,6 +1099,118 @@ components:
       minLength: 1
       maxLength: 256
       example: An example article
+    DeviceKind:
+      type: string
+      enum: [android, web, extension]
+      description: Which client the device is.
+    Device:
+      type: object
+      description: |
+        One of the user's devices: one sign-in of one client. Unknown properties may be added
+        later, as everywhere in the contract.
+      required: [id, name, kind, signedInAt, lastSeenAt, current, push]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: [string, 'null']
+          description: What the device calls itself, or `null` until it says (`PUT /api/devices/current`).
+          minLength: 1
+          maxLength: 64
+        kind:
+          oneOf:
+            - $ref: '#/components/schemas/DeviceKind'
+            - type: 'null'
+          description: Which client it is, or `null` until it says.
+        signedInAt:
+          $ref: '#/components/schemas/Timestamp'
+        lastSeenAt:
+          allOf:
+            - $ref: '#/components/schemas/Timestamp'
+          description: |
+            When the device last signed in or refreshed its tokens. It lags real use by up to the
+            15 minutes an access token lasts.
+        current:
+          type: boolean
+          description: Whether this is the caller's own device. At most one is.
+        push:
+          type: boolean
+          description: Whether the device has an FCM token, so new items are pushed to it.
+      example:
+        id: Hq3vN8mXr2Tk7Lp4WcZ9sBd
+        name: Pixel 8
+        kind: android
+        signedInAt: '2026-12-21T09:00:00.000Z'
+        lastSeenAt: '2026-12-21T10:15:30.123Z'
+        current: true
+        push: true
+    DeviceList:
+      type: object
+      description: The user's signed-in devices, most recently seen first.
+      required: [devices]
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Device'
+    DescribeDeviceRequest:
+      type: object
+      description: What the caller's own device calls itself, and which client it is.
+      required: [name, kind]
+      properties:
+        name:
+          type: string
+          description: |
+            Shown in the device list, such as the phone's model or the browser and system. Trimmed;
+            1 to 64 characters after that, with no control characters.
+          minLength: 1
+          maxLength: 64
+        kind:
+          $ref: '#/components/schemas/DeviceKind'
+      example:
+        name: Pixel 8
+        kind: android
+    PushTokenRequest:
+      type: object
+      description: The Android app's FCM registration token.
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: |
+            As FCM gave it. Opaque to the API, never returned and never logged.
+          minLength: 1
+          maxLength: 4096
+          pattern: '^[A-Za-z0-9_:.-]+$'
+      example:
+        token: EXAMPLE-fcm-registration-token:NOT-REAL_0123456789
+    PushData:
+      type: object
+      description: |
+        Not an HTTP payload: the `data` of an FCM message the API sends to the Android app
+        ([Devices and push](README.md#devices-and-push)). Every value is a string, as FCM
+        requires. It carries no item content. The app ignores a `type` it doesn't know.
+      required: [type, itemId, kind, deviceId]
+      properties:
+        type:
+          type: string
+          enum: [item-created]
+        itemId:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          description: The item's `kind`, such as `note` or `link`.
+        deviceId:
+          allOf:
+            - $ref: '#/components/schemas/Id'
+          description: |
+            The device the message is for. An app that has since signed in again drops a message
+            whose `deviceId` isn't its own.
+      example:
+        type: item-created
+        itemId: x7Kp2mQ9vR4tL8wN3bZ6cHf
+        kind: note
+        deviceId: Hq3vN8mXr2Tk7Lp4WcZ9sBd
     ClientErrorReport:
       type: object
       description: |

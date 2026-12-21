@@ -73,7 +73,7 @@ internal static partial class Fixtures
 
                 return;
 
-            case "createdAt":
+            case "createdAt" or "signedInAt" or "lastSeenAt":
                 AssertPattern(TimestampPattern(), actual, path);
 
                 return;

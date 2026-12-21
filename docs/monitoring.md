@@ -113,9 +113,28 @@ Grafana evaluates every rule once a minute and sends what fires to the Telegram 
 | The backup missed a night or failed | Healthchecks.io, not Grafana ([Backups and restore](backups.md)) | `journalctl -u passel-backup` |
 | The site is down from outside | UptimeRobot (below) | The rows above |
 
+No rule of its own looks at **push**: what needs the owner is already an Error line, which **Passel API error logged** sees ([Push notifications](#push-notifications)).
+
 No rule looks at **429s**, the answers past a [rate limit](api/README.md#rate-limits). Each is a request the API refused at no cost before it read the body, and the request log has it at Information like any other answer; an alert would only pass on what the limit already dealt with, and anyone can send the anonymous ones. Look for them when users say they can't send or stay signed in (below).
 
 When the whole server is down, Grafana is too: UptimeRobot is what says so. The certificate check is the probe's rather than UptimeRobot's: [0011](decisions/0011-monitoring.md) expected UptimeRobot to warn, but its help pages, in December 2026, put certificate monitoring on the paid plans only (its pricing page is less clear). Both can run: if the owner's account turns out to offer certificate warnings, turn them on too.
+
+## Push notifications
+
+The API's FCM sender ([Deploying](deploying.md#push-notifications)) logs by what the owner has to do about it, so only the lines that need the owner alert, through **Passel API error logged**:
+
+| Level | Line | Means |
+|-|-|-|
+| Error | `Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY is set but can't be used: ...` | Once at startup: the value isn't a service account's JSON key, in base64 or as JSON. Push is off until a good key is in `.env` and the API is deployed again |
+| Error | `Push is failing: Google refused the FCM service account key ...` | The key was deleted or revoked, or the server's clock is far off. Every push fails. Logged at most once a minute while pushes keep trying. Put a good key in `.env` and deploy |
+| Error | `Push is failing: FCM refused the service account ...` | FCM took the key but refused the account (`PERMISSION_DENIED`, `THIRD_PARTY_AUTH_ERROR`): it has lost its Firebase Cloud Messaging role, or the API was turned off in the project. `SENDER_ID_MISMATCH` means the key is another Firebase project's than the app's. No token is dropped for any of these |
+| Error | `FCM refused a push message with 400 INVALID_ARGUMENT` | The message itself is wrong, which is a bug in the API: the same happens for every device. With `404 NOT_FOUND`, FCM doesn't know the key's project. No token is dropped |
+| Warning | `Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY ... is not set` | Once at startup, when the key is unset. Push is off by choice; nothing else is wrong |
+| Warning | `Gave up a push to installation ... after 4 tries` (or fewer) | FCM was busy or unreachable for about 7 seconds, or asked for a wait of more than a minute; that one push is lost, the item is in the feed. Many at once mean FCM or the server's outbound network is down |
+| Warning | `Dropped a push: the push queue is full` | Pushes are arriving faster than FCM answers; look for the lines above |
+| Information | `Removed the push token of installation ...` | FCM said a device's token is gone, such as an uninstalled app. Routine |
+
+The lines name an installation only by the start of a hash, never by its id, and never hold a push token, an access token or FCM's answer: only its HTTP status and error code. Explore: `{job="docker", project="passel", service="api"} | json | Category=~"Passel.Api.Push.*|Passel.Api.Devices.*"`.
 
 ## Where to look
 
