@@ -118,6 +118,8 @@ interface RequestOptions {
     readonly body?: unknown;
     readonly headers?: Record<string, string>;
     readonly signal?: AbortSignal;
+    /** Called after each request is sent, with its status, or 0 when it got no response. */
+    readonly onSent?: (status: number) => void;
 }
 
 /**
@@ -157,12 +159,20 @@ export class ApiClient {
     /**
      * Deletes the signed-in user's account, at once and for good, with everything in it. `userId` is the account
      * the user confirmed deleting, as `me()` or the sign-in answered it: if the credentials are another account's,
-     * the API deletes nothing and answers 400. Retried like any `DELETE`; a retry after an attempt that may have
-     * reached the API counts a 401 as done, because the account and its tokens are gone.
+     * the API deletes nothing and answers 400. Retried like any `DELETE`; once a `DELETE` was sent and got no
+     * response or a 5xx, so it may have deleted the account, a later 401 counts as done, because the account and its
+     * tokens are gone. A refresh that failed before any `DELETE` was sent doesn't count.
      */
     async deleteAccount(userId: string, signal?: AbortSignal): Promise<void> {
-        const options: RequestOptions = { method: 'DELETE', body: { userId }, signal };
         let reached = false;
+        const options: RequestOptions = {
+            method: 'DELETE',
+            body: { userId },
+            signal,
+            onSent: (status) => {
+                if (status === 0 || status >= 500) reached = true;
+            },
+        };
         for (let attempt = 0; ; attempt++) {
             try {
                 const response = await this.#once('/api/me', options);
@@ -172,7 +182,6 @@ export class ApiClient {
                 if (!(error instanceof ApiError)) throw error;
                 if (reached && error.isUnauthorized) return;
                 if (!error.isTransient || attempt >= this.#retryDelays.length) throw error;
-                reached = true;
                 const delay = this.#retryDelays[attempt]!;
                 await sleep(delay + delay * 0.5 * this.#random(), this.#timers, options.signal);
             }
@@ -289,8 +298,9 @@ export class ApiClient {
             body = JSON.stringify(options.body);
         }
 
+        let response: Response;
         try {
-            return await this.#fetch(this.url(path), {
+            response = await this.#fetch(this.url(path), {
                 method: options.method ?? 'GET',
                 headers,
                 body,
@@ -299,8 +309,11 @@ export class ApiClient {
             });
         } catch (error) {
             if (isAbort(error) || options.signal?.aborted) throw error;
+            options.onSent?.(0);
             throw new ApiError(0, null);
         }
+        options.onSent?.(response.status);
+        return response;
     }
 }
 

@@ -10,9 +10,9 @@ import { origin, settle, setup } from './helpers.ts';
 const isDeleteMe = (request: Request) => request.method === 'DELETE' && new URL(request.url).pathname === '/api/me';
 
 /** A fake API, and a Google sign-in on one device with a client of it. */
-async function signedIn(fake = new FakePassel({ retryMs: 0 }), subject = 'sam') {
+async function signedIn(fake = new FakePassel({ retryMs: 0 }), subject = 'sam', now: () => number = Date.now) {
     const storage = new MemoryTokenStorage();
-    const auth = new AuthSession({ baseUrl: origin, storage, lock: localLock(), fetch: fake.fetch });
+    const auth = new AuthSession({ baseUrl: origin, storage, lock: localLock(), fetch: fake.fetch, now });
     const api = new ApiClient({ baseUrl: origin, credentials: auth, fetch: fake.fetch, retryDelays: [0, 0, 0], random: () => 0 });
     const nonce = newNonce();
     const user = await auth.signInWithGoogle(FakePassel.googleIdToken(subject, nonce, 'Sam Example'), nonce);
@@ -115,6 +115,45 @@ describe('deleting the account', () => {
         await expect(api.deleteAccount((await api.me()).id)).resolves.toBeUndefined();
         expect(attempts).toBe(2);
         expect(fake.hasUser('google:sam')).toBe(false);
+    });
+
+    it('does not count a 401 as done when only the refresh failed, and no DELETE was sent', async () => {
+        // The client's clock moves past the access token's expiry, so it refreshes before sending anything.
+        let time = Date.now();
+        const { fake, api, user } = await signedIn(undefined, 'sam', () => time);
+        time += 3_600_000;
+        let refreshes = 0;
+        fake.intercept = (request) => {
+            if (new URL(request.url).pathname !== '/api/auth/refresh') return undefined;
+            // The first refresh gets no answer; the next is refused, as after a sign-out elsewhere.
+            return ++refreshes === 1 ? new Response(null, { status: 503 }) : new Response(null, { status: 401 });
+        };
+
+        await expect(api.deleteAccount(user.id)).rejects.toMatchObject({ status: 401 });
+        expect(fake.requests.filter((r) => r === 'DELETE /api/me')).toEqual([]);
+        expect(fake.hasUser('google:sam')).toBe(true);
+    });
+
+    it('does not count a 401 as done after a DELETE that was refused, not lost', async () => {
+        const { fake, api, user } = await signedIn();
+        let deletes = 0;
+        fake.intercept = (request) => {
+            if (!isDeleteMe(request)) return undefined;
+            // The first DELETE is refused before it acts; then the refresh gets no answer, then it is refused.
+            deletes++;
+            return new Response(null, { status: 401 });
+        };
+        let refreshes = 0;
+        const previous = fake.intercept;
+        fake.intercept = (request, next) => {
+            if (new URL(request.url).pathname === '/api/auth/refresh')
+                return ++refreshes === 1 ? new Response(null, { status: 503 }) : new Response(null, { status: 401 });
+            return previous(request, next);
+        };
+
+        await expect(api.deleteAccount(user.id)).rejects.toMatchObject({ status: 401 });
+        expect(deletes).toBeGreaterThan(0);
+        expect(fake.hasUser('google:sam')).toBe(true);
     });
 
     it('does not count a 401 on the first attempt as done', async () => {
