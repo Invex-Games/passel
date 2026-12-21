@@ -47,6 +47,18 @@ final class FakePasselApi implements PasselApi {
     return request.future;
   }
 
+  /// The `DELETE /api/me` requests, in order, each with the user id it names. Each is in flight
+  /// from the start, as a request the server has yet to answer.
+  final List<PendingRequest<void>> deleteRequests = [];
+
+  @override
+  Future<void> deleteAccount(String userId, {void Function(bool)? inFlight}) {
+    inFlight?.call(true);
+    final request = PendingRequest<void>(userId);
+    deleteRequests.add(request);
+    return request.future;
+  }
+
   @override
   Future<Stream<List<int>>> openEvents({String? lastEventId}) async {
     lastEventIds.add(lastEventId);
