@@ -11,7 +11,6 @@ import { origin } from './helpers.ts';
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const path = (request: Request) => new URL(request.url).pathname;
-const isRefresh = (request: Request) => path(request) === '/api/auth/refresh';
 const limited = (seconds: number) =>
     new Response(JSON.stringify(tooManyRequests), {
         status: 429,
