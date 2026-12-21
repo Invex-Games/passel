@@ -73,8 +73,8 @@ public sealed class DeviceTests(ApiFixture fixture)
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 
-        using var notJson = await device.Client.PutAsync("/api/devices/current/push",
-            new StringContent("token", Encoding.UTF8, "text/plain"), Ct);
+        using var plainText = new StringContent("token", Encoding.UTF8, "text/plain");
+        using var notJson = await device.Client.PutAsync("/api/devices/current/push", plainText, Ct);
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, notJson.StatusCode);
 
         // A name is trimmed, and a token of 4,096 characters is the longest taken

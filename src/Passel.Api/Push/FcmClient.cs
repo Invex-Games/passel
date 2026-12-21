@@ -216,11 +216,12 @@ public sealed partial class FcmClient : IDisposable
             if (now < _refusedUntil)
                 return null;
 
-            using var response = await _http.PostAsync(_tokenUri, new FormUrlEncodedContent(new Dictionary<string, string>
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "urn:ietf:params:oauth:grant-type:jwt-bearer",
                 ["assertion"] = Assertion(now),
-            }), cancellationToken);
+            });
+            using var response = await _http.PostAsync(_tokenUri, form, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -341,11 +342,8 @@ public sealed partial class FcmClient : IDisposable
                 var tokenIsInvalid = false;
 
                 if (error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array)
-                    foreach (var detail in details.EnumerateArray())
+                    foreach (var detail in details.EnumerateArray().Where(d => d.ValueKind == JsonValueKind.Object))
                     {
-                        if (detail.ValueKind != JsonValueKind.Object)
-                            continue;
-
                         if (detail.TryGetProperty("errorCode", out var c) && c.ValueKind == JsonValueKind.String)
                             code ??= Short(c.GetString());
 
