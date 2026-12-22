@@ -877,6 +877,28 @@ void main() {
       });
     });
 
+    test('is not told of one an older page has shown the place of', () {
+      run(() {
+        // b is older than the whole page, which took long to come
+        api.stream.resync();
+        async.flushMicrotasks();
+        api.stream.created(note('b'));
+        async.flushMicrotasks();
+        answerFirstPage([note('a')], 'c1');
+        expect(ids(), ['b', 'a']);
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('b'), note('z')], 'c2'));
+        async.flushMicrotasks();
+        expect(ids(), ['a', 'b', 'z']);
+
+        resyncWith([note('c'), note('a')], 'c3');
+        expect(ids(), ['c', 'a']);
+        expect(feed().deletedIds, isEmpty);
+      });
+    });
+
     test('comes back when an older page has it after all', () {
       run(() {
         // The API was still storing b, sent just before a, when it answered with a's page

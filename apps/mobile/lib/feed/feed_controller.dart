@@ -147,6 +147,10 @@ final class FeedController extends Notifier<FeedState> {
 
         for (final item in page.items) {
           if (deletedIds.contains(item.id)) continue;
+          // One put on top as it arrived goes where the API has it
+          if (_arrived.remove(item.id)) {
+            items.removeWhere((i) => i.id == item.id);
+          }
           final index = items.indexWhere((i) => i.id == item.id);
           if (index >= 0) {
             items[index] = item;
