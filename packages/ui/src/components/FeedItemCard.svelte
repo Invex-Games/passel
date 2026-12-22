@@ -150,7 +150,8 @@
             </Button>
         </div>
     {/if}
-    <div class="mt-3 flex items-center justify-between gap-3">
+    <!-- The buttons are taller than the time beside them, so the row takes some of the card's padding. -->
+    <div class="mt-2 -mb-2 flex items-center justify-between gap-3">
         <p class="text-label-medium opacity-70">
             <span class="sr-only">{kinds[item.kind]}, sent </span><time datetime={item.createdAt}>{time}</time>
         </p>
@@ -181,7 +182,7 @@
                     title="Delete"
                     aria-label="{deleting ? 'Deleting' : 'Delete'} {label}"
                     aria-disabled={deleting}
-                    class={deleting ? 'opacity-60' : ''}
+                    class="-mr-3 {deleting ? 'opacity-60' : ''}"
                     onclick={(event) => {
                         if (!deleting) ondelete(event.currentTarget as HTMLElement);
                     }}

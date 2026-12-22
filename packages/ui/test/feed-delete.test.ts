@@ -92,6 +92,7 @@ describe('deleting items from the feed screen', () => {
         const open = await ask(name);
         expect(open.querySelector('[data-alert-dialog-title]')!.textContent!.trim()).toBe(`Delete this ${kind}?`);
         expect(open.textContent).toContain('It goes from all your devices, and can’t be brought back.');
+        expect(document.activeElement).toBe(button('Cancel', open));
 
         button('Cancel', open).click();
         await settle();

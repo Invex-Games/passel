@@ -1,5 +1,6 @@
 <!--
-    Asks before an item is deleted. It closes on Delete, and the item's card shows how the deletion goes.
+    Asks before an item is deleted, with the keyboard focus on Cancel. It closes on Delete, and the item's card shows
+    how the deletion goes.
 -->
 <script lang="ts">
     import type { Item } from '@passel/core';
@@ -21,6 +22,7 @@
     let { open, kind, size = 'large', onclose, onconfirm, onreturnfocus }: Props = $props();
 
     const large = $derived(size === 'large');
+    let content = $state<HTMLElement | null>(null);
 </script>
 
 <AlertDialog.Root bind:open={() => open, (value) => { if (!value) onclose(); }}>
@@ -29,6 +31,12 @@
             class="bg-scrim/40 fixed inset-0 z-20 transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
         />
         <AlertDialog.Content
+            bind:ref={content}
+            onOpenAutoFocus={(event) => {
+                // Bits UI would focus the dialog itself.
+                event.preventDefault();
+                content?.querySelector('button')?.focus({ preventScroll: true });
+            }}
             onCloseAutoFocus={(event) => {
                 event.preventDefault();
                 onreturnfocus();
