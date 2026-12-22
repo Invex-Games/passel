@@ -9,8 +9,8 @@ export interface FileSave {
     /**
      * - `saving`: its bytes are arriving.
      * - `saved`: the browser has it.
-     * - `failed`: `message` says why.
-     * - `deleted`: it wasn't saved, because it was deleted first, here or on another device. `message` says so.
+     * - `failed`: `message` says why. If that is a 404, this becomes `deleted` once the feed says that the file is.
+     * - `deleted`: it wasn't saved, and the feed says that it was deleted, here or on another device. `message` says so.
      */
     readonly phase: 'saving' | 'saved' | 'failed' | 'deleted';
     /** How many of its bytes have arrived. */
@@ -37,17 +37,24 @@ type Listener = (state: FileSaverState) => void;
  *
  * A file deleted while it is being saved isn't saved. The API would let the download go on to its end, but the file's
  * card, with the progress and Cancel, is gone from the feed by then.
+ *
+ * The API answers 404 both for a file that was deleted and for one whose bytes the server has lost, which stays in the
+ * feed. Only the feed tells them apart, and its news of a deletion may come after the 404.
  */
 export class FileSaver {
     readonly #api: ApiClient;
+    readonly #feed: FeedStore;
     readonly #save: (file: SavedFile) => void;
     readonly #listeners = new Set<Listener>();
     /** The saves under way, by the item's id. */
     readonly #running = new Map<string, { readonly name: string; readonly controller: AbortController }>();
+    /** The names of the files whose last save ended with a 404, by the item's id. */
+    readonly #notFound = new Map<string, string>();
     #state: FileSaverState = new Map();
 
     constructor(options: FileSaverOptions) {
         this.#api = options.api;
+        this.#feed = options.feed;
         this.#save = options.save ?? ((file) => saveFile(file));
         // For good: the two are made together, for one signed-in user.
         options.feed.subscribe(({ deleted }) => {
@@ -92,7 +99,13 @@ export class FileSaver {
         } catch (error) {
             if (controller.signal.aborted || isAbort(error)) return;
             const apiError = toApiError(error);
-            this.#set(id, apiError.status === 404 ? deletedFirst(name) : { phase: 'failed', received: 0, message: saveFailure(apiError) });
+            const notFound = apiError.status === 404;
+            if (notFound && this.#feed.state.deleted.has(id)) {
+                this.#set(id, deletedFirst(name));
+                return;
+            }
+            this.#set(id, { phase: 'failed', received: 0, message: saveFailure(apiError) });
+            if (notFound) this.#notFound.set(id, name);
         } finally {
             if (this.#running.get(id)?.controller === controller) this.#running.delete(id);
         }
@@ -117,17 +130,24 @@ export class FileSaver {
         for (const id of [...this.#running.keys()]) this.cancel(id);
     }
 
-    /** The feed says that a file is deleted: a save under way stops, and one that ended for any other reason is forgotten. */
+    /**
+     * The feed says that a file is deleted. A save under way stops, and says so. One that ended with a 404 says so too,
+     * since the deletion may be why. One that ended in any other way is forgotten.
+     */
     #deleted(id: string): void {
         const running = this.#running.get(id);
         if (running) {
             this.#running.delete(id);
             running.controller.abort();
-            this.#set(id, deletedFirst(running.name));
-        } else if (this.#state.get(id)?.phase !== 'deleted') this.#set(id, null);
+        }
+        const name = running?.name ?? this.#notFound.get(id);
+        if (name !== undefined) this.#set(id, deletedFirst(name));
+        else if (this.#state.get(id)?.phase !== 'deleted') this.#set(id, null);
     }
 
+    /** Replaces what is known of a file's save, a 404 included. */
     #set(id: string, save: FileSave | null): void {
+        this.#notFound.delete(id);
         const state = new Map(this.#state);
         if (save) state.set(id, save);
         else state.delete(id);
@@ -141,5 +161,7 @@ const deletedFirst = (name: string): FileSave => ({ phase: 'deleted', received: 
 function saveFailure(error: ApiError): string {
     if (error.retryAfterMs !== null) return sendLimitMessage(error.retryAfterMs);
     if (error.isUnauthorized) return 'Passel refused your sign-in.';
+    // True of a file that was deleted as well, while the feed hasn't said so.
+    if (error.status === 404) return 'Couldn’t save it. Passel no longer has this file.';
     return 'Couldn’t save it. Check your connection, then try again.';
 }

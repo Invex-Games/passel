@@ -311,13 +311,25 @@ describe('saving files from the feed screen', () => {
         expect(saved).toHaveLength(1);
     });
 
-    it('says when a file is gone', async () => {
-        const { fake } = await render({}, report);
+    it('says when Passel has lost a file, which can still be deleted', async () => {
+        const { fake, saver } = await render({}, report);
         fake.intercept = async (request) => (request.url.endsWith('/file') ? Response.json({ status: 404 }, { status: 404 }) : undefined);
         button('Save Report.pdf').click();
         await settle();
-        expect(document.querySelector('article [role=alert]')!.textContent).toBe('“Report.pdf” was deleted before it was saved.');
-        expect(button('Save Report.pdf')).toBeTruthy();
+        expect(document.querySelector('article [role=alert]')!.textContent).toBe('Couldn’t save it. Passel no longer has this file.');
+        expect(document.body.textContent).not.toContain('was deleted');
+        expect(has('Save Report.pdf')).toBe(true);
+        expect(has('Delete Report.pdf')).toBe(true);
+
+        // Its deletion was only on its way: the card goes, and the screen says so in its place.
+        fake.remove('dev', fake.items('dev')[0]!.id);
+        await settle();
+        expect(document.querySelector('article')).toBeNull();
+        expect(document.body.textContent).toContain('“Report.pdf” was deleted before it was saved.');
+        button('Dismiss').click();
+        await settle();
+        expect(saver.state.size).toBe(0);
+        expect(document.body.textContent).not.toContain('was deleted');
     });
 
     it('lets the client save in its own way, and has no Save button without a saver', async () => {
