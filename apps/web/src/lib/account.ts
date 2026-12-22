@@ -1,37 +1,6 @@
 // Exporting and deleting the account, from the account screen ([docs/api](../../../../docs/api/README.md#deleting-and-exporting-the-account)).
 
-import type { AccountExport, ApiClient } from '@passel/core';
-
-/** What a download needs from the page: making an object URL for the file, and clicking a link to it. */
-export interface Downloader {
-    readonly document: Pick<Document, 'createElement' | 'body'>;
-    readonly createObjectURL: (blob: Blob) => string;
-    readonly revokeObjectURL: (url: string) => void;
-}
-
-const browserDownloader = (): Downloader => ({
-    document,
-    createObjectURL: (blob) => URL.createObjectURL(blob),
-    revokeObjectURL: (url) => URL.revokeObjectURL(url),
-});
-
-/** Saves a file, as a link with `download` would: the browser puts it in the downloads. */
-export function saveFile(file: AccountExport, downloader: Downloader = browserDownloader()): void {
-    const url = downloader.createObjectURL(file.body);
-    const link = downloader.document.createElement('a');
-    link.href = url;
-    link.download = file.fileName;
-    link.rel = 'noopener';
-    link.hidden = true;
-    downloader.document.body.append(link);
-    try {
-        link.click();
-    } finally {
-        link.remove();
-        // The click starts the download from the URL; revoking it at once can cancel that in some browsers.
-        setTimeout(() => downloader.revokeObjectURL(url), 60_000);
-    }
-}
+import { saveFile, type ApiClient, type Downloader } from '@passel/core';
 
 /** Fetches the export and saves it as `passel-export-<date>.json`. Rejects with the `ApiError` that stopped it. */
 export async function downloadExport(api: ApiClient, downloader?: Downloader): Promise<void> {
