@@ -8,7 +8,7 @@ Passel is one service, run by its owner at `passel.link`, for at most 100 users.
 
 Milestones 1 to 4 are done ([the kickoff brief](history/kickoff.md)): a thin version of the whole product runs on one machine. `aspire run` starts PostgreSQL, the API, the web app and the extension's dev build, and the Android app runs on the emulator. A note sent from any of the three clients appears live on the other two ([the check](end-to-end-check.md)).
 
-CI builds and tests every part on each pull request and each push to `main`, and each push to `main` is deployed to `passel.link` once the owner approves it ([Deploying Passel](deploying.md)). Claude Code cloud sessions are ready to build and test when they start ([Claude Code cloud sessions](cloud-sessions.md)). The web app, the extension and the Android app sign in with Google and Passel's own tokens; local runs use the development sign-in (`Authorization: Dev <user>`). The web app and the extension send and save files ([Files](running-locally.md#files)), and push notifications reach the Android app.
+CI builds and tests every part on each pull request and each push to `main`, and each push to `main` is deployed to `passel.link` once the owner approves it ([Deploying Passel](deploying.md)). Claude Code cloud sessions are ready to build and test when they start ([Claude Code cloud sessions](cloud-sessions.md)). The web app, the extension and the Android app sign in with Google and Passel's own tokens; local runs use the development sign-in (`Authorization: Dev <user>`). All three send and save files (the web app and the extension: [Files](running-locally.md#files); the Android app: [Files](../apps/mobile/README.md#files)) and delete items, and push notifications reach the Android app.
 
 ## The parts
 

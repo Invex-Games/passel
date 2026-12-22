@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +15,15 @@ import 'file_sends_list.dart';
 import 'notification_prompt.dart';
 import 'item_card.dart';
 import 'send_sheet.dart';
+
+const _title = 'Passel';
+
+TextStyle? _titleStyle(BuildContext context) =>
+    Theme.of(context).textTheme.displaySmall;
+
+/// How far the title grows with the phone's text size: Material's app bars stop at 1.34 times.
+TextScaler _titleScaler(BuildContext context) =>
+    MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.34);
 
 /// The feed: newest first, live, with older pages fetched as the user scrolls.
 class FeedScreen extends ConsumerStatefulWidget {
@@ -190,9 +201,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         controller: _scroll,
         slivers: [
           SliverAppBar.large(
-            title: Text('Passel', style: theme.textTheme.displaySmall),
+            title: Text(
+              _title,
+              style: _titleStyle(context),
+              textScaler: _titleScaler(context),
+            ),
             actions: [
-              _StreamBadge(feed.stream),
+              // The menu takes the width it needs first
+              Flexible(child: _BesideTitle(child: _StreamBadge(feed.stream))),
               PopupMenuButton<void>(
                 tooltip: 'More',
                 icon: const Icon(Icons.more_vert_rounded),
@@ -273,6 +289,46 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         label: const Text('Send'),
       ),
     );
+  }
+}
+
+/// Shrinks its child when the title and the menu leave too little room for it, on a narrow phone or
+/// with large text. In its full size it would cut the title off.
+class _BesideTitle extends StatelessWidget {
+  const _BesideTitle({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final bar = context
+        .dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
+    // The title has a line of its own, below this one, until the page is scrolled
+    final isBesideTitle = bar?.isScrolledUnder ?? true;
+    final taken = isBesideTitle ? _titleRoom(context) : 0.0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: max(0, constraints.maxWidth - taken),
+        ),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      ),
+    );
+  }
+
+  /// The width of the title and of the app bar's space on both sides of it.
+  double _titleRoom(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: _title, style: _titleStyle(context)),
+      textDirection: Directionality.of(context),
+      textScaler: _titleScaler(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width.ceilToDouble();
+    painter.dispose();
+
+    return width + 2 * NavigationToolbar.kMiddleSpacing;
   }
 }
 
