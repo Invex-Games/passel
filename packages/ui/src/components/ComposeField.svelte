@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
     import { isBlank } from '@passel/core';
+    import type { Snippet } from 'svelte';
     import Button from './Button.svelte';
     import { secondsUntil } from './countdown.svelte.ts';
     import { focusRing } from './focus.ts';
@@ -18,6 +19,8 @@
         placeholder?: string;
         /** When sending may work again after a rate limit, in ms since the epoch, or `null` when it isn't paused. */
         pausedUntil?: number | null;
+        /** Shown beside Send, such as the button that sends a file. */
+        actions?: Snippet;
     }
 
     let {
@@ -27,6 +30,7 @@
         label = 'Note',
         placeholder = 'Write a note to send to your devices',
         pausedUntil = null,
+        actions,
     }: Props = $props();
 
     let sending = $state(false);
@@ -74,6 +78,9 @@
         class="{focusRing} text-body-large placeholder:text-on-surface-variant/80 min-h-24 w-full resize-y rounded-lg bg-transparent px-3 py-2 focus-visible:outline-offset-0"
     ></textarea>
     <div class="flex items-center justify-end gap-3">
+        {#if actions}
+            <div class="mr-auto flex min-w-0 items-center gap-3">{@render actions()}</div>
+        {/if}
         <Button type="submit" size="large" disabled={!canSend} aria-busy={sending}>
             <svg viewBox="0 0 24 24" class="size-5 fill-current" aria-hidden="true"><path d="M3 20V4l19 8Zm2-3 11.85-5L5 7v3.5l6 1.5-6 1.5Z" /></svg>
             {sending ? 'Sending' : wait.current > 0 ? `Wait ${wait.current} s` : 'Send'}
