@@ -77,11 +77,11 @@
         disabled={disabled}
         class="{focusRing} text-body-large placeholder:text-on-surface-variant/80 min-h-24 w-full resize-y rounded-lg bg-transparent px-3 py-2 focus-visible:outline-offset-0"
     ></textarea>
-    <div class="flex items-center justify-end gap-3">
+    <div class="flex flex-wrap items-center justify-end gap-3 sm:flex-nowrap">
         {#if actions}
             <div class="mr-auto flex min-w-0 items-center gap-3">{@render actions()}</div>
         {/if}
-        <Button type="submit" size="large" disabled={!canSend} aria-busy={sending}>
+        <Button type="submit" size="large" class="shrink-0 whitespace-nowrap" disabled={!canSend} aria-busy={sending}>
             <svg viewBox="0 0 24 24" class="size-5 fill-current" aria-hidden="true"><path d="M3 20V4l19 8Zm2-3 11.85-5L5 7v3.5l6 1.5-6 1.5Z" /></svg>
             {sending ? 'Sending' : wait.current > 0 ? `Wait ${wait.current} s` : 'Send'}
         </Button>
