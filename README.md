@@ -4,7 +4,7 @@ Passel sends links, notes and files between your own devices. Send something fro
 
 Passel is one service, run by its owner at `passel.link` for at most 100 users. This repository holds all of it: the API, the web app, the Chrome extension and the Android app. It is MIT licensed ([License](#license)).
 
-**Status:** milestones 1 to 4 are done ([the kickoff brief](docs/history/kickoff.md)). A thin version of the whole product runs on one machine, and a note sent from any client appears live on the others. CI builds and tests every part on each pull request, and each push to `main` is deployed to `passel.link` once the owner approves it. Claude Code cloud sessions are ready to build and test when they start. Every client signs in with Google (the web app, the extension and the Android app); files and push notifications come next.
+**Status:** milestones 1 to 4 are done ([the kickoff brief](docs/history/kickoff.md)). A thin version of the whole product runs on one machine, and a note sent from any client appears live on the others. CI builds and tests every part on each pull request, and each push to `main` is deployed to `passel.link` once the owner approves it. Claude Code cloud sessions are ready to build and test when they start. Every client signs in with Google (the web app, the extension and the Android app). The web app and the extension send and save files, and push notifications reach the Android app.
 
 ## Set up
 
