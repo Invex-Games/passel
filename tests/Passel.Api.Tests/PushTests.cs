@@ -275,6 +275,7 @@ public sealed class PushTests(ApiFixture fixture)
         fcm.Answer(tokens[0], FcmAnswer.Unregistered);
 
         await Delete(sender, itemId);
+        await fcm.WaitFor(4);
 
         await Eventually(async () => !await HasPush(uninstalled));
         Assert.True(await HasPush(phone));
