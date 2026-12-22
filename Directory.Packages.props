@@ -16,6 +16,8 @@
     <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
     <PackageVersion Include="Aspire.Hosting.JavaScript" Version="17.0.0" />
     <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.0" />
+    <!-- Directly: Aspire.Hosting 17.0.0 brings 18.1.0, which has a known vulnerability -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Marten" Version="10.4.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <!-- Directly: JwtBearer 11.0.1 brings 10.0.2 through Microsoft.IdentityModel, which has a known vulnerability -->
