@@ -58,7 +58,25 @@ class _ItemPictureState extends ConsumerState<ItemPicture>
   void initState() {
     super.initState();
     _thumbnails = ref.read(thumbnailsProvider.notifier);
+    // Not watched in build, which is paused while another page covers the feed: the picture of a
+    // deleted item must go then too
+    final picture = thumbnailsProvider.select(
+      (pictures) => pictures[widget.id],
+    );
+    _bytes = ref.read(picture);
+    ref.listenManual(picture, (_, bytes) => setState(() => _hold(bytes)));
     _lookAfterEachFrame();
+  }
+
+  void _hold(Uint8List? bytes) {
+    _bytes = bytes;
+    if (bytes != null) return;
+
+    // Forgotten: its item is gone, or others needed the room
+    _pixels?.dispose();
+    _pixels = null;
+    _decoded = null;
+    _fade.value = 0;
   }
 
   @override
@@ -88,25 +106,22 @@ class _ItemPictureState extends ConsumerState<ItemPicture>
 
   void _look() {
     final isOnScreen = _isOnScreen();
-    if (!isOnScreen) _thumbnails.hidden(widget.id);
+    final isPassing = Scrollable.recommendDeferredLoadingForContext(context);
 
-    // Forgotten: its item is gone, or others needed the room
-    if (_bytes == null && _decoded != null) {
-      _pixels?.dispose();
-      _pixels = null;
-      _decoded = null;
-      _fade.value = 0;
+    // A fast scroll shows each card for a moment only: one without its picture waits to ask. One that
+    // has it says so all the same, so that the picture isn't given up for another's
+    if (!isOnScreen) {
+      _thumbnails.hidden(widget.id);
+    } else if (!isPassing || _bytes != null) {
+      _thumbnails.shown(widget.id);
     }
 
-    // A fast scroll shows each card for a moment only: it waits until the list slows down, which it
-    // may do with no frame after its last one
-    if (Scrollable.recommendDeferredLoadingForContext(context)) {
+    if (isPassing) {
+      // The list may slow down with no frame after its last one
       WidgetsBinding.instance.ensureVisualUpdate();
-      return;
+    } else {
+      _decode();
     }
-
-    if (isOnScreen) _thumbnails.shown(widget.id);
-    _decode();
   }
 
   /// Whether any of this is in the part of the list on the screen: the list builds its cards a
@@ -169,10 +184,7 @@ class _ItemPictureState extends ConsumerState<ItemPicture>
 
   @override
   Widget build(BuildContext context) {
-    _bytes = ref.watch(
-      thumbnailsProvider.select((pictures) => pictures[widget.id]),
-    );
-    final pixels = _bytes == null ? null : _pixels;
+    final pixels = _pixels;
 
     // The file's name is beside it for a screen reader
     return ExcludeSemantics(

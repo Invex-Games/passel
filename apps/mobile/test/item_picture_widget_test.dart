@@ -10,6 +10,7 @@ import 'package:passel/api/api_exception.dart';
 import 'package:passel/api/items.dart';
 import 'package:passel/app.dart';
 import 'package:passel/files/phone_files.dart';
+import 'package:passel/files/thumbnails.dart';
 import 'package:passel/providers.dart';
 import 'package:passel/share/share_intents.dart';
 import 'package:passel/theme/motion.dart';
@@ -34,6 +35,7 @@ void main() {
     List<Item> items, {
     Size size = const Size(400, 800),
     double pixelRatio = 1,
+    int? memoryLimit,
   }) async {
     tester.view.physicalSize = size * pixelRatio;
     tester.view.devicePixelRatio = pixelRatio;
@@ -48,6 +50,10 @@ void main() {
           phoneFilesProvider.overrideWithValue(FakePhoneFiles()),
           sharesProvider.overrideWithValue(const Stream.empty()),
           randomProvider.overrideWithValue(FixedRandom()),
+          if (memoryLimit != null)
+            thumbnailsProvider.overrideWith(
+              () => Thumbnails(memoryLimit: memoryLimit),
+            ),
         ],
         child: const PasselApp(useDynamicColor: false),
       ),
@@ -477,6 +483,46 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('keeps its picture in a fast scroll, when room is needed', (
+      tester,
+    ) async {
+      final photograph = await imageOf(tester, 40, 30);
+      // Room for one picture
+      await pumpFeed(tester, photos, memoryLimit: photograph.length);
+      await arrive(tester, '0', photograph);
+      await settle(tester);
+      await scroll(tester, 900);
+      expect(picture('0'), findsNothing);
+
+      // Back towards the top at speed: 0 comes in before the other has left
+      await tester.fling(
+        find.byType(CustomScrollView),
+        const Offset(0, 300),
+        9000,
+      );
+      await tester.pump();
+      bool isBack() =>
+          picture('0').evaluate().isNotEmpty &&
+          tester.getRect(picture('0')).bottom > 0;
+      for (var i = 0; i < 50 && !isBack(); i++) {
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      expect(isBack(), isTrue);
+      expect(
+        Scrollable.recommendDeferredLoadingForContext(
+          tester.element(picture('0')),
+        ),
+        isTrue,
+      );
+      final other = api.pendingThumbnails.first;
+      request(other).succeed(photograph);
+      await tester.pump();
+      expect(kept.ids, '0$other');
+
+      await tester.pumpAndSettle();
+      await unmount(tester);
+    });
+
     testWidgets('asks: another page over the feed gives it up', (tester) async {
       await pumpFeed(tester, [photo('a'), photo('b')]);
       request('a').fail(const ApiException.network('gone'));
@@ -550,6 +596,7 @@ void main() {
       await pumpFeed(tester, [photo('a')]);
       await arrive(tester, 'a', photograph);
       expect(kept.ids, 'a');
+      final image = tester.widget<RawImage>(pixels('a')).image!;
 
       await tester.tap(find.byTooltip('More'));
       await settle(tester);
@@ -560,6 +607,7 @@ void main() {
       api.stream.deleted('a');
       await tester.pump();
       expect(kept.ids, '');
+      expect(image.debugDisposed, isTrue);
 
       await tester.binding.handlePopRoute();
       await settle(tester);
