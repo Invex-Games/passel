@@ -18,8 +18,21 @@ export interface Link {
     readonly title: string | null;
 }
 
+/** A file, as the API returns it. Its bytes are fetched apart, with `ApiClient.downloadFile`. */
+export interface FileItem {
+    readonly kind: 'file';
+    readonly id: string;
+    readonly createdAt: string;
+    /** A name, not a path: at most 255 characters, with no `/`, `\` or control characters. */
+    readonly name: string;
+    /** In bytes; it may be 0. */
+    readonly size: number;
+    /** What the API told from the file's first bytes: for an icon, not to be relied on. */
+    readonly mediaType: string;
+}
+
 /** An item: every kind this client knows. Items of other kinds are skipped where they are read. */
-export type Item = Note | Link;
+export type Item = Note | Link | FileItem;
 
 /** One page of the feed, newest first. `nextCursor` is `null` on the last page. */
 export interface ItemPage {
@@ -33,10 +46,18 @@ export interface User {
     readonly name: string | null;
 }
 
-/** What to send: a note, or a link with an optional title. */
+/** What to send: a note, a link with an optional title, or a file that was uploaded, with its name. */
 export type SendItemRequest =
     | { readonly kind: 'note'; readonly text: string }
-    | { readonly kind: 'link'; readonly url: string; readonly title?: string | null };
+    | { readonly kind: 'link'; readonly url: string; readonly title?: string | null }
+    | { readonly kind: 'file'; readonly uploadId: string; readonly name: string };
+
+/** A finished upload, which waits an hour for a send to name it. */
+export interface Upload {
+    readonly id: string;
+    readonly size: number;
+    readonly mediaType: string;
+}
 
 /** An RFC 9457 problem, as ASP.NET Core writes it. Every property is optional. */
 export interface Problem {
@@ -73,7 +94,22 @@ export function parseItem(value: unknown): Item | undefined {
         return { kind, id, createdAt, url, title: title ?? null };
     }
 
+    if (kind === 'file') {
+        const { name, size, mediaType } = value;
+        if (typeof name !== 'string' || !isSize(size) || typeof mediaType !== 'string') return undefined;
+        return { kind, id, createdAt, name, size, mediaType };
+    }
+
     return undefined;
+}
+
+const isSize = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Reads the answer to an upload. */
+export function parseUpload(value: unknown): Upload {
+    if (!isRecord(value) || typeof value.id !== 'string' || value.id === '' || !isSize(value.size) || typeof value.mediaType !== 'string')
+        throw new TypeError('The response is not an upload');
+    return { id: value.id, size: value.size, mediaType: value.mediaType };
 }
 
 /** Reads a page, skipping the items it can't read. */

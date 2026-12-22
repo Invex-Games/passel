@@ -1,6 +1,7 @@
 <!--
     A Material 3 button: a full pill, at least 48 px tall. `filled` is the main action, `tonal` a secondary one,
-    `text` the quietest, `inverse` a text button on an inverse surface, and `danger` an action that can't be undone.
+    `text` the quietest, `plain` a text button in the text colour of the card it is on, `inverse` a text button on an
+    inverse surface, and `danger` an action that can't be undone, or the main action on a card about an error.
 -->
 <script lang="ts">
     import { Button } from 'bits-ui';
@@ -9,7 +10,7 @@
     import { focusRing, stateLayer } from './focus.ts';
 
     interface Props extends Omit<HTMLButtonAttributes, 'children'> {
-        variant?: 'filled' | 'tonal' | 'text' | 'inverse' | 'danger';
+        variant?: 'filled' | 'tonal' | 'text' | 'plain' | 'inverse' | 'danger';
         /** A larger button for the screen's main action. */
         size?: 'medium' | 'large';
         children: Snippet;
@@ -21,9 +22,11 @@
         filled: 'bg-primary text-on-primary disabled:bg-on-surface/12 disabled:text-on-surface/38',
         tonal: 'bg-secondary-container text-on-secondary-container disabled:bg-on-surface/12 disabled:text-on-surface/38',
         text: 'bg-transparent text-primary disabled:text-on-surface/38',
+        /** A text button on a coloured card, where the primary colour could be too faint. */
+        plain: 'bg-transparent text-current disabled:opacity-38',
         /** A text button on an inverse surface, such as a snackbar's action. */
         inverse: 'bg-transparent text-inverse-primary',
-        /** An action that can't be undone, such as deleting the account. */
+        /** An action that can't be undone, such as deleting the account, or the main action on a card about an error. */
         danger: 'bg-error text-on-error disabled:bg-on-surface/12 disabled:text-on-surface/38',
     };
     const sizes = {

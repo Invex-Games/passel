@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { ApiClient, AuthSession, localLock, MemoryTokenStorage, newNonce } from '@passel/core';
+import { ApiClient, AuthSession, localLock, MemoryTokenStorage, newNonce, saveFile, type Downloader } from '@passel/core';
 import { FakePassel } from '@passel/core/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { deleteAccount, downloadExport, saveFile, type Downloader } from '../src/lib/account.ts';
+import { deleteAccount, downloadExport } from '../src/lib/account.ts';
 
 const origin = 'http://passel.test';
 

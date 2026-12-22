@@ -1,21 +1,24 @@
 <!--
     The signed-in popup: the feed and the send field, with a card at the top that sends the tab it opened on. While it is open
     it holds the event stream; it starts again from `resync` each time it opens, because Chrome stops a Manifest V3
-    service worker that only holds a stream.
+    service worker that only holds a stream. Chrome closes the popup as soon as something else takes the focus, so
+    it sends no files and saves only small ones: for the rest it opens the page in a tab.
 -->
 <script lang="ts">
-    import type { FeedStore } from '@passel/core';
+    import type { FeedStore, FileItem, FileSaver } from '@passel/core';
     import { Button, FeedScreen, LegalLinks, secondsUntil, Snackbar } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
     import { browser } from 'wxt/browser';
     import { failureMessage } from '../../src/background-send.ts';
     import { websiteOrigin } from '../../src/config.ts';
+    import { openFilesPage, popupSaveLimit } from '../../src/files-page.ts';
     import { tabTarget, type SendTarget, type TabInfo } from '../../src/send-targets.ts';
     import { tabButton } from '../../src/tab-button.ts';
 
     interface Props {
         store: FeedStore;
+        saver: FileSaver;
         /** Who is signed in. */
         user: string;
         /** Opens the account screen, with the devices and Sign out. */
@@ -24,7 +27,7 @@
         signedOutMessage?: string;
     }
 
-    let { store, user, onaccount, signedOutMessage }: Props = $props();
+    let { store, saver, user, onaccount, signedOutMessage }: Props = $props();
 
     // Opening the popup grants activeTab, so the active tab's URL and title are filled in.
     let tab = $state<TabInfo | null>(null);
@@ -61,6 +64,15 @@
         else message = failureMessage(result.error);
     }
 
+    function openInTab(saveId?: string): void {
+        openFilesPage(browser, saveId).catch(() => (message = 'Couldn’t open Passel in a tab. Try again.'));
+    }
+
+    function save(item: FileItem): void {
+        if (item.size <= popupSaveLimit) void saver.save(item);
+        else openInTab(item.id);
+    }
+
     const button = $derived(tabButton({ sendable: target?.ok ?? false, sending, sent, waitSeconds: wait.current }));
     const shown = $derived(target?.ok && target.request.kind === 'link' ? (target.request.title ?? target.request.url) : null);
 </script>
@@ -70,6 +82,9 @@
     {user}
     {onaccount}
     {signedOutMessage}
+    onsendfile={() => openInTab()}
+    {saver}
+    onsave={save}
     size="compact"
 >
     <!-- The tab card is the popup's quickest action, so it comes first in the content, under the app bar. -->

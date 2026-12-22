@@ -112,10 +112,10 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
-| `packages/core/` | The client core with no framework: the API client, Google sign-in's tokens (`AuthSession`: refresh, rotation and sign-out), the event stream reader and the feed store, and a fake API (`testing/`) for tests and local runs |
+| `packages/core/` | The client core with no framework: the API client, Google sign-in's tokens (`AuthSession`: refresh, rotation and sign-out), the event stream reader, the feed store, and sending and saving files (`FileSender`, `FileSaver`), and a fake API (`testing/`) for tests and local runs |
 | `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and the Material 3 Svelte components (`src/components/`) |
 | `apps/web/` | The SvelteKit web app, with the static adapter and the PWA plugin |
-| `apps/extension/` | The WXT Chrome extension (Manifest V3) |
+| `apps/extension/` | The WXT Chrome extension (Manifest V3): the popup, the background service worker, and the same app in a tab (`entrypoints/files/`), which sends files and saves large ones |
 | `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/` itself) |
@@ -137,7 +137,7 @@ Start the stub API, in memory, and then either client:
 
 | What | Command | Configuration |
 |-|-|-|
-| The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset). `PASSEL_STUB_SENDS_PER_MINUTE`, `PASSEL_STUB_SIGN_INS_PER_MINUTE`, `PASSEL_STUB_REFRESHES_PER_MINUTE`: the rate limits (the API's 60, 10 and 30 when unset; 0 turns one off), lowered to see a client meet a 429 |
+| The stub API, on port 5080 of the loopback address | `npm run stub --workspace @passel/core` | `PORT`. `HOST`: the address to listen on (`127.0.0.1` when unset). `PASSEL_STUB_SENDS_PER_MINUTE`, `PASSEL_STUB_SIGN_INS_PER_MINUTE`, `PASSEL_STUB_REFRESHES_PER_MINUTE`, `PASSEL_STUB_UPLOADS_PER_MINUTE`: the rate limits (the API's 60, 10, 30 and 60 when unset; 0 turns one off), lowered to see a client meet a 429. `PASSEL_STUB_FILE_MB`, `PASSEL_STUB_STORAGE_MB`: the largest file and a user's storage (the API's 100 and 1024 when unset). `PASSEL_STUB_DISK_FULL=1`: refuses every upload as a server short of space does |
 | The web app, on port 5173 | `npm run dev --workspace @passel/web` | `PASSEL_API_URL`: where the dev server proxies `/api` (the stub when unset). `VITE_PASSEL_DEV_USER`: the development user (`dev` when unset). `VITE_PASSEL_AUTH=google`: sign in with Google instead, which a production build always does ([docs/running-locally.md](docs/running-locally.md#signing-in-with-google)) |
 | The extension | `npm run dev --workspace @passel/extension`, then load `apps/extension/.output/chrome-mv3-dev` unpacked | `WXT_PASSEL_API_URL`: the API's origin, which also sets the host permission (the stub when unset; `https://passel.link` in a production build). `WXT_PASSEL_DEV_USER`: the development user. `WXT_PASSEL_AUTH=google`: sign in with Google instead, which a production build always does |
 
@@ -162,6 +162,8 @@ These cost time once; the fixes are in place, but they bite again in new code.
 
 - **The server's Caddy sets security headers on every response,** and replaces the ones the API sends unless the site block says otherwise (`?` before the header's name). Check a header the API sets through the local stack, not only on the API.
 - **Reading a request's body with a timeout:** cancel it with `BodyReader.CancelPendingRead`. Cancelling the read's token leaves Kestrel's reader half-way, and it logs an Error, which alerts.
+- **Chrome closes the extension's popup** as soon as something else takes the focus, and stops its requests with it. Anything that takes more than a moment belongs in the page in a tab (`apps/extension/entrypoints/files/`), which needs no permission.
+- **Vite's dev proxy hides an upload's early refusal:** the API answers 413, 409 or 507 before it has read the body, and the page behind the proxy sees only a broken connection. Check refusals against the stub API, or through Caddy.
 - **Marten 10** generates no code at runtime, and logs a lost optimistic-concurrency race at Error even when the code handles it, which an Error alert then sees.
 - **A test that starts its own server** copies the API's `appsettings.json`, whose `AllowedHosts` answers every request with 400 unless the test overrides it, as `ApiFixture` does.
 - **Driving the AppHost from a script:** `dotnet aspire start` runs it in the background, `dotnet aspire logs <resource>` reads a resource's output, including the command line it started, and `dotnet aspire stop` stops everything it started.

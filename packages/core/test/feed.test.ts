@@ -7,7 +7,7 @@ import { hold, isFirstPage, isOlderPage, isSend, origin, settle, setup } from '.
 function feed(options: { user?: string; pageSize?: number } = {}) {
     const { fake, api } = setup({ user: options.user });
     const store = new FeedStore({ api, pageSize: options.pageSize, random: () => 0 });
-    const texts = () => store.state.items.map((item) => (item.kind === 'note' ? item.text : item.url));
+    const texts = () => store.state.items.map((item) => (item.kind === 'note' ? item.text : (item.kind === 'link' ? item.url : item.name)));
     return { fake, api, store, texts };
 }
 

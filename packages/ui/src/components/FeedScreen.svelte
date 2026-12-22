@@ -2,15 +2,30 @@
     The feed and the send field, on one screen: what both the web app and the extension show. Text that is a single
     URL is sent as a link, anything else as a note (`toSendRequest` in @passel/core). It starts the store's event
     stream when it mounts and stops it when it unmounts, so in the extension the open popup holds the stream.
+
+    With a `files` sender it also sends files: chosen with the button, dropped anywhere on the page, or pasted. Leaving
+    the page stops an upload, so the browser asks first. With a `saver`, the feed's files have a Save button.
 -->
 <script lang="ts">
-    import { sendLimitMessage, toSendRequest, type FeedStore } from '@passel/core';
+    import {
+        formatSize,
+        maxFileSize,
+        sendLimitMessage,
+        toSendRequest,
+        type FeedStore,
+        type FileItem,
+        type FileSaver,
+        type FileSaverState,
+        type FileSender,
+    } from '@passel/core';
     import { onMount, type Snippet } from 'svelte';
-    import { fromStore } from 'svelte/store';
+    import { fromStore, readable } from 'svelte/store';
     import AppBar from './AppBar.svelte';
     import Button from './Button.svelte';
     import ComposeField from './ComposeField.svelte';
     import FeedItemCard from './FeedItemCard.svelte';
+    import { carriesFiles, droppedFiles, pastedFiles } from './file-input.ts';
+    import FileSendList from './FileSendList.svelte';
     import Snackbar from './Snackbar.svelte';
     import StatusChip from './StatusChip.svelte';
 
@@ -24,6 +39,16 @@
         onaccount?: () => void;
         /** What the feed says when the API refuses the credentials. */
         signedOutMessage?: string;
+        /** Sends files into the feed. Without it the screen takes none, unless `onsendfile` leads to one that does. */
+        files?: FileSender;
+        /** What the file button does in place of choosing a file, where the screen can't send one itself. */
+        onsendfile?: () => void;
+        /** Saves files from the feed. Without it a file in the feed has no Save button. */
+        saver?: FileSaver;
+        /** What a file's Save button does, when it isn't always `saver.save`. */
+        onsave?: (item: FileItem) => void;
+        /** Whether the screen is the one being shown, and so takes files that are dropped or pasted. */
+        active?: boolean;
         /** `compact` for the extension's popup, `large` for a page. */
         size?: 'compact' | 'large';
         /**
@@ -35,11 +60,27 @@
         footer?: Snippet;
     }
 
-    let { store, user, onsignout, onaccount, signedOutMessage, size = 'large', top, footer }: Props = $props();
+    let {
+        store,
+        user,
+        onsignout,
+        onaccount,
+        signedOutMessage,
+        files,
+        onsendfile,
+        saver,
+        onsave,
+        active = true,
+        size = 'large',
+        top,
+        footer,
+    }: Props = $props();
 
     // svelte-ignore state_referenced_locally
     const feed = fromStore(store);
     const current = $derived(feed.current);
+    // svelte-ignore state_referenced_locally
+    const saves = fromStore<FileSaverState>(saver ?? readable(new Map()));
 
     let message = $state<string | null>(null);
 
@@ -55,10 +96,70 @@
     onMount(() => {
         // The store it started, kept: by the time the screen goes, as after a sign-out, the prop's expression may no
         // longer be one the page can work out.
-        const started = store;
+        const [started, sender, saving] = [store, files, saver];
         started.start();
-        return () => started.stop();
+        return () => {
+            sender?.stop();
+            saving?.stop();
+            started.stop();
+        };
     });
+
+    let picker = $state<HTMLInputElement>();
+    let fileButton = $state<HTMLElement>();
+    const canSendFiles = $derived(files !== undefined && active && current.status !== 'signed-out');
+
+    function chooseFiles(): void {
+        if (files) picker?.click();
+        else onsendfile?.();
+    }
+
+    function chosen(input: HTMLInputElement): void {
+        files?.add(input.files ?? []);
+        // So that choosing the same file again counts as a change.
+        input.value = '';
+    }
+
+    // A drag has no event for leaving the window that every browser sends, but it repeats `dragover` while it is over
+    // the page, so it has left once those stop.
+    let dragging = $state(false);
+    let dragTimer: ReturnType<typeof setTimeout> | undefined;
+    function dragged(over: boolean): void {
+        clearTimeout(dragTimer);
+        dragging = over;
+        if (over) dragTimer = setTimeout(() => (dragging = false), 700);
+    }
+
+    function ondragover(event: DragEvent): void {
+        if (!files || !carriesFiles(event.dataTransfer)) return;
+        // Taken even when it can't be sent: the browser would otherwise leave the page to open the dropped file.
+        event.preventDefault();
+        event.dataTransfer!.dropEffect = canSendFiles ? 'copy' : 'none';
+        dragged(canSendFiles);
+    }
+
+    function ondrop(event: DragEvent): void {
+        if (!files || !carriesFiles(event.dataTransfer)) return;
+        event.preventDefault();
+        dragged(false);
+        if (!canSendFiles) return;
+        const dropped = droppedFiles(event.dataTransfer);
+        if (dropped.folders > 0) message = 'Passel can’t send a folder. Zip it, then send the zip file.';
+        files.add(dropped.files);
+    }
+
+    function onpaste(event: ClipboardEvent): void {
+        if (!files || !canSendFiles || event.defaultPrevented) return;
+        const pasted = pastedFiles(event.clipboardData);
+        if (pasted.length === 0) return;
+        event.preventDefault();
+        files.add(pasted);
+    }
+
+    /** Leaving the page would stop a file part-way, so the browser asks first. */
+    function onbeforeunload(event: BeforeUnloadEvent): void {
+        if (files && (files.busy || saver?.busy)) event.preventDefault();
+    }
 
     async function loadOlder(): Promise<void> {
         await store.loadOlder();
@@ -81,6 +182,8 @@
     }
 </script>
 
+<svelte:window {ondragover} {ondrop} {onpaste} {onbeforeunload} />
+
 <div class="bg-surface text-on-surface flex min-h-full flex-col font-sans">
     <AppBar title="Passel" subtitle="Signed in as {user}" {size}>
         {#snippet trailing()}
@@ -101,8 +204,19 @@
             disabled={current.status === 'signed-out'}
             pausedUntil={current.sendsPausedUntil}
             label="Note or link"
-            placeholder="Write a note, or paste a link, to send to your devices"
+            placeholder={files
+                ? 'Write a note, or paste a link or a file, to send to your devices'
+                : 'Write a note, or paste a link, to send to your devices'}
+            actions={files || onsendfile ? fileActions : undefined}
         />
+
+        {#if files}
+            <FileSendList
+                sender={files}
+                sendsPausedUntil={current.sendsPausedUntil}
+                onfocuslost={() => fileButton?.querySelector('button')?.focus()}
+            />
+        {/if}
 
         <h2 class="text-title-large mt-2 px-1 font-semibold">Your feed</h2>
 
@@ -118,12 +232,22 @@
         {:else if current.items.length === 0 && !current.nextCursor}
             <div class="bg-secondary-container text-on-secondary-container rounded-xl p-6">
                 <p class="text-headline-small font-semibold">Nothing here yet</p>
-                <p class="text-body-large mt-2">Send a note or a link, and it shows up on all your devices.</p>
+                <p class="text-body-large mt-2">
+                    {files || onsendfile ? 'Send a note, a link or a file' : 'Send a note or a link'}, and it shows up on all your devices.
+                </p>
             </div>
         {:else}
             <ol class="flex flex-col gap-3" aria-label="Your feed, newest first">
                 {#each current.items as item, index (item.id)}
-                    <li><FeedItemCard {item} arriving={flags.primed && index === 0 && !seen.has(item.id)} /></li>
+                    <li>
+                        <FeedItemCard
+                            {item}
+                            arriving={flags.primed && index === 0 && !seen.has(item.id)}
+                            save={saves.current.get(item.id)}
+                            onsave={saver && item.kind === 'file' ? () => (onsave ? onsave(item) : void saver.save(item)) : undefined}
+                            oncancelsave={() => saver?.cancel(item.id)}
+                        />
+                    </li>
                 {/each}
             </ol>
             {#if current.nextCursor}
@@ -140,5 +264,31 @@
         <footer class="{size === 'large' ? 'px-6 pb-6' : 'px-4 pb-4'}">{@render footer()}</footer>
     {/if}
 
+    {#if dragging}
+        <div class="bg-surface/80 pointer-events-none fixed inset-0 z-20 grid place-items-center p-6" aria-hidden="true">
+            <div class="bg-primary text-on-primary rounded-xl-increased px-10 py-12 text-center shadow-lg">
+                <p class="text-headline-large font-semibold">Drop to send</p>
+                <p class="text-title-medium mt-2 opacity-90">Up to {formatSize(maxFileSize)} for each file</p>
+            </div>
+        </div>
+    {/if}
+
     <Snackbar {message} onclose={() => (message = null)} />
 </div>
+
+{#snippet fileActions()}
+    <div class="shrink-0" bind:this={fileButton}>
+        <Button variant="tonal" size="large" class="whitespace-nowrap" disabled={current.status === 'signed-out'} onclick={chooseFiles}>
+            <svg viewBox="0 0 24 24" class="size-5 fill-current" aria-hidden="true">
+                <path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z" />
+            </svg>
+            Send a file
+        </Button>
+    </div>
+    {#if files}
+        <input bind:this={picker} type="file" multiple hidden aria-label="Files to send" onchange={(event) => chosen(event.currentTarget)} />
+        {#if size === 'large'}
+            <p class="text-body-small text-on-surface-variant hidden sm:block">Or drop or paste files here, up to {formatSize(maxFileSize)} each.</p>
+        {/if}
+    {/if}
+{/snippet}
