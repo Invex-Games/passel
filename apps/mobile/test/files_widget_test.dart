@@ -9,6 +9,7 @@ import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/uploads.dart';
 import 'package:passel/app.dart';
 import 'package:passel/files/phone_files.dart';
+import 'package:passel/files/transfer_service.dart';
 import 'package:passel/providers.dart';
 import 'package:passel/share/share_intents.dart';
 import 'package:passel/ui/file_looks.dart';
@@ -17,11 +18,13 @@ import 'package:passel/ui/send_sheet.dart';
 import 'support/fake_auth.dart';
 import 'support/fake_files.dart';
 import 'support/fake_passel_api.dart';
+import 'support/fake_transfers.dart';
 
 /// Files on the screen: picking, sharing, sending, saving and opening them.
 void main() {
   late FakePasselApi api;
   late FakePhoneFiles phone;
+  late FakeTransferService service;
   late StreamController<Share> shares;
   late DateTime now;
 
@@ -37,9 +40,11 @@ void main() {
   Future<void> pumpFeed(
     WidgetTester tester, [
     List<Item> items = const [],
+    bool isAllowed = true,
   ]) async {
     api = FakePasselApi();
     phone = FakePhoneFiles();
+    service = FakeTransferService()..isAllowed = isAllowed;
     shares = StreamController<Share>();
     now = DateTime.utc(2026, 12, 22, 12);
     addTearDown(shares.close);
@@ -48,6 +53,7 @@ void main() {
         overrides: [
           passelApiProvider.overrideWithValue(api),
           phoneFilesProvider.overrideWithValue(phone),
+          transferServiceProvider.overrideWithValue(service),
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
           wallClockProvider.overrideWithValue(() => now),
@@ -120,7 +126,8 @@ void main() {
 
       expect(sheet, findsNothing);
       expect(find.text('0 bytes of 4 KB'), findsOneWidget);
-      expect(phone.screenOn, [true]);
+      expect(service.isRunning, isTrue);
+      expect(phone.screenOn, isEmpty);
 
       api.uploads.single.sent(1024);
       await tester.pump();
@@ -142,7 +149,7 @@ void main() {
       expect(find.text('Sent'), findsOneWidget);
       expect(find.text('Save'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
-      expect(phone.screenOn, [true, false]);
+      expect(service.isRunning, isFalse);
 
       await unmount(tester);
     });
@@ -322,8 +329,12 @@ void main() {
   });
 
   group('a file on its way', () {
-    Future<void> sendFiles(WidgetTester tester, List<LocalFile> files) async {
-      await pumpFeed(tester);
+    Future<void> sendFiles(
+      WidgetTester tester,
+      List<LocalFile> files, {
+      bool isAllowed = true,
+    }) async {
+      await pumpFeed(tester, const [], isAllowed);
       await share(tester, Share.files(files));
       await tester.tap(sendButton);
       await settle(tester);
@@ -338,7 +349,7 @@ void main() {
       expect(api.uploads.single.isAborted, isTrue);
       expect(find.text('a.pdf'), findsNothing);
       expect(find.text('Sent'), findsNothing);
-      expect(phone.screenOn, [true, false]);
+      expect(service.isRunning, isFalse);
 
       await unmount(tester);
     });
@@ -352,7 +363,7 @@ void main() {
         find.text('Not sent: the connection to Passel broke. Start again.'),
         findsOneWidget,
       );
-      expect(phone.screenOn.last, isFalse);
+      expect(service.isRunning, isFalse);
 
       await tester.tap(find.text('Start again'));
       await settle(tester);
@@ -451,9 +462,7 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets('that broke because the user left says so', (tester) async {
-      await sendFiles(tester, [localFile('a.pdf')]);
-
+    void leave(WidgetTester tester) {
       for (final state in [
         AppLifecycleState.inactive,
         AppLifecycleState.hidden,
@@ -461,7 +470,9 @@ void main() {
       ]) {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
-      api.uploads.single.fail(const ApiException.network('gone'));
+    }
+
+    void comeBack(WidgetTester tester) {
       for (final state in [
         AppLifecycleState.hidden,
         AppLifecycleState.inactive,
@@ -469,12 +480,72 @@ void main() {
       ]) {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
-      await settle(tester);
+    }
 
+    testWidgets('goes on when the user leaves, and says so', (tester) async {
+      await sendFiles(tester, [localFile('a.pdf')]);
       expect(
-        find.textContaining('Android stops an upload when you leave Passel'),
+        find.text(
+          'It carries on if you leave Passel, but not if you close it.',
+        ),
         findsOneWidget,
       );
+
+      leave(tester);
+      await tester.pump(const Duration(minutes: 2));
+      expect(service.isRunning, isTrue);
+      expect(api.uploads.single.isAborted, isFalse);
+
+      await uploaded(tester, 'u1');
+      await sent(tester, 'f1', 'a.pdf');
+      expect(service.isRunning, isFalse);
+      expect(service.failed, isNull);
+
+      comeBack(tester);
+      await settle(tester);
+      await unmount(tester);
+    });
+
+    testWidgets('that Android stopped says so, here and in a notification', (
+      tester,
+    ) async {
+      await sendFiles(tester, [localFile('a.pdf')], isAllowed: false);
+      expect(find.text('Keep Passel open until it has gone.'), findsOneWidget);
+      expect(phone.screenOn, [true]);
+
+      leave(tester);
+      api.uploads.single.fail(const ApiException.network('gone'));
+      await tester.pump();
+      expect(service.failed, "Couldn't finish sending a file");
+
+      comeBack(tester);
+      await settle(tester);
+      expect(service.failed, isNull);
+      expect(phone.screenOn, [true, false]);
+      expect(
+        find.textContaining('Android stopped the upload while Passel'),
+        findsOneWidget,
+      );
+
+      await unmount(tester);
+    });
+
+    testWidgets('lets Android stop with it, whatever page covers the feed', (
+      tester,
+    ) async {
+      await sendFiles(tester, [localFile('a.pdf')]);
+      unawaited(
+        Navigator.of(tester.element(find.text('a.pdf'))).push(
+          MaterialPageRoute<void>(builder: (_) => const Text('Another page')),
+        ),
+      );
+      await settle(tester);
+      expect(find.text('Another page'), findsOneWidget);
+      expect(find.text('a.pdf'), findsNothing);
+
+      await uploaded(tester, 'u1');
+      await sent(tester, 'f1', 'a.pdf');
+      expect(service.isRunning, isFalse);
 
       await unmount(tester);
     });
@@ -501,7 +572,7 @@ void main() {
 
       expect(find.text('1 MB of 5 MB'), findsOneWidget);
       expect(find.text('Save'), findsNothing);
-      expect(phone.screenOn, [true]);
+      expect(service.isRunning, isTrue);
 
       body.add(List.filled(4 * 1024 * 1024, 1));
       unawaited(body.close());
@@ -510,7 +581,7 @@ void main() {
       expect(find.text('Saved'), findsOneWidget);
       expect(find.text('Save'), findsOneWidget);
       expect(phone.writers.single.bytes, hasLength(5 * 1024 * 1024));
-      expect(phone.screenOn, [true, false]);
+      expect(service.isRunning, isFalse);
 
       await unmount(tester);
     });

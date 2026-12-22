@@ -48,8 +48,9 @@ final class DownloadFailed extends DownloadStatus {
 /// A file whose item is deleted, from here or another device, stops arriving and is given up: the API
 /// would let it go on to its end. One saved whole by then is the user's own, and stays.
 ///
-/// Android cuts an app off from the network seconds after the user leaves it, so a download doesn't
-/// survive that; trying again starts from the beginning.
+/// A download goes on when the user leaves the app or the screen locks, for as long as Android lets
+/// the app (`BackgroundTransfers`). One that Android stops says so ([mayBeCutOff]); trying again
+/// starts from the beginning.
 final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
   /// How much is gathered before it is written: the network brings it in much smaller parts.
   static const _part = 256 * 1024;
@@ -59,6 +60,7 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
 
   int _epoch = 0;
   bool _isShown = true;
+  bool _mayBeCutOff = false;
 
   // The items the user has asked for that aren't done, each with a token for the asking, and the
   // downloads among them that can be stopped
@@ -76,8 +78,8 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
     ref.onDispose(_endSession);
 
     ref.listen(feedProvider.select((feed) => feed.deletedIds), (_, deleted) {
-      // All of them, not only the new ones: after a pause, which another page over the feed is, this
-      // hears the last change alone
+      // All of them, not only the new ones: while nothing listens to this provider it is paused, and
+      // then hears the last change alone
       for (final id in deleted) {
         _running[id]?.cancel();
         if (_copied.remove(id)) unawaited(_phone.forgetCopy(id));
@@ -102,12 +104,26 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
     unawaited(_phone.forgetOpened());
   }
 
-  /// Whether the app is on the screen, with the screen on.
-  void appShown(bool isShown) {
-    _isShown = isShown;
-    if (isShown) return;
+  /// Whether the app is on the screen, with the screen on: nothing is opened while it isn't.
+  void appShown(bool isShown) => _isShown = isShown;
+
+  /// Whether Android may cut the app off from the network: it isn't on the screen, and nothing keeps
+  /// it running. A download that breaks then, or later but before it moves again, broke for that,
+  /// and says so.
+  void mayBeCutOff(bool may) {
+    _mayBeCutOff = may;
+    if (!may) return;
     for (final download in _running.values) {
-      download.wasHidden = true;
+      download.mayBeCutOff = true;
+    }
+  }
+
+  /// Android is about to cut the app off: gives up what is arriving, which stays as failed.
+  void cutOff() {
+    for (final download in _running.values) {
+      download
+        ..isCutOff = true
+        ..cancel();
     }
   }
 
@@ -208,7 +224,7 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
       return false;
     }
 
-    final download = _Download();
+    final download = _Download()..mayBeCutOff = _mayBeCutOff;
     _running[item.id] = download;
     _show(item.id, Downloading(purpose, 0, item.size));
 
@@ -224,9 +240,10 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
 
     try {
       final bytes = await _api.download(item.id);
-      if (!wanted()) {
+      if (!wanted() || download.isCutOff) {
         // The request is only given up by cancelling a stream something listens to
         unawaited(bytes.listen((_) {}).cancel());
+        if (download.isCutOff) throw const ApiException.network('Cut off');
         return false;
       }
       final chunks = download.chunks = StreamIterator(bytes);
@@ -238,7 +255,7 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
         received += gathered.length;
         await writer.write(gathered.takeBytes());
         if (wanted()) {
-          if (_isShown) download.wasHidden = false;
+          if (!_mayBeCutOff) download.mayBeCutOff = false;
           _show(item.id, Downloading(purpose, received, item.size));
         }
       }
@@ -271,7 +288,11 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
       }
       return wanted();
     } on ApiException catch (e) {
-      failure = _apiMessage(e, purpose, wasHidden: download.wasHidden);
+      failure = _apiMessage(
+        e,
+        purpose,
+        isAndroid: download.mayBeCutOff || download.isCutOff,
+      );
       return false;
     } on PhoneFileException catch (e) {
       failure = _phoneMessage(e, purpose);
@@ -306,12 +327,12 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
   static String _apiMessage(
     ApiException e,
     DownloadPurpose purpose, {
-    required bool wasHidden,
+    required bool isAndroid,
   }) {
     final why = switch (e) {
-      ApiException(status: null) when wasHidden =>
-        'Android stops a download when you leave Passel or the screen locks. '
-            'Try again, and keep Passel open.',
+      ApiException(status: null) when isAndroid =>
+        "Android stopped the download while Passel wasn't on the screen. Try "
+            'again, and keep Passel open.',
       ApiException(status: null) =>
         'the connection to Passel broke. Try again.',
       // Deleted while no event could say so, or lost by the server, which leaves an item to delete
@@ -338,7 +359,12 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
 
 final class _Download {
   StreamIterator<List<int>>? chunks;
-  bool wasHidden = false;
+
+  /// Android may have cut the app off, and it hasn't moved since.
+  bool mayBeCutOff = false;
+
+  /// It was given up because Android is about to.
+  bool isCutOff = false;
 
   void cancel() {
     unawaited(chunks?.cancel());

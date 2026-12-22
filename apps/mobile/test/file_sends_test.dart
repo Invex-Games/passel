@@ -759,17 +759,21 @@ void main() {
     });
   });
 
-  group('leaving the app', () {
+  group('Android cutting the app off', () {
+    const stopped =
+        "Not sent: Android stopped the upload while Passel wasn't on the "
+        'screen. Start again, and keep Passel open.';
+
     test('is why an upload broke, when it did not move again', () {
       run(() {
         add([localFile('a'), localFile('b')]);
         api.uploads.single.sent(10);
-        sends().appShown(false);
+        sends().mayBeCutOff(true);
         // What was already on its way when the app was left
         api.uploads.single.sent(20);
         uploadFails(lost);
 
-        expect(failed().message, contains('when you leave Passel'));
+        expect(failed().message, stopped);
         expect(failed(1).message, 'Not sent: an upload before it stopped.');
       });
     });
@@ -778,8 +782,8 @@ void main() {
       run(() {
         add([localFile('a')]);
         sends()
-          ..appShown(false)
-          ..appShown(true);
+          ..mayBeCutOff(true)
+          ..mayBeCutOff(false);
         api.uploads.single.sent(20);
         uploadFails(lost);
 
@@ -790,7 +794,7 @@ void main() {
     test('is not why the API refused', () {
       run(() {
         add([localFile('a')]);
-        sends().appShown(false);
+        sends().mayBeCutOff(true);
         uploadFails(
           ApiException.fromResponse(409, fixture('problems/storage-full.json')),
         );
@@ -802,12 +806,52 @@ void main() {
     test('is why for one that began while the app was away', () {
       run(() {
         add([localFile('a'), localFile('b')]);
-        sends().appShown(false);
+        sends().mayBeCutOff(true);
         uploaded();
         sent('f1', 'a');
         uploadFails(lost);
 
-        expect(failed().message, contains('when you leave Passel'));
+        expect(failed().message, stopped);
+      });
+    });
+
+    test('gives up the upload, and the files that wait', () {
+      run(() {
+        add([localFile('a'), localFile('b')]);
+        final upload = api.uploads.single;
+        sends().cutOff();
+        flush();
+        expect(upload.isAborted, isTrue);
+        uploadFails(lost);
+
+        expect(failed().message, stopped);
+        expect(
+          failed(1).message,
+          'Not sent: Android stopped Passel before its turn came. Try again, '
+          'and keep Passel open.',
+        );
+        expect(state().isBusy, isFalse);
+
+        // Both can go again
+        sends().retryAll();
+        flush();
+        expect(names(), ['a', 'b']);
+        expect(api.uploads, hasLength(2));
+      });
+    });
+
+    test('leaves a send that is out alone, since it may arrive', () {
+      run(() {
+        add([localFile('a'), localFile('b')]);
+        uploaded();
+        sends().cutOff();
+        flush();
+
+        expect(status(), isA<SendFinishing>());
+        expect(status(1), isA<SendFailed>());
+        sent('f1', 'a');
+        expect(names(), ['b']);
+        expect(api.uploads, hasLength(1), reason: 'b waits for the user');
       });
     });
   });

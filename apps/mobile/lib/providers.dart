@@ -14,6 +14,7 @@ import 'auth/token_store.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
 import 'feed/item_deletions.dart';
+import 'files/background_transfers.dart';
 import 'files/file_downloads.dart';
 import 'files/file_sends.dart';
 import 'files/thumbnails.dart';
@@ -155,12 +156,18 @@ final fileDownloadsProvider =
       FileDownloads.new,
     );
 
+/// Lets the files on their way go on in the background, for as long as the app runs. True while Android
+/// doesn't, so that they need Passel to stay open.
+final backgroundTransfersProvider = NotifierProvider<BackgroundTransfers, bool>(
+  BackgroundTransfers.new,
+);
+
 /// The small pictures of the image files in the feed, by their item's id.
 final thumbnailsProvider = NotifierProvider<Thumbnails, Map<String, Uint8List>>(
   Thumbnails.new,
 );
 
-/// Whether a file is on its way, either way: the screen stays on, and Back doesn't close the app.
+/// Whether a file is on its way, either way: Back doesn't close the app then.
 final transferringProvider = Provider<bool>(
   (ref) =>
       ref.watch(fileSendsProvider.select((sends) => sends.isBusy)) ||

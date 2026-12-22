@@ -48,3 +48,12 @@ The choices below were made while building it. They aren't the owner's decisions
 - **They don't count towards the user's 1 GB.** Nobody chose to store them, or could tell where the room went. One over 4 KB that is larger than its file isn't kept, so they never take much more room than the files do, and none is kept once the disk is down to its margin. A thumbnail that isn't kept is made again each time.
 - **Clients keep them in memory only,** so that signing out, or deleting an image on another device, leaves none behind.
 - **On Azure later,** the bytes can move to Blob Storage behind the same endpoints. Only the API's own code for storing them knows about the disk.
+
+## Addendum: 23 December 2026 (going on in the background)
+
+Decided by the owner on 23 December 2026: on Android, a file that is being sent, saved or fetched to open carries on when the user leaves Passel or the screen locks.
+
+- **A foreground service does it, not a job.** Both kept a transfer going on the emulator, but Android's user-initiated data transfer jobs exist only since Android 14, and the app runs on Android 7 and later. The service runs only while a file is on its way ([the app's README](../../apps/mobile/README.md#leaving-the-app)).
+- **The user is asked for nothing.** The manifest has three more permissions, which Android grants when the app is installed. With notifications off, the files carry on all the same.
+- **Android sets a limit.** Since Android 15 the service may run for 6 hours of any 24, counted anew when the user opens Passel. After that, a file needs Passel to stay open, as before.
+- **An upload is still one request.** One that breaks, or that stops because the user closes Passel, has to start again from the beginning.

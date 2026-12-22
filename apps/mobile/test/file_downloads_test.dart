@@ -117,6 +117,10 @@ void main() {
   });
 
   group('a file that does not arrive whole leaves nothing', () {
+    const stopped =
+        "Not saved: Android stopped the download while Passel wasn't on the "
+        'screen. Try again, and keep Passel open.';
+
     test('when the connection breaks', () async {
       final saved = downloads().save(menu);
       await pumpEventQueue();
@@ -231,11 +235,55 @@ void main() {
       final saved = downloads().save(menu);
       await pumpEventQueue();
       final bytes = await body();
+      downloads().mayBeCutOff(true);
+      bytes.addError(const ApiException.network('gone'));
+
+      expect(await saved, isFalse);
+      expect(failure(menu), stopped);
+    });
+
+    test('when the connection breaks, though the app is away', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      final bytes = await body();
       downloads().appShown(false);
       bytes.addError(const ApiException.network('gone'));
 
       expect(await saved, isFalse);
-      expect(failure(menu), contains('when you leave Passel'));
+      expect(
+        failure(menu),
+        'Not saved: the connection to Passel broke. Try again.',
+      );
+    });
+
+    test('when Android is about to cut the app off', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      final bytes = await body();
+      bytes.add([1, 2]);
+      await pumpEventQueue();
+      downloads().cutOff();
+
+      expect(await saved, isFalse);
+      expect(bytes.hasListener, isFalse, reason: 'the request is given up');
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), stopped);
+    });
+
+    test('when Android is about to, before the first byte', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      downloads().cutOff();
+
+      var isGivenUp = false;
+      final bytes = StreamController<List<int>>(
+        onCancel: () => isGivenUp = true,
+      );
+      api.downloads.single.succeed(bytes.stream);
+      expect(await saved, isFalse);
+      expect(isGivenUp, isTrue);
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), stopped);
     });
   });
 

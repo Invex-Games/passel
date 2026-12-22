@@ -77,10 +77,8 @@ class _HomeState extends ConsumerState<_Home> {
     });
   }
 
-  // Android cuts the app off from the network soon after it leaves the screen, which is then why a
-  // file on its way stopped. No card is on the screen then either
   void _shown(bool isShown) {
-    ref.read(fileSendsProvider.notifier).appShown(isShown);
+    ref.read(backgroundTransfersProvider.notifier).appShown(isShown);
     ref.read(fileDownloadsProvider.notifier).appShown(isShown);
     ref.read(thumbnailsProvider.notifier).appShown(isShown);
   }
@@ -100,6 +98,9 @@ class _HomeState extends ConsumerState<_Home> {
     // This installation's device and its pushes follow the session from the start
     ref.watch(pushProvider);
 
+    // Files on their way go on once the user has left the app, whatever page is on the screen
+    ref.watch(backgroundTransfersProvider);
+
     // The send sheet and any other route over the feed belong to its session: a sign-out, or a new
     // sign-in, closes them, so nothing is sent from a session that has ended
     ref.listen(sessionProvider, (previous, next) {
@@ -107,13 +108,6 @@ class _HomeState extends ConsumerState<_Home> {
         Navigator.of(context).popUntil((route) => route.isFirst);
       }
     });
-
-    // The screen turning itself off would stop a file on its way
-    ref.listen(
-      transferringProvider,
-      (_, transferring) =>
-          ref.read(phoneFilesProvider).keepScreenOn(transferring),
-    );
 
     final screen = switch (ref.watch(authProvider)) {
       AuthStarting() => const StartingScreen(),
@@ -125,7 +119,7 @@ class _HomeState extends ConsumerState<_Home> {
     };
 
     // Back closes the app, and with it whatever is on its way: until that is done it only leaves
-    // it, so that a file nearly there can finish, and one that can't says so when the user returns
+    // it, and the file goes on
     return PopScope(
       canPop: !ref.watch(transferringProvider),
       onPopInvokedWithResult: (didPop, _) {

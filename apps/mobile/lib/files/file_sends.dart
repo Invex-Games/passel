@@ -117,8 +117,8 @@ final class FileSendsState {
 ///   short of space, fails the files waiting behind it too, untried: they would only meet the same.
 /// - **They belong to one session.** Signing out gives up what is on its way and forgets the rest.
 ///
-/// Android cuts an app off from the network seconds after the user leaves it or the screen locks,
-/// so an upload doesn't survive that ([appShown]).
+/// They go on when the user leaves the app or the screen locks, for as long as Android lets the app
+/// (`BackgroundTransfers`). An upload that Android stops says so ([mayBeCutOff]).
 final class FileSends extends Notifier<FileSendsState> {
   /// How long after its upload finished a send's 400 for `uploadId` still means the file arrived.
   /// The API keeps an upload for an hour; the rest is for the time its answer took, and the clocks.
@@ -131,7 +131,7 @@ final class FileSends extends Notifier<FileSendsState> {
   int _epoch = 0;
   int _ids = 0;
   bool _running = false;
-  bool _isShown = true;
+  bool _mayBeCutOff = false;
   final List<_Job> _jobs = [];
   int _sent = 0;
 
@@ -224,14 +224,35 @@ final class FileSends extends Notifier<FileSendsState> {
     unawaited(_run());
   }
 
-  /// Whether the app is on the screen, with the screen on. An upload that breaks once it isn't, and
-  /// before it moves again, broke for that, and says so.
-  void appShown(bool isShown) {
-    _isShown = isShown;
-    if (isShown) return;
+  /// Whether Android may cut the app off from the network: it isn't on the screen, and nothing keeps
+  /// it running. An upload that breaks then, or later but before it moves again, broke for that, and
+  /// says so.
+  void mayBeCutOff(bool may) {
+    _mayBeCutOff = may;
+    if (!may) return;
     for (final job in _jobs) {
-      if (job.status is SendUploading) job.wasHidden = true;
+      if (job.status is SendUploading) job.mayBeCutOff = true;
     }
+  }
+
+  /// Android is about to cut the app off: gives up the upload, and the files that wait, which stay
+  /// as failed.
+  void cutOff() {
+    for (final job in _jobs) {
+      if (job.status is SendUploading) {
+        job.mayBeCutOff = true;
+        job.abort();
+      } else if (job.status is SendWaiting) {
+        job.status = SendFailed(
+          job.inDoubt
+              ? _mayHaveArrived()
+              : 'Not sent: Android stopped Passel before its turn came. Try '
+                    'again, and keep Passel open.',
+          job.retryNow,
+        );
+      }
+    }
+    _publish();
   }
 
   void _publish() => state = FileSendsState(
@@ -390,7 +411,7 @@ final class FileSends extends Notifier<FileSendsState> {
   /// why. Throws the API's refusals.
   Future<Upload?> _upload(_Job job, bool Function() wanted) async {
     final abort = job.abortable();
-    job.wasHidden = !_isShown;
+    job.mayBeCutOff = _mayBeCutOff;
     _show(job, SendUploading(0, job.file.size));
 
     try {
@@ -400,7 +421,7 @@ final class FileSends extends Notifier<FileSendsState> {
             _phone.source(job.file),
             onProgress: (sent) {
               if (!wanted() || job.status is! SendUploading) return;
-              if (_isShown) job.wasHidden = false;
+              if (!_mayBeCutOff) job.mayBeCutOff = false;
               _show(job, SendUploading(sent, job.file.size));
             },
             abort: abort,
@@ -467,9 +488,9 @@ final class FileSends extends Notifier<FileSendsState> {
     }
 
     final (message, others) = switch (e) {
-      _ when job.wasHidden && e.status == null => (
-        'Not sent: Android stops an upload when you leave Passel or the '
-            'screen locks. Start again, and keep Passel open.',
+      _ when job.mayBeCutOff && e.status == null => (
+        "Not sent: Android stopped the upload while Passel wasn't on the "
+            'screen. Start again, and keep Passel open.',
         'Not sent: an upload before it stopped.',
       ),
       ApiException(isRateLimited: true, unsent: true) => _both(
@@ -574,8 +595,8 @@ final class _Job {
   /// A send of it had no answer, or a server fault: it may have arrived.
   bool inDoubt = false;
 
-  /// The app was hidden while it was being uploaded, and it hasn't moved since.
-  bool wasHidden = false;
+  /// Android may have cut the app off while it was being uploaded, and it hasn't moved since.
+  bool mayBeCutOff = false;
 
   /// Its last upload's connection broke, so for two minutes the API may still count it.
   bool brokeOff = false;

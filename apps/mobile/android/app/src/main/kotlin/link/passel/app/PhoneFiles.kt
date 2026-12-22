@@ -132,7 +132,8 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
             }
             "forgetOpened" -> inBackground(result, "unwritable") { openedFolder.deleteRecursively() }
             "keepScreenOn" -> {
-                // Android cuts Passel off from the network seconds after the screen locks. This needs no permission
+                // For when Android doesn't let TransferService run: it then cuts Passel off from the network seconds
+                // after the screen locks. This needs no permission
                 if (call.argument<Boolean>("on") == true) {
                     activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
