@@ -363,7 +363,7 @@ void main() {
       createdAt: DateTime.utc(2024, 9, 28),
       text: 'Milk',
     );
-    // The card alone: the app bar above it doesn't fit
+    // The card alone: app_bar_test.dart has the app bar above it
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
