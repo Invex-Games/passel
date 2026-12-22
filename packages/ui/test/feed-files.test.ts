@@ -172,6 +172,16 @@ describe('sending files from the feed screen', () => {
         expect(wait.disabled).toBe(true);
     });
 
+    it('counts down on the files that a send limit holds back', async () => {
+        const { fake, store } = await render();
+        fake.limitNext('/api/items', 30);
+        await store.send({ kind: 'note', text: 'One too many' });
+        choose(file('a.txt'));
+        await settle();
+        expect(sendingList()!.textContent).toMatch(/Waiting (30|29) s/);
+        expect(fake.requests).not.toContain('POST /api/uploads');
+    });
+
     it('sends files dropped anywhere on the page, and says a folder can’t be sent', async () => {
         const { fake } = await render();
         const over = fire('dragover', { files: [file('a.txt')] }) as DragEvent;

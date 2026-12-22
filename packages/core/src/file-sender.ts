@@ -12,7 +12,8 @@ import { formatSize, maxFileSize, uploadName } from './files.ts';
 import { globalTimers, isAbort, type Timers } from './timing.ts';
 
 /**
- * - `waiting`: its turn hasn't come. Files upload one at a time.
+ * - `waiting`: its turn hasn't come. Files upload one at a time, and none starts while a rate limit pauses uploads or
+ *   sends. One that had just uploaded when sends were paused waits too, and is sent afterwards.
  * - `uploading`: its bytes are going.
  * - `sending`: the API has the bytes, and the send that puts the file in the feed is under way.
  * - `failed`: it stopped, and `message` says why.
@@ -74,7 +75,7 @@ interface Job {
     upload: { readonly id: string; readonly at: number } | null;
     /** A send of the upload got no answer that says whether it was stored. */
     mayHaveArrived: boolean;
-    /** The files of this name and size that the feed already had before the first send. */
+    /** The feed's files of this name and size that say nothing about this one's send: there before it, or checked since. */
     before: ReadonlySet<string>;
     /** Its last upload broke off, which the API may count towards the user's storage for two minutes more. */
     brokeOff: boolean;
@@ -87,9 +88,10 @@ type Listener = (state: FileSenderState) => void;
  * Sends files: uploads each, then sends it through the feed's store, so it joins the feed like a note
  * (docs/api/README.md, "Files"). Files upload one at a time, in order.
  *
- * Nothing is retried on its own. A failed upload can be started again from the beginning. A failed send can be
- * repeated without uploading again, and never makes a copy, because the API sends an upload only once: when a send's
- * answer was lost and the next one is told that the upload is gone, the first had arrived.
+ * A failed upload can be started again from the beginning. A failed send can be repeated without uploading again, and
+ * never makes a copy, because the API sends an upload only once: when a send's answer was lost and the next one is told
+ * that the upload is gone, the first had arrived. Both are the user's to start, with one exception: when a send's
+ * answer was lost and a file like it turns up in the feed, the send is repeated once to learn whether that is this one.
  *
  * It follows Svelte's store contract, as `FeedStore` does, and it never throws or rejects: a file's name must not
  * reach an error report.
@@ -105,7 +107,7 @@ export class FileSender {
     #uploading: Job | null = null;
     #nextId = 1;
     #pauseTimer: unknown = undefined;
-    /** Stops watching the feed for a file whose send got no answer. */
+    /** Stops watching the feed. */
     #unwatch: (() => void) | null = null;
     #state: FileSenderState = { sends: [], uploadsPausedUntil: null, lastSent: null };
 
@@ -153,7 +155,7 @@ export class FileSender {
             });
         }
         this.#publish();
-        this.#uploadNext();
+        this.#goOn();
     }
 
     /** Tries a failed file again: the send alone while its upload waits, otherwise from the beginning. */
@@ -165,7 +167,7 @@ export class FileSender {
             return;
         }
         this.#set(job, { phase: 'waiting', uploaded: 0, message: null, retry: null, upload: null });
-        this.#uploadNext();
+        this.#goOn();
     }
 
     /** Takes a file off the list, and stops its upload. A send already under way can't be called back. */
@@ -187,16 +189,33 @@ export class FileSender {
         this.#publish();
     }
 
+    /** By the clock, as the feed's own check is: the timer that ends a pause can be late, as after a laptop slept. */
+    get #sendsPaused(): boolean {
+        const until = this.#feed.state.sendsPausedUntil;
+        return until !== null && this.#now() < until;
+    }
+
+    /** Starts what can start: the send of a file that a pause held back, and the next upload. */
+    #goOn(): void {
+        // While sends are paused, an upload would only end in a send that is refused.
+        if (!this.#sendsPaused) {
+            for (const job of [...this.#jobs]) if (job.phase === 'waiting' && job.upload) void this.#send(job, job.upload);
+            this.#uploadNext();
+        }
+        this.#watchFeed();
+    }
+
     #uploadNext(): void {
         if (this.#uploading || this.#state.uploadsPausedUntil !== null) return;
-        const job = this.#jobs.find((j) => j.phase === 'waiting');
+        const job = this.#jobs.find((j) => j.phase === 'waiting' && !j.upload);
         if (!job) return;
         this.#uploading = job;
         void this.#upload(job).then((upload) => {
             this.#uploading = null;
             // The next upload needn't wait for this file's send.
-            if (upload) void this.#send(job, upload);
-            this.#uploadNext();
+            if (upload && !this.#sendsPaused) void this.#send(job, upload);
+            else if (upload) this.#set(job, { phase: 'waiting', uploaded: job.file.size });
+            this.#goOn();
         });
     }
 
@@ -252,7 +271,7 @@ export class FileSender {
     /** The API has no such upload waiting: it was sent before, or it is older than an hour. */
     #uploadGone(job: Job, upload: NonNullable<Job['upload']>): void {
         // An earlier send got no answer. Within the hour, only that send can have used the upload up.
-        if (job.mayHaveArrived && (this.#now() - upload.at < uploadKeptMs || this.#hasArrived(job))) {
+        if (job.mayHaveArrived && this.#now() - upload.at < uploadKeptMs) {
             this.#sent(job);
             return;
         }
@@ -271,19 +290,35 @@ export class FileSender {
             .map((item) => item.id);
     }
 
-    #hasArrived(job: Job): boolean {
-        return this.#lookalikes(job).some((id) => !job.before.has(id));
-    }
-
+    /**
+     * Repeats a send that got no answer once a file like it turns up in the feed. That file may be another device's,
+     * so only the API can say: it refuses the upload if it was sent, and sends it if it wasn't. Each file in the feed
+     * is asked about once.
+     */
     #findArrived(): void {
-        for (const job of [...this.#jobs]) if (job.phase === 'failed' && job.mayHaveArrived && this.#hasArrived(job)) this.#sent(job);
+        if (this.#sendsPaused) return;
+        for (const job of [...this.#jobs]) {
+            const { upload } = job;
+            if (job.phase !== 'failed' || !job.mayHaveArrived || !upload || this.#now() - upload.at >= uploadKeptMs) continue;
+            const found = this.#lookalikes(job).filter((id) => !job.before.has(id));
+            if (found.length === 0) continue;
+            job.before = new Set([...job.before, ...found]);
+            void this.#send(job, upload);
+        }
     }
 
-    /** Watches the feed while a file's send has no answer, so the file leaves the list if it turns up there. */
+    /** Watches the feed while a file's send has no answer, or a file waits, which may be for sends to work again. */
     #watchFeed(): void {
-        const needed = this.#jobs.some((job) => job.mayHaveArrived);
+        const needed = this.#jobs.some((job) => job.mayHaveArrived || job.phase === 'waiting');
         if (needed && !this.#unwatch) {
-            this.#unwatch = this.#feed.subscribe(() => this.#findArrived());
+            // The feed calls at once, before there is an `#unwatch`; those who watch have looked at it themselves.
+            let subscribed = false;
+            this.#unwatch = this.#feed.subscribe(() => {
+                if (!subscribed) return;
+                this.#findArrived();
+                this.#goOn();
+            });
+            subscribed = true;
         } else if (!needed) {
             this.#unwatch?.();
             this.#unwatch = null;
@@ -311,7 +346,7 @@ export class FileSender {
         this.#pauseTimer = this.#timers.setTimeout(() => {
             this.#state = { ...this.#state, uploadsPausedUntil: null };
             this.#publish();
-            this.#uploadNext();
+            this.#goOn();
         }, ms);
         this.#state = { ...this.#state, uploadsPausedUntil: this.#now() + ms };
     }

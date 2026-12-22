@@ -40,7 +40,10 @@
     }
 
     function progressText(send: FileSend): string {
-        if (send.phase === 'waiting') return uploadWait.current > 0 ? `Waiting ${uploadWait.current} s` : 'Waiting';
+        if (send.phase === 'waiting') {
+            const wait = Math.max(uploadWait.current, sendWait.current);
+            return wait > 0 ? `Waiting ${wait} s` : 'Waiting';
+        }
         if (send.phase === 'sending' || send.uploaded >= send.size) return 'Finishing…';
         return `${formatSize(send.uploaded)} of ${formatSize(send.size)}`;
     }

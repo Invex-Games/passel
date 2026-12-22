@@ -249,6 +249,84 @@ describe('FileSender', () => {
         expect(fake.requests.filter((r) => r === 'POST /api/uploads')).toHaveLength(1);
     });
 
+    it('asks the API when a file like one whose answer was lost turns up from elsewhere, and so still sends it', async () => {
+        const { fake, files, only } = await sender();
+        loseNextSend(fake, false);
+        files.add([file('a.txt')]);
+        await settle();
+        expect(only()).toMatchObject({ phase: 'failed', retry: 'send' });
+
+        // Another device's file, of the same name and size.
+        const { size } = file('a.txt');
+        fake.create('dev', { kind: 'file', name: 'a.txt', size, mediaType: 'text/plain' });
+        await settle();
+        expect(files.state).toMatchObject({ sends: [], lastSent: { name: 'a.txt' } });
+        expect(fake.items('dev')).toHaveLength(2);
+        expect(fake.requests.filter((r) => r === 'POST /api/uploads')).toHaveLength(1);
+    });
+
+    it('asks once for each file that turns up, not over and over', async () => {
+        const { fake, files, only } = await sender();
+        fake.intercept = (request) => {
+            if (isSend(request)) throw new TypeError('Failed to fetch');
+            return undefined;
+        };
+        files.add([file('a.txt')]);
+        await settle();
+        fake.create('dev', { kind: 'file', name: 'a.txt', size: 5, mediaType: 'text/plain' });
+        await settle();
+        fake.create('dev', { kind: 'note', text: 'Another change of the feed' });
+        await settle();
+        expect(only()).toMatchObject({ phase: 'failed', retry: 'send' });
+        expect(fake.requests.filter((r) => r === 'POST /api/items')).toHaveLength(2);
+    });
+
+    it('holds files back while sends are paused, and goes on with them by itself', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const turns = async () => {
+            for (let i = 0; i < 40; i++) {
+                await vi.advanceTimersByTimeAsync(0);
+                await new Promise((resolve) => setImmediate(resolve));
+            }
+        };
+        try {
+            const clock = { now: 0 };
+            const { fake, api } = setup({ now: () => clock.now });
+            const store = new FeedStore({ api, now: () => clock.now });
+            const files = new FileSender({ api, feed: store, now: () => clock.now });
+            const uploads = hold(fake, isUpload);
+            files.add([file('a.txt'), file('b.txt'), file('c.txt')]);
+            await turns();
+            expect(uploads.held).toBe(1);
+
+            // A note meets the limit while the first file is uploading.
+            fake.limitNext('/api/items', 30);
+            await store.send({ kind: 'note', text: 'One too many' });
+            expect(store.state.sendsPausedUntil).toBe(30_000);
+            uploads.release();
+            await turns();
+            expect(files.state.sends).toMatchObject([
+                { name: 'a.txt', phase: 'waiting', uploaded: 5 },
+                { name: 'b.txt', phase: 'waiting', uploaded: 0 },
+                { name: 'c.txt', phase: 'waiting', uploaded: 0 },
+            ]);
+            expect(uploads.held).toBe(1);
+
+            clock.now = 30_000;
+            await vi.advanceTimersByTimeAsync(30_000);
+            for (let i = 0; i < 2; i++) {
+                await turns();
+                uploads.release();
+            }
+            await turns();
+            expect(files.state.sends).toEqual([]);
+            expect(fake.items('dev')).toMatchObject([{ name: 'c.txt' }, { name: 'b.txt' }, { name: 'a.txt' }]);
+            expect(fake.requests.filter((r) => r === 'POST /api/uploads')).toHaveLength(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('drops a file whose answer was lost once it turns up in the feed', async () => {
         const { fake, files } = await sender();
         fake.storeFile('dev', 'a.txt', 'hello');
