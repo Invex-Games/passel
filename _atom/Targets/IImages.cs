@@ -237,8 +237,8 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
 
     /// <summary>
     ///     Whether the registry has the tag. Only an answer that the registry doesn't have it counts as no; any other
-    ///     failure, a network error or a registry outage, is tried again and in the end fails the step, so that a tag
-    ///     is never pushed over one the registry couldn't be asked about.
+    ///     failure fails the step, a network error or a registry outage only after more tries, so that a tag is never
+    ///     pushed over one the registry couldn't be asked about.
     /// </summary>
     /// <remarks>
     ///     <c>docker manifest inspect</c> reads nothing over plain HTTP: it says "no such manifest" for every tag in a
