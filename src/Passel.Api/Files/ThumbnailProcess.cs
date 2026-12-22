@@ -10,7 +10,7 @@ namespace Passel.Api.Files;
 ///     Has a thumbnail made in a process of its own (<see cref="ThumbnailCommand" />), and ends it when it takes too long
 ///     or too much memory. A native decoder can't be stopped any other way, and a crash in it would be the API's.
 /// </summary>
-/// <remarks>It isn't a sandbox: the process runs as the API's user, and can read what the API can.</remarks>
+/// <remarks>It isn't a sandbox: the process runs as the API's user, and can read the files that the API can.</remarks>
 public sealed partial class ThumbnailProcess(IOptions<ThumbnailOptions> options, ILogger<ThumbnailProcess> logger)
 {
     /// <summary>More than a thumbnail's 4 MB of pixels can come to in WebP, by far.</summary>
@@ -105,7 +105,7 @@ public sealed partial class ThumbnailProcess(IOptions<ThumbnailOptions> options,
             RedirectStandardError = true,
         };
 
-        // Not the API's environment, which holds its secrets
+        // Not the API's environment, which holds its secrets. It can't look them up either (ProcessSecrets)
         start.Environment.Clear();
 
         // Windows, which only ever runs development, needs to know where it is itself
@@ -156,9 +156,9 @@ public sealed partial class ThumbnailProcess(IOptions<ThumbnailOptions> options,
         {
             process.Kill();
         }
-        // It has ended by itself, as it nearly always has
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
         {
+            // It has ended by itself, as it nearly always has
         }
     }
 

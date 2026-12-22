@@ -56,6 +56,7 @@ internal static class ThumbnailCommand
         }
         catch (Win32Exception)
         {
+            // It runs at the API's own priority
         }
 
         try
@@ -66,6 +67,7 @@ internal static class ThumbnailCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // The kernel then chooses for itself
         }
     }
 }
