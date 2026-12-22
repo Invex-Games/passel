@@ -129,6 +129,22 @@ describe('deleting items from the feed screen', () => {
         expect(document.activeElement).toBe(cards()[1]);
     });
 
+    it('tells a screen reader how each of several deletions goes, a repeated one too', async () => {
+        const { fake } = await render(['a note'], {}, (f) => f.store('dev', { kind: 'link', url: 'https://example.com/a', title: 'An article' }));
+        const told = () => [...document.querySelectorAll('[role=status][aria-atomic=false] p')].map((p) => p.textContent);
+        fake.intercept = (request) => (request.method === 'DELETE' ? new Response(null, { status: 403 }) : undefined);
+        await confirm('Delete note: a note');
+        const release = holdDeletes(fake);
+        await confirm('Delete link: An article');
+        expect(told()).toEqual(['', 'Deleting the link.']);
+        button('Try again: delete note: a note').click();
+        await settle();
+        expect(told()).toEqual(['Deleting the note.', 'Deleting the link.']);
+        release();
+        await settle();
+        expect(told()).toEqual(['The note is deleted.', 'The link is deleted.']);
+    });
+
     it('moves the focus to the last card after the last is deleted, and to the heading once none is left', async () => {
         await render(['first', 'second']);
         await confirm('Delete note: first');

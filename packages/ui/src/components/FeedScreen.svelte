@@ -112,10 +112,13 @@
     /** The item that the dialog asks about, or asked about last, with the button that opened it and its place in the feed. */
     let asked = $state.raw<{ readonly item: Item; readonly button: HTMLElement; readonly index: number } | null>(null);
     let asking = $state(false);
+    /** The items asked about whose deletion isn't settled, and the last one, for the screen reader. */
+    let watched = $state.raw<readonly Item[]>([]);
 
     function askToDelete(item: Item, button: HTMLElement): void {
         asked = { item, button, index: current.items.findIndex(({ id }) => id === item.id) };
         asking = true;
+        watched = [...watched.filter(({ id }) => id !== item.id && current.deletions.has(id)), item];
     }
 
     function deleteAsked(): void {
@@ -129,12 +132,10 @@
         else if (asked) focusCard(asked.index);
     }
 
-    const deletionStatus = $derived.by(() => {
-        if (!asked) return '';
-        const { id, kind } = asked.item;
+    function deletionStatus({ id, kind }: Item): string {
         if (current.deleted.has(id)) return `The ${kind} is deleted.`;
         return current.deletions.get(id)?.phase === 'deleting' ? `Deleting the ${kind}.` : '';
-    });
+    }
 
     /** A file that was deleted while it was being saved. Its card is gone, so the message about it shows here. */
     const lostSave = $derived([...saves.current].find(([id, save]) => save.phase === 'deleted' && current.deleted.has(id)));
@@ -272,7 +273,12 @@
         {/if}
 
         <h2 class="{focusRing} text-title-large mt-2 rounded-sm px-1 font-semibold" tabindex="-1" bind:this={heading}>Your feed</h2>
-        <p class="sr-only" role="status">{deletionStatus}</p>
+        <!-- Not atomic, so that only the item whose status changed is read out. -->
+        <div class="sr-only" role="status" aria-atomic="false">
+            {#each watched as item (item.id)}
+                <p>{deletionStatus(item)}</p>
+            {/each}
+        </div>
 
         {#if current.status === 'signed-out'}
             <div class="bg-error-container text-on-error-container rounded-xl p-5" role="alert">

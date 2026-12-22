@@ -446,6 +446,54 @@ describe('FeedStore', () => {
             expect(store.state.deletions.size).toBe(0);
         });
 
+        it('gives up a deletion under way when it stops, so a late 401 signs nobody out, and can delete it after a new start', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            const held = hold(fake, isDelete);
+            const inner = fake.intercept!;
+            fake.intercept = async (request, next) => (await inner(request, next)) ?? (isDelete(request) ? new Response(null, { status: 401 }) : undefined);
+            const deleting = store.delete(item.id);
+            await settle();
+            expect(held.held).toBe(1);
+
+            store.stop();
+            expect(store.state.deletions.size).toBe(0);
+            held.release();
+            await deleting;
+            expect(store.state.status).toBe('ready');
+            expect(texts()).toEqual(['unwanted', 'kept']);
+
+            fake.intercept = null;
+            store.start();
+            await settle();
+            await store.delete(item.id);
+            expect(texts()).toEqual(['kept']);
+            store.stop();
+        });
+
+        it('asks no more for a deletion that was waiting to be retried when it stops', async () => {
+            const { fake, api } = setup({});
+            const waits: (() => void)[] = [];
+            const slow = new ApiClient({
+                baseUrl: api.baseUrl,
+                fetch: fake.fetch,
+                random: () => 0,
+                timers: { setTimeout: (go) => waits.push(go), clearTimeout: () => {} },
+            });
+            const store = new FeedStore({ api: slow, random: () => 0 });
+            const item = fake.store('dev', note('unwanted'));
+            fake.intercept = (request) => (isDelete(request) ? new Response(null, { status: 503 }) : undefined);
+            const deleting = store.delete(item.id);
+            await settle();
+            expect(waits).toHaveLength(1);
+
+            store.stop();
+            await deleting;
+            waits[0]!();
+            await settle();
+            expect(deletes(fake.requests)).toHaveLength(1);
+            expect(store.state.deletions.size).toBe(0);
+        });
+
         it('leaves the item out of a first page that was read before it was deleted', async () => {
             const { fake, store, texts, item } = await twoNotes();
             const held = hold(fake, isFirstPage, 'after');

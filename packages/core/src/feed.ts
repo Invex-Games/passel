@@ -98,6 +98,8 @@ export class FeedStore {
     #resyncController: AbortController | null = null;
     #olderController: AbortController | null = null;
     #pauseTimer: unknown = undefined;
+    /** Abandons the deletions under way. */
+    #deletionsController = new AbortController();
 
     constructor(options: FeedStoreOptions) {
         this.#api = options.api;
@@ -135,10 +137,14 @@ export class FeedStore {
         this.#stream.start();
     }
 
-    /** Closes the stream and abandons every fetch in flight. The list stays as it is. */
+    /**
+     * Closes the stream, and abandons every fetch in flight and every deletion under way, which may still have reached
+     * the API: the `resync` after the next `start` tells. The list stays as it is.
+     */
     stop(): void {
         this.#stream.stop();
         this.#abandonFetches();
+        this.#abandonDeletions();
         this.#held = null;
     }
 
@@ -177,13 +183,15 @@ export class FeedStore {
      */
     async delete(id: string): Promise<void> {
         if (this.#state.deleted.has(id) || this.#state.deletions.get(id)?.phase === 'deleting') return;
+        const { signal } = this.#deletionsController;
         this.#setDeletion(id, { phase: 'deleting', message: null, retryAt: null });
         try {
-            await this.#api.deleteItem(id);
+            await this.#api.deleteItem(id, signal);
             this.#gone(id);
         } catch (error) {
-            // Announced meanwhile: whatever happened to the answer, the item is gone.
-            if (this.#state.deleted.has(id)) return;
+            // Announced meanwhile: whatever happened to the answer, the item is gone. Or abandoned: `stop` cleared its
+            // state, which may be a newer deletion's by now.
+            if (this.#state.deleted.has(id) || signal.aborted) return;
             const apiError = toApiError(error);
             if (apiError.isUnauthorized) {
                 this.#setDeletion(id, null);
@@ -299,6 +307,15 @@ export class FeedStore {
         this.#olderController?.abort();
         this.#olderController = null;
         if (this.#state.loadingOlder) this.#update({ loadingOlder: false });
+    }
+
+    /** An abandoned deletion can be asked for again. One that failed keeps its message. */
+    #abandonDeletions(): void {
+        this.#deletionsController.abort();
+        this.#deletionsController = new AbortController();
+        const { deletions } = this.#state;
+        const failed = new Map([...deletions].filter(([, { phase }]) => phase === 'failed'));
+        if (failed.size !== deletions.size) this.#update({ deletions: failed });
     }
 
     #signOut(): void {
