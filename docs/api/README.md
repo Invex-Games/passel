@@ -162,6 +162,18 @@ An item is a note, a link or a file. The `kind` property says which, and the oth
 | `size` | A file's size in bytes, at most 104,857,600 (100 MB). It may be 0 |
 | `mediaType` | A file's type, [told from its first bytes](#sending-a-file) |
 
+### The item limit
+
+A user keeps at most **10,000 items**: links, notes and files count together ([0020](../decisions/0020-item-limit.md)). At the limit, a send of any kind gets **409** with the `type` `https://passel.link/problems/too-many-items` ([fixture](fixtures/problems/too-many-items.json)) until the user deletes something. Nothing is ever deleted to make room.
+
+- **What counts** is what the user has now, so deleting one item makes room for one. An upload that waits to be sent isn't an item yet.
+- **A refused send wasn't stored.** It can be sent again once something is deleted, and that makes no copy. A refused file's upload still waits, so only the send is repeated.
+- **An upload is refused early.** `POST /api/uploads` gets the same 409 when the user is at the limit already, before the API reads the body. The send still decides, because other items can arrive while a file uploads.
+- **A file's upload is checked before the limit.** Sending an upload that was sent already gets the [400 with `uploadId`](#sending-a-file) at the limit too. So a client whose answer was lost still learns that the file arrived, even when that file took the last place.
+- **Sends at once** are counted one after the other, so exactly as many are stored as there is room for.
+- **What clients show** is the problem's `detail`, as it is, on its own or after words such as "Couldn't send: ". It gives the limit, and says to delete something.
+- **A user who has more than the limit,** as after it was lowered, keeps everything. Sends work again once the user has fewer items than the limit.
+
 ### Ids
 
 - **Ids are opaque strings** of 1 to 32 characters from `0-9`, `A-Z` and `a-z`. Clients compare them for equality only, and never parse them or sort by them.
@@ -194,6 +206,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
   | `https://passel.link/problems/full` | 403 | The [signup cap](#the-signup-cap): Passel has room for no more accounts |
   | `https://passel.link/problems/file-too-large` | 413 | The file is over [100 MB](#the-limits) |
   | `https://passel.link/problems/storage-full` | 409 | The user's files would add up to more than [1 GB](#the-limits). Deleting a file makes room |
+  | `https://passel.link/problems/too-many-items` | 409 | The user has [10,000 items](#the-item-limit) already. Deleting one makes room. For a send and for an upload |
   | `https://passel.link/problems/server-storage-full` | 507 | [The server's disk](#the-limits) is short of space. Nothing the user does helps |
 
 - **A validation problem** (400) has `errors`, keyed by the field's JSON name, or by the query parameter's name for `cursor` and `limit`. The messages are for people. A body that can't be read at all (malformed JSON, a missing or unknown `kind`) gets a 400 that may have no `errors`.
@@ -207,7 +220,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 403 | A sign-in that would create an account past the [signup cap](#the-signup-cap): show the "Passel is full" page |
 | 404 | A malformed id, a missing item, or another user's item. For a download, also an item that isn't a file. For a [thumbnail](#thumbnails), also a file that has none |
 | 408 | An upload that stopped arriving |
-| 409 | An upload that doesn't fit in the user's 1 GB: show the problem, and let the user delete something |
+| 409 | A send or an upload of a user who is at the [item limit](#the-item-limit), or an upload that doesn't fit in the user's 1 GB: show the problem, and let the user delete something |
 | 413 | A request body over 1 MB, or over 16 KB for an error report, an `/api/auth` request or a deletion. For an upload, over 100 MB |
 | 415 | A request body that isn't `application/json`. Never for an upload |
 | 416 | A download's range that starts past the end of the file |
@@ -223,7 +236,7 @@ Past a limit the API answers **429** with `Retry-After`, a whole number of secon
 
 | What | Limit | Counted |
 |-|-|-|
-| `POST /api/items` | 60 sends in any 60 seconds, per user ([0017](../decisions/0017-tokens-and-limits.md)) | Every send let through, one refused as invalid too. A send refused with 429 isn't counted, so room comes back as each send turns a minute old, and `Retry-After` says when the oldest does |
+| `POST /api/items` | 60 sends in any 60 seconds, per user ([0017](../decisions/0017-tokens-and-limits.md)) | Every send let through, one refused as invalid or at the [item limit](#the-item-limit) too. A send refused with 429 isn't counted, so room comes back as each send turns a minute old, and `Retry-After` says when the oldest does |
 | `POST /api/uploads` | 60 uploads in any 60 seconds, per user, apart from the sends ([0019](../decisions/0019-files.md)) | Every upload let through, one refused or given up too |
 | `GET /api/me/export/files` | One at a time, per user ([0019](../decisions/0019-files.md)) | The [export](#exporting-the-files) that is running, until its last byte or until it is broken off. `Retry-After` is how often to ask, not when it ends |
 | `GET /api/items/{id}/thumbnail` | 100 on their way at once, per user ([0019](../decisions/0019-files.md)) | The [thumbnails](#thumbnails) that are being made or wait for that. One that is made already is never refused. `Retry-After` is how often to ask |
@@ -296,8 +309,9 @@ A file takes two requests: an upload of its bytes, and a send that names the upl
 | A file is at most 100 MB (104,857,600 bytes) | **413**, `file-too-large` | The file's bytes |
 | A user's files add up to at most 1 GB (1,073,741,824 bytes) | **409**, `storage-full` | Every file, the uploads that wait to be sent, and the ones still arriving. Notes, links and [thumbnails](#thumbnails) don't count. Nothing is ever deleted to make room |
 | The server's disk keeps some space free | **507**, `server-storage-full` | For every user alike. Notes and links still work |
+| A user has at most 10,000 items | **409**, `too-many-items` | [Every item](#the-item-limit): links, notes and files together. The uploads that wait to be sent don't count |
 
-The first two are the owner's ([0017](../decisions/0017-tokens-and-limits.md)). All three hold while the bytes arrive, whatever `Content-Length` says, so an upload can be refused part-way through. The fixtures have [each](fixtures/problems/file-too-large.json) [of](fixtures/problems/storage-full.json) [them](fixtures/problems/server-storage-full.json).
+The first two are the owner's ([0017](../decisions/0017-tokens-and-limits.md)), and so is the last ([0020](../decisions/0020-item-limit.md)). The first three hold while the bytes arrive, whatever `Content-Length` says, so an upload can be refused part-way through. The last is checked before an upload's body is read, and again when the file is sent. The fixtures have all four: [`file-too-large`](fixtures/problems/file-too-large.json), [`storage-full`](fixtures/problems/storage-full.json), [`server-storage-full`](fixtures/problems/server-storage-full.json) and [`too-many-items`](fixtures/problems/too-many-items.json).
 
 ### Deleting a file
 
@@ -548,6 +562,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 |-|-|
 | Resumable uploads | An upload that goes on where it broke off, instead of starting again |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
-| Limits | A quota on the number of items, and caps on open event streams. The [rate limits](#rate-limits) and the [files' limits](#the-limits) are built |
+| Limits | Caps on open event streams. The [rate limits](#rate-limits), the [files' limits](#the-limits) and the [item limit](#the-item-limit) are built |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

@@ -167,6 +167,77 @@ describe('FileSender', () => {
         expect(fake.storedBytes('dev')).toBe(5);
     });
 
+    it('says so at the item limit, and starts the upload again once something is deleted', async () => {
+        const { fake, feed, files, only } = await sender({ maxItems: 1 });
+        const old = fake.create('dev', { kind: 'note', text: 'old' });
+        await settle();
+        files.add([file('new.txt')]);
+        await settle();
+        const refused = {
+            phase: 'failed',
+            message: 'You can keep at most 1 items in Passel. Delete something to make room for this one.',
+            retry: 'upload',
+        };
+        expect(only()).toMatchObject(refused);
+        // Still no room.
+        files.retry(only().id);
+        await settle();
+        expect(only()).toMatchObject(refused);
+
+        await feed.delete(old.id);
+        files.retry(only().id);
+        await settle();
+        expect(files.state.sends).toEqual([]);
+        expect(feed.state.items).toEqual([expect.objectContaining({ name: 'new.txt' })]);
+    });
+
+    it('repeats only the send when the item limit was reached after the upload', async () => {
+        const { fake, feed, files, only } = await sender({ maxItems: 1 });
+        const sends = hold(fake, isSend);
+        files.add([file('new.txt')]);
+        await settle();
+        const other = fake.create('dev', { kind: 'note', text: 'from another device' });
+        sends.release();
+        await settle();
+        expect(only()).toMatchObject({
+            phase: 'failed',
+            message:
+                'It’s uploaded, but Passel couldn’t send it: You can keep at most 1 items in Passel. Delete something to make room for this one.',
+            retry: 'send',
+        });
+
+        await feed.delete(other.id);
+        files.retry(only().id);
+        await settle();
+        sends.release();
+        await settle();
+        expect(files.state.sends).toEqual([]);
+        expect(feed.state.items).toEqual([expect.objectContaining({ name: 'new.txt' })]);
+        expect(fake.requests.filter((r) => r === 'POST /api/uploads')).toHaveLength(1);
+    });
+
+    it('takes the last file that fits as sent when its answer was lost', async () => {
+        const { fake, files, only } = await sender({ maxItems: 1 });
+        fake.intercept = async (request, next) => {
+            if (!isSend(request)) return undefined;
+            await next();
+            throw new TypeError('Failed to fetch');
+        };
+        // The file never reaches the feed, as when the event stream is down.
+        fake.emit = () => {};
+        files.add([file('last.txt')]);
+        await settle();
+        expect(only()).toMatchObject({ phase: 'failed', retry: 'send' });
+        expect(fake.items('dev')).toHaveLength(1);
+
+        // The API is at the limit now, but it says first that the upload was sent.
+        fake.intercept = null;
+        files.retry(only().id);
+        await settle();
+        expect(files.state.sends).toEqual([]);
+        expect(files.state.lastSent?.name).toBe('last.txt');
+    });
+
     it('explains storage that an upload which broke off may still take', async () => {
         const { fake, files, only } = await sender({ maxUserBytes: 6 });
         fake.intercept = (request) => {

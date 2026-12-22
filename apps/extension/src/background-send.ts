@@ -1,7 +1,7 @@
 // Sends from the background service worker (the context menu and the keyboard command), and shows how it went on
 // the toolbar button. The browser calls are passed in, so that its tests run in Node.
 
-import { ApiError, sendLimitMessage, type ApiClient } from '@passel/core';
+import { ApiError, sendLimitMessage, tooManyItemsProblemType, type ApiClient } from '@passel/core';
 import type { SendTarget } from './send-targets.ts';
 
 /**
@@ -34,12 +34,13 @@ export function failureMessage(error: unknown): string {
 }
 
 /**
- * Whether a failure is worth reporting: anything that isn't an `ApiError`, and a refusal other than a sign-in or a
- * rate limit, since the extension checks what it sends first. No response or a server fault is the network's or
- * the API's to report, not the extension's.
+ * Whether a failure is worth reporting: anything that isn't an `ApiError`, and a refusal other than a sign-in, a
+ * rate limit or the limit on how many items a user may keep, since the extension checks what it sends first. No
+ * response or a server fault is the network's or the API's to report, not the extension's.
  */
 export function isReportable(error: unknown): boolean {
     if (!(error instanceof ApiError)) return true;
+    if (error.problem?.type === tooManyItemsProblemType) return false;
     return error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 429;
 }
 

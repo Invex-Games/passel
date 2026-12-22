@@ -33,6 +33,8 @@ export interface FakePasselOptions {
     readonly maxFileBytes?: number;
     /** What a user's files and waiting uploads may add up to, in bytes; the API's 1 GB by default. Past it is a 409. */
     readonly maxUserBytes?: number;
+    /** How many items a user may keep; the API's 10,000 by default. At the limit a send and an upload get 409. */
+    readonly maxItems?: number;
     /** Google sign-ins taken a minute before a 429, as the API's 10 per address; 0 (the default) takes every one. */
     readonly signInsPerMinute?: number;
     /** Refreshes taken a minute before a 429, as the API's 30 per address; 0 (the default) takes every one. */
@@ -144,6 +146,11 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
         status,
         headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json', ...headers },
     });
+}
+
+/** One of Passel's own problems, with the type clients know it by. */
+function refused(status: number, type: string, title: string, detail: string): Response {
+    return json(status, { type: `https://passel.link/problems/${type}`, title, status, detail });
 }
 
 /** The API's 429, as docs/api/fixtures/problems/too-many-requests.json has it. */
@@ -808,11 +815,23 @@ export class FakePassel {
         for (const [id, upload] of this.#uploads) if (this.#now() - upload.at >= uploadLifetimeMs) this.#uploads.delete(id);
     }
 
-    /** As the API, but only once the whole body is here: 413, 409, then 507, each with the type clients know it by. */
+    /** The 409 of a user who has as many items as they may keep, or `null` while there is room. */
+    #tooManyItems(user: UserRecord): Response | null {
+        const limit = this.#options.maxItems ?? 10_000;
+        if (user.items.length < limit) return null;
+        return refused(
+            409,
+            'too-many-items',
+            'You have reached the item limit',
+            `You can keep at most ${limit.toLocaleString('en-US')} items in Passel. Delete something to make room for this one.`,
+        );
+    }
+
+    /** As the API, but only once the whole body is here: 409 at the item limit, 413, 409 for the storage, then 507. */
     async #upload(user: UserRecord, request: Request): Promise<Response> {
         const content = new Uint8Array(await request.arrayBuffer());
-        const refused = (status: number, type: string, title: string, detail: string) =>
-            json(status, { type: `https://passel.link/problems/${type}`, title, status, detail });
+        const tooMany = this.#tooManyItems(user);
+        if (tooMany) return tooMany;
         if (content.length > (this.#options.maxFileBytes ?? 100 * 1024 * 1024))
             return refused(413, 'file-too-large', 'The file is too large', 'A file can be at most 100 MB.');
         if (this.storedBytes(user.name) + content.length > (this.#options.maxUserBytes ?? 1024 * 1024 * 1024))
@@ -890,6 +909,7 @@ export class FakePassel {
 
         let item: Item;
         let content: Uint8Array<ArrayBuffer> | undefined;
+        let sentUpload: string | undefined;
         if (body.kind === 'note') {
             const text = body.text;
             if (typeof text !== 'string' || text.length < 1 || text.length > 65536 || isWhitespaceOnly(text))
@@ -916,7 +936,7 @@ export class FakePassel {
             const upload = this.#uploads.get(uploadId as string);
             // Sent already, older than an hour, another user's, or none at all: one answer for them all.
             if (upload?.user !== user.name) return invalid('uploadId', 'There is no such upload waiting to be sent.');
-            this.#uploads.delete(uploadId as string);
+            sentUpload = uploadId as string;
             content = upload.content;
             item = {
                 kind: 'file',
@@ -929,6 +949,11 @@ export class FakePassel {
         } else {
             return problem(400, 'The request body could not be read.');
         }
+
+        // As the API, only now: an upload that was sent already is refused as that, and one refused here still waits.
+        const tooMany = this.#tooManyItems(user);
+        if (tooMany) return tooMany;
+        if (sentUpload !== undefined) this.#uploads.delete(sentUpload);
 
         user.items.unshift({ seq: ++this.#seq, item, ...(content && { content }) });
         this.emit(user.name, 'item-created', item);

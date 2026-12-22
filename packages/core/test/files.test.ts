@@ -3,6 +3,7 @@ import fileFixture from '../../../docs/api/fixtures/items/file.json' with { type
 import fileTooLarge from '../../../docs/api/fixtures/problems/file-too-large.json' with { type: 'json' };
 import serverStorageFull from '../../../docs/api/fixtures/problems/server-storage-full.json' with { type: 'json' };
 import storageFull from '../../../docs/api/fixtures/problems/storage-full.json' with { type: 'json' };
+import tooManyItems from '../../../docs/api/fixtures/problems/too-many-items.json' with { type: 'json' };
 import sendFixture from '../../../docs/api/fixtures/send/file.json' with { type: 'json' };
 import uploadFixture from '../../../docs/api/fixtures/uploads/upload.json' with { type: 'json' };
 import {
@@ -11,6 +12,7 @@ import {
     fileTooLargeProblemType,
     serverStorageFullProblemType,
     storageFullProblemType,
+    tooManyItemsProblemType,
 } from '../src/api.ts';
 import { formatSize, maxFileSize, saveFile, uploadName, type Downloader } from '../src/files.ts';
 import { parseItem, parseUpload } from '../src/types.ts';
@@ -34,10 +36,11 @@ describe('the file fixtures', () => {
         expect(parseItem({ ...fileFixture, size: 0 })).toMatchObject({ size: 0 });
     });
 
-    it('knows the three refusals by the types the API gives them', () => {
+    it('knows the four refusals by the types the API gives them', () => {
         expect(fileTooLarge).toMatchObject({ type: fileTooLargeProblemType, status: 413 });
         expect(storageFull).toMatchObject({ type: storageFullProblemType, status: 409 });
         expect(serverStorageFull).toMatchObject({ type: serverStorageFullProblemType, status: 507 });
+        expect(tooManyItems).toMatchObject({ type: tooManyItemsProblemType, status: 409 });
     });
 });
 
@@ -111,6 +114,24 @@ describe('uploading, sending and downloading', () => {
         expect(await upload(6)).toMatchObject({ status: 409, problem: { type: storageFullProblemType } });
         fake.diskFull = true;
         expect(await upload(5)).toMatchObject({ status: 507, problem: { type: serverStorageFullProblemType } });
+    });
+
+    it('has the refusal of the contract from the fake API at the item limit, for an upload and for a send of any kind', async () => {
+        const { traceId: _, ...expected } = tooManyItems;
+        const { fake, api } = setup();
+        const { id } = await api.uploadFile(new File(['x'], 'x.txt'));
+        for (let i = 0; i < 10_000; i++) fake.store('dev', { kind: 'note', text: 'x' });
+        const refused = { status: 409, problem: expect.objectContaining(expected), outcomeUnknown: false };
+        await expect(api.uploadFile(new File(['x'], 'x.txt'))).rejects.toMatchObject(refused);
+        await expect(api.sendItem({ kind: 'note', text: 'x' })).rejects.toMatchObject(refused);
+        await expect(api.sendItem({ kind: 'link', url: 'https://example.com/' })).rejects.toMatchObject(refused);
+        await expect(api.sendItem({ kind: 'file', uploadId: id, name: 'x.txt' })).rejects.toMatchObject(refused);
+
+        // The upload still waits, and is sent once there is room.
+        fake.remove('dev', fake.items('dev')[0]!.id);
+        await expect(api.sendItem({ kind: 'file', uploadId: id, name: 'x.txt' })).resolves.toMatchObject({ name: 'x.txt' });
+        const again = await api.sendItem({ kind: 'file', uploadId: id, name: 'x.txt' }).catch((e: unknown) => e as ApiError);
+        expect(again).toMatchObject({ status: 400, problem: { errors: { uploadId: [expect.any(String)] } } });
     });
 
     it('says that a download broke off, or that it was cancelled', async () => {

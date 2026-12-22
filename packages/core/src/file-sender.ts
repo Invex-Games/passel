@@ -5,6 +5,7 @@ import {
     serverStorageFullProblemType,
     storageFullProblemType,
     toApiError,
+    tooManyItemsProblemType,
     type ApiClient,
 } from './api.ts';
 import type { FeedStore } from './feed.ts';
@@ -386,6 +387,8 @@ function uploadFailure(error: ApiError, brokeOff: boolean): Failure {
             : 'Your files fill your 1 GB of storage, so this one doesn’t fit. Delete files you don’t need, then try again.';
         return { message, retry: 'upload' };
     }
+    // The API's own words, which have the limit in them.
+    if (type === tooManyItemsProblemType) return { message: error.message, retry: 'upload' };
     if (type === serverStorageFullProblemType)
         return { message: 'Passel’s server is short of space. Notes and links still work. Try this file again later.', retry: 'upload' };
     if (error.retryAfterMs !== null) return { message: sendLimitMessage(error.retryAfterMs), retry: 'upload' };

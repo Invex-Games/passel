@@ -28,6 +28,9 @@ export const fileTooLargeProblemType = 'https://passel.link/problems/file-too-la
 /** The problem `type` of an upload's 409: the user's files would add up to more than 1 GB. */
 export const storageFullProblemType = 'https://passel.link/problems/storage-full';
 
+/** The problem `type` of a send's or an upload's 409: the user has as many items as they may keep. Deleting one makes room. */
+export const tooManyItemsProblemType = 'https://passel.link/problems/too-many-items';
+
 /** The problem `type` of an upload's 507: the server's disk is short of space, which nothing the user does helps. */
 export const serverStorageFullProblemType = 'https://passel.link/problems/server-storage-full';
 

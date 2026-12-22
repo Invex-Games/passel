@@ -43,9 +43,9 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
     /// <summary>Marten's table for <see cref="Items.ItemDocument" />, whose alias is <c>item</c>.</summary>
     private const string ItemTableName = "mt_doc_item";
 
-    private const string ItemTable = $"{PasselStore.SchemaName}.{ItemTableName}";
+    internal const string ItemTable = $"{PasselStore.SchemaName}.{ItemTableName}";
 
-    private const string UserTable = $"{PasselStore.SchemaName}.{Installations.UserTableName}";
+    internal const string UserTable = $"{PasselStore.SchemaName}.{Installations.UserTableName}";
 
     private readonly long _quota = options.Value.MaxUserBytes;
 
@@ -144,19 +144,13 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
     ///     send nor the sweep takes it.
     /// </summary>
     /// <remarks>
-    ///     The user's row first, as deleting the account takes it: otherwise the deletion's cascade could wait on the
-    ///     upload while the item's insert here waits on the user's row, a deadlock.
+    ///     The transaction must have locked the user's row already (<see cref="Items.ItemLimit.Lock" />), as deleting the
+    ///     account does first: otherwise the deletion's cascade could wait on the upload while the item's insert here
+    ///     waits on the user's row, a deadlock.
     /// </remarks>
     public static async Task<StoredFile?> LockUnsent(Guid id, Guid userId, NpgsqlTransaction transaction,
         CancellationToken cancellationToken)
     {
-        await using (var user = new NpgsqlCommand($"select from {UserTable} where id = $1 for key share",
-                         transaction.Connection, transaction))
-        {
-            Installations.AddParameters(user.Parameters, userId);
-            await user.ExecuteNonQueryAsync(cancellationToken);
-        }
-
         await using var command = new NpgsqlCommand(
             $"select size, media_type from {Table} where id = $1 and user_id = $2 and item_id is null for update",
             transaction.Connection, transaction);
