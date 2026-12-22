@@ -11,6 +11,8 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Npgsql.OpenTelemetry" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
     <PackageReference Include="Sqids" />
     <PackageReference Include="System.IO.Hashing" />
   </ItemGroup>

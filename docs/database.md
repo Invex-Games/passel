@@ -56,7 +56,7 @@ Everything stored for a user has a foreign key from its `user_id` to the user's 
 
 A new table of something per user declares the same foreign key, and then goes with the account with no other change. Something stored outside PostgreSQL, such as the files' bytes, can't, and is deleted after the account's transaction commits (`AccountDeletion` in the API).
 
-**Files after a rollback.** A release from before files doesn't know them: its feed leaves file items out, and nothing can be uploaded or downloaded. Deleting an item or an account still deletes the files' records, through the foreign keys above, but not their bytes. The next release that knows files deletes those, since its sweep deletes bytes that have no record ([0019](decisions/0019-files.md)).
+**Files after a rollback.** A release from before files doesn't know them: its feed leaves file items out, and nothing can be uploaded or downloaded. Deleting an item or an account still deletes the files' records, through the foreign keys above, but not their bytes. The next release that knows files deletes those, since its sweep deletes bytes that have no record ([0019](decisions/0019-files.md)). A release that knows files but not their thumbnails deletes every thumbnail within about an hour and a quarter, since they are where it looks for uploads that broke off. The next release that knows them makes them again.
 
 ## Rollback
 

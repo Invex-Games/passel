@@ -16,7 +16,9 @@ namespace Passel.Api.Files;
 /// <summary>The <c>Upload</c> schema of the contract: a finished upload, to be named by a send.</summary>
 public sealed record UploadResponse(string Id, long Size, string MediaType);
 
-/// <summary>Uploading a file's bytes, and downloading a sent file's, or all of them at once (decision 0019).</summary>
+/// <summary>
+///     Uploading a file's bytes, and downloading a sent file's, its thumbnail, or all of the files at once (decision 0019).
+/// </summary>
 public static partial class FileEndpoints
 {
     /// <summary>
@@ -33,6 +35,7 @@ public static partial class FileEndpoints
             .WithMetadata(new DisableRequestSizeLimitAttribute());
 
         app.MapGet("/api/items/{id}/file", Download).WithName("downloadFile").WithTags("Files");
+        app.MapGet("/api/items/{id}/thumbnail", Thumbnail).WithName("getThumbnail").WithTags("Files");
 
         // The export's second half, after the items in MeEndpoints
         app.MapGet("/api/me/export/files", Export).WithName("exportFiles").WithTags("Me");
@@ -100,6 +103,33 @@ public static partial class FileEndpoints
         // never change, so its id is a strong tag, which lets a download that broke off go on where it stopped
         return TypedResults.Stream(content, item.MediaType, item.Name, item.CreatedAt,
             new EntityTagHeaderValue($"\"{id}\""), enableRangeProcessing: true);
+    }
+
+    /// <summary>A small picture of a sent image, for its owner only, or 404 when there is none.</summary>
+    private static async Task<IResult> Thumbnail(
+        string id,
+        HttpContext context,
+        IQuerySession session,
+        Thumbnails thumbnails,
+        PublicIds ids,
+        CancellationToken cancellationToken)
+    {
+        if (await ItemEndpoints.FindOwnItem(id, context, session, ids, cancellationToken) is not
+                { FileId: { } fileId, MediaType: var mediaType } || !Thumbnails.MayHave(mediaType))
+            return ItemEndpoints.NotFound();
+
+        var (image, busy) = await thumbnails.Get(context.User.UserId(), fileId, cancellationToken);
+
+        if (busy)
+            return TooManyRequests.Problem(context, Thumbnails.RetryAfter,
+                "Too many thumbnails are being made for you already. Try again after Retry-After seconds.");
+
+        if (image is null)
+            return ItemEndpoints.NotFound();
+
+        SetDownloadHeaders(context.Response.Headers);
+
+        return TypedResults.Bytes(image, Thumbnails.MediaType);
     }
 
     /// <summary>

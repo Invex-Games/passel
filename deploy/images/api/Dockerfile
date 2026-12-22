@@ -12,11 +12,12 @@ ARG REVISION=unknown
 
 WORKDIR /src
 
-# Restore on its own layer, so a change to the code alone reuses the packages
+# Restore on its own layer, so a change to the code alone reuses the packages. For the image's own platform only: a
+# portable publish would carry SkiaSharp's native library for every other one
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY src/Passel.Api/Passel.Api.csproj src/Passel.Api/
 COPY src/Passel.ServiceDefaults/Passel.ServiceDefaults.csproj src/Passel.ServiceDefaults/
-RUN dotnet restore src/Passel.Api/Passel.Api.csproj
+RUN dotnet restore src/Passel.Api/Passel.Api.csproj --use-current-runtime
 
 COPY src/Passel.Api/ src/Passel.Api/
 COPY src/Passel.ServiceDefaults/ src/Passel.ServiceDefaults/
@@ -25,6 +26,8 @@ COPY src/Passel.ServiceDefaults/ src/Passel.ServiceDefaults/
 RUN dotnet publish src/Passel.Api/Passel.Api.csproj \
         --configuration Release \
         --no-restore \
+        --use-current-runtime \
+        --self-contained false \
         --output /app \
         -p:UseAppHost=false \
         -p:Version="$VERSION" \

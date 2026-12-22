@@ -4,7 +4,8 @@ namespace Passel.Api.Files;
 
 /// <summary>
 ///     Deletes what nothing else will: the uploads that were never sent, and bytes with no row, which a crash, a failed
-///     delete, or a release from before files that deleted an item or an account leaves behind (decision 0019).
+///     delete, or a release from before files that deleted an item or an account leaves behind (decision 0019). A file's
+///     thumbnail goes with it, and one without its file goes too.
 /// </summary>
 /// <remarks>
 ///     It never touches an upload in progress. That one's bytes are in the temporary directory and written to at least
@@ -21,6 +22,12 @@ public sealed partial class FileSweeper(
 {
     /// <summary>How long bytes without a row are left alone.</summary>
     internal static readonly TimeSpan OrphanAge = TimeSpan.FromHours(1);
+
+    /// <summary>
+    ///     How long a file that no thumbnail could be made of is left at that. Another release may manage it, or a server
+    ///     that isn't as busy.
+    /// </summary>
+    internal static readonly TimeSpan NoThumbnailLifetime = TimeSpan.FromDays(1);
 
     /// <summary>How many files are looked up at once.</summary>
     private const int BatchSize = 500;
@@ -69,6 +76,10 @@ public sealed partial class FileSweeper(
                 left += storage.Delete(id) ? 0 : 1;
             }
         }
+
+        // Nothing is lost if one isn't deleted now
+        foreach (var id in storage.WithoutThumbnailBefore(now - NoThumbnailLifetime))
+            storage.DeleteTemp(id);
 
         if (unsent.Count + orphans > 0)
             LogSwept(unsent.Count, orphans);
