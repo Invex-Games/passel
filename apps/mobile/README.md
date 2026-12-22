@@ -1,6 +1,6 @@
 # Passel for Android
 
-The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link or a note, which text shared from another app opens, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
+The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link, a note or a file, which text or files shared from another app open, saving and opening the files that arrive, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
 
 ## Build and test
 
@@ -45,6 +45,15 @@ flutter run
 
 `--devices 3` gives the development user three made-up devices of other clients, so the device list has something to show and sign out. The stub reads `Dev <user> <device>` as the API does, takes the debug build's push token, and logs the devices a send would push to, without sending anything to FCM.
 
+It takes files too, in memory, and these options make it refuse or slow them:
+
+| Option | What it does |
+|-|-|
+| `--storage <MB>` | Each user's room for files, 1024 by default, lowered to meet a full one |
+| `--refuse-uploads <refusal>` | Answers every upload with `file-too-large`, `storage-full`, `server-storage-full` or `too-many-requests`, before reading it |
+| `--upload-rate <KB/s>`, `--download-rate <KB/s>` | Slows an upload or a download down, to see its progress and cancel it |
+| `--lose-sends <n>` | Stores that many sends of a file, then cuts the connection instead of answering |
+
 ## Signing in
 
 The app signs in with Google and then talks to Passel with Passel's own tokens, as [the contract](../../docs/api/README.md#google-sign-in) says. `lib/auth/` holds it.
@@ -61,7 +70,7 @@ The app signs in with Google and then talks to Passel with Passel's own tokens, 
   - **A sign-in refused with 429** shows the sign-in page again with the wait.
   - **The event stream** waits at least `Retry-After` before its next attempt, even past the reconnect's 60-second cap, with the jitter on top. The first page a `resync` fetches is fetched again no sooner than `Retry-After` either.
 - **The event stream** ends when its access token expires. That is a normal close: the feed reconnects after the `retry:` delay, and the next attempt refreshes first, or, when the server refuses the token sooner than the app expected, after the 401. `test/feed_reconnect_test.dart` runs the feed, the sign-in and the API client together over a fake server to show it.
-- **Signing out**, from the feed's menu, forgets the tokens here at once, then signs the installation out at the API and forgets the Google account chosen, best effort. The feed, and its stream, which the server doesn't close on sign-out, belong to one session and start again with the next.
+- **Signing out**, from the feed's menu, forgets the tokens here at once, then signs the installation out at the API and forgets the Google account chosen, best effort. The feed and its stream belong to one session and start again with the next: the app closes the stream itself, and the server ends it too once the sign-out reaches it.
 
 ## Deleting the account
 
@@ -84,7 +93,7 @@ New items reach the phone through FCM, as data-only pushes with no content ([001
 - **Without them** push is off: the app never starts Firebase and sends no token, and everything else works. A build whose Firebase can't start, or that FCM gives no token, such as a phone without Google Play services, runs the same way.
 - **At each session's start** the app describes its device (`PUT /api/devices/current`, with the name the user gave the phone in Android's settings, or its maker and model) and keeps the device id it is given, in secure storage beside the session. Then it sends FCM's token (`PUT /api/devices/current/push`), on every start of the app, and again each time FCM rotates it, one upload at a time and always the newest token. A 403 means the session has no device, as under `Dev <user>` with no device, so nothing more is sent. Other failures, FCM's own included, are tried again with backoff from 30 seconds to 30 minutes, and at once when the app comes back to the foreground. `PushRegistration` in `lib/push/push_registration.dart` holds the rules.
 - **At the session's end**, however it ends (signing out here, from another device, a refused refresh, or deleting the account), the stored device id is forgotten at once, and FCM's token is deleted on the phone, so the next session gets a new one. The API deletes its copy when it signs the installation out. An app that starts signed out forgets the same way a device an earlier run left, such as one whose session couldn't be stored, which the API was never told to sign out.
-- **A push in the background**, or with the app not running, goes to `lib/push/background.dart`, in an isolate of its own. A push whose `deviceId` isn't the stored one, meant for an earlier sign-in, is dropped. Otherwise it shows a notification that names only the kind ("New note"), in the "New items" channel, one per item, and opening it opens the feed, closing anything open over it. It doesn't fetch the item, as 0018 has the app do: only the main isolate holds the access token, and a refresh from the background isolate would rotate the refresh token under it, which the API takes for a stolen token and signs the installation out.
+- **A push in the background**, or with the app not running, goes to `lib/push/background.dart`, in an isolate of its own. A push whose `deviceId` isn't the stored one, meant for an earlier sign-in, is dropped. Otherwise it shows a notification that names only the kind ("New note", "New file"), in the "New items" channel, one per item, and opening it opens the feed, closing anything open over it. It doesn't fetch the item, as 0018 has the app do: only the main isolate holds the access token, and a refresh from the background isolate would rotate the refresh token under it, which the API takes for a stolen token and signs the installation out.
 - **A push in the foreground** shows nothing: the feed's live stream brings the item. If the stream is waiting to reconnect, it reconnects at once, unless it is waiting out a 429's `Retry-After`.
 - **The notification permission** (Android 13 and later) is never asked for at launch. Once pushes reach the phone and notifications are off, the feed shows a card, "Know when something arrives", whose Turn on asks for it; Not now hides the card for good. The device list says whether notifications are on, with a Turn on of its own; once Android has stopped asking, it points to Android's settings.
 - **The device list**, from the feed's menu, lists every device signed in to the account, most recently seen first: its name, or its kind until it has one, and when it was last seen, which lags real use by up to 15 minutes, so anything newer is "Active now". This device is marked. Any other can be signed out, after a confirmation, with `DELETE /api/devices/{id}`, where a 404, a device already gone, counts as done. This device signs out from the feed's menu.
@@ -97,15 +106,50 @@ The send sheet sends a **link** when its text, trimmed, is one absolute `http` o
 
 A send the API refuses with 429, past its 60 sends a minute, wasn't stored. The sheet keeps the text, and a shared link's title, and says how long to wait; the user sends it again, since nothing is sent on its own. A send held back by a refresh refused with 429 says so the same way.
 
-Passel is in Android's share sheet for plain text (`ACTION_SEND` of `text/plain`), so sharing a page from Chrome, or text from any app, opens the send sheet with the text in it, for the user to send. Files aren't offered, because the API has no file kind yet.
+A **file** is picked with the sheet's File button, or shared from another app: [Files](#files) covers how it is sent.
 
-- **The platform side:** `MainActivity` keeps the shared text and its subject until Dart takes them, over the `link.passel.app/share` channel, so a share that starts the app waits for the feed. The activity is `singleTask`, so a share while the app runs goes to the running activity, through `onNewIntent`, rather than starting a second copy in the sharing app's task, and the activity tells Dart there is one to take. Back after sending returns to the app that shared.
+Passel is in Android's share sheet for everything (`ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type), so sharing a page from Chrome, a photo or several files opens the send sheet with it, for the user to send. When an app sends both files and text, such as a caption, the files are what is shared, and the text is left out.
+
+- **The platform side:** `MainActivity` keeps the shared files, or the shared text and its subject, until Dart takes them, over the `link.passel.app/share` channel, so a share that starts the app waits for the feed. The activity is `singleTask`, so a share while the app runs goes to the running activity, through `onNewIntent`, rather than starting a second copy in the sharing app's task, and the activity tells Dart there is one to take. Back after sending returns to the app that shared.
 - **The title:** an app may send a subject with the text, as Chrome sends a page's title. When the text is a link, the subject is its title, by the extension's rule for a tab's title (`linkTitle` in `lib/api/outgoing.dart`): null characters dropped, whitespace around it removed as the API counts whitespace, cut to 256 characters without splitting a surrogate pair, and none when nothing is left or it is only the URL again. The sheet shows the title as it will be sent, and only while the text is still the link that was shared: edited into another URL or a note, it has none. A note ignores the subject.
-- **Read once:** an activity restored from saved state, or opened again from recents, doesn't share its text a second time.
+- **Read once:** an activity restored from saved state, or opened again from recents, doesn't share what it held a second time.
 - **The newest share wins:** a share while the sheet is open replaces it, as if the sheet had been dismissed.
 - **Signed out:** a share waits, through signing in, and opens the sheet once the feed is on screen. The sign-in page says there is one. `ShareInbox` in `lib/share/share_intents.dart` holds it for as long as the app runs.
 
-Try it without another app: `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com --es android.intent.extra.SUBJECT Example -n link.passel.app/.MainActivity`.
+Try it without another app: `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com --es android.intent.extra.SUBJECT Example -n link.passel.app/.MainActivity`. Share a file from Android's Files app or from Photos instead: `am` can't lend Passel a file.
+
+## Files
+
+Files are sent, saved and opened as [the contract](../../docs/api/README.md#files) and [0019](../../docs/decisions/0019-files.md) say. `lib/files/` holds the rules, and `PhoneFiles.kt` Android's side of them.
+
+### Sending a file
+
+- **No storage permission, and no copy.** Android's own picker (`ACTION_OPEN_DOCUMENT`) or the sharing app lends Passel each file as a `content://` address, read 256 KB at a time while it is uploaded. A share of anything else, such as a `file://` path or one of Passel's own files, is refused, since another app could use it to have Passel send what only Passel can read.
+- **Too large:** the API takes 100 MB, counted in binary (104,857,600 bytes). The sheet marks a file over that and leaves it out before anything is uploaded. When the app it came from doesn't say how large it is, or says it wrong, the app finds out as it reads, and stops. Android's picker counts in decimal, so the largest file shows there as 105 MB.
+- **The name** is the one the other app gives, made to fit the API's rules: the last part of a path, `_` for the characters the API refuses, and at most 255 characters, cut before the extension. `lib/files/file_names.dart` holds this and the rule for saved names.
+- **One after another:** the files on their way are listed above the feed, each with its progress and a Cancel, which works until its bytes are up. The rest wait their turn.
+- **Its own HTTP request.** `lib/api/upload_request.dart` writes the upload to a socket itself. The API refuses most uploads from their length alone, before reading them, and `dart:io`'s `HttpClient` loses such an answer: it goes on sending until the server closes the connection, and reports only that. The upload stops as soon as an answer is there, or when nothing has moved for 2 minutes, as long as the API waits.
+- **A failed upload** stays in the list with the reason, and Start again uploads it from the beginning, since the API keeps nothing of it. Nothing is sent again on its own. A full 1 GB, a server with no room, a file too large and a rate limit each say so in their own words. A failure that isn't the file's own, such as a lost connection or a rate limit, fails the ones waiting behind it too.
+- **When the upload arrived but the send failed**, Try again sends only the item, while the API keeps the upload, an hour. A send with no answer, or a server fault, may have arrived. The API sends an upload only once, and refuses it afterwards with a 400 for `uploadId`, so for 55 minutes after the upload that answer means the file is there, and it counts as sent. Later it could also mean that the upload expired, so the app says it can't tell, and uploads again only when the user, having looked in the feed, asks for it. If the item turns up in the feed first, it counts as sent at once.
+
+### Leaving the app
+
+Android cuts an app with nothing running in the foreground off from the network soon after it leaves the screen. On the emulator with Android 16, the API saw an upload's connection close about 9 seconds after Home, and the app lost it about 5 seconds after the screen locked. So a large file doesn't survive either, and Passel doesn't pretend that it does: the file fails, says why, and offers to start again. A download is the same. Until then:
+
+- The screen stays on by itself while a file is on its way, which needs no permission.
+- Back leaves the app, as Home does, instead of closing it, so a file that is nearly there can finish.
+
+Going on in the background would take a foreground service or a user-initiated data transfer job, each with new permissions, which is the owner's decision.
+
+### Saving and opening
+
+- **Save** asks where with Android's own dialog (`ACTION_CREATE_DOCUMENT`), starting from the file's name, with `_` for the characters Android's file systems refuse, and at most 240 bytes long. The file is written as it arrives. One that doesn't arrive whole is deleted, also at the next start when the app was closed in between. A file the user chose to replace is left alone until the first bytes arrive; from then on it is overwritten, and deleted if the rest doesn't arrive.
+- **Open** fetches the file into the app's cache and hands it to another app as a `content://` address that it may only read (`FileProvider`). When Android knows no type for the file, it always shows its chooser, because Google Play services claims every such file as a wallet pass and then does nothing with it.
+- **The copy goes** when another file is opened, when the session ends and when the app starts again, so opening the same file twice in a row fetches it once.
+
+### What is never kept or told
+
+No file name, address or content goes into a log, an error report or a notification: `PhoneFiles.kt` answers a failure with a code alone, since an exception's own text may hold a name. Android's own apps do log the names of files shared or saved through them. Sending leaves no copy in the app, and signing out gives up what is on its way and deletes the copy that was opened.
 
 ## Error reports
 
@@ -124,10 +168,12 @@ A release build reports the app's unhandled errors to `POST /api/client-errors` 
 | `lib/auth/` | Google sign-in, Passel's tokens and refreshing them, and their secure storage |
 | `lib/errors/` | The error reporter and its hooks |
 | `lib/feed/` | The feed's state: resync, live events, paging, and late responses |
+| `lib/files/` | The files on their way, those being saved or opened, their names, and the channel to `PhoneFiles.kt` |
 | `lib/push/` | Registering for push, the background handler, the notifications and what push keeps in secure storage |
-| `lib/share/` | The text other apps share, from `MainActivity` |
+| `lib/share/` | The text or files other apps share, from `MainActivity` |
 | `lib/theme/` | The theme from the tokens (`passel_tokens.g.dart` is generated: don't edit it), and spring motion |
-| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards, the send sheet, the notification prompt and the device list |
-| `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM and the notifications, driven step by step by the tests |
+| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards, the files on their way, the send sheet, the notification prompt and the device list |
+| `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM, the notifications and the phone's files, driven step by step by the tests |
+| `tool/` | The [stub API](#run-it) |
 | `assets/fonts/` | Roboto Flex, under the SIL Open Font License |
 | `docs/screenshots/` | The feed in the brand palette and in the wallpaper's colours, light and dark |
