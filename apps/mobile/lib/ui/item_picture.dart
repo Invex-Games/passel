@@ -12,9 +12,10 @@ import '../providers.dart';
 import '../theme/motion.dart';
 import '../theme/passel_tokens.g.dart';
 
-/// The picture of the image file [id], on its card: always 4:3, across the width it is given, and
-/// cropped from the centre. Until it arrives, and for good when there is none, the image icon stands
-/// on a tonal surface in its place, so the card never changes size.
+/// The picture of the image file [id], on its card: 4:3 across the width it is given, but no taller
+/// than half of the app's window, and cropped from the centre. Until it arrives, and for good when
+/// there is none, the image icon stands on a tonal surface in its place, so the card doesn't change
+/// size with it.
 ///
 /// It asks for the picture only while this is on the screen itself. Its pixels are held here alone
 /// and go with the card, never in Flutter's image cache, which would keep them after the item is
@@ -188,26 +189,34 @@ class _ItemPictureState extends ConsumerState<ItemPicture>
 
     // The file's name is beside it for a screen reader
     return ExcludeSemantics(
-      child: AspectRatio(
-        aspectRatio: 4 / 3,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(PasselShape.largeIncreased),
-          child: ColoredBox(
-            color: widget.background,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                FadeTransition(
-                  opacity: ReverseAnimation(_fade),
-                  child: Icon(
-                    Icons.image_rounded,
-                    size: 64,
-                    color: widget.foreground,
+      child: ConstrainedBox(
+        // The window's own height, which an open keyboard leaves as it is. Held to the whole width,
+        // the picture gives up 4:3 at the limit instead of getting narrower
+        constraints: BoxConstraints(
+          minWidth: double.infinity,
+          maxHeight: MediaQuery.heightOf(context) / 2,
+        ),
+        child: AspectRatio(
+          aspectRatio: 4 / 3,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(PasselShape.largeIncreased),
+            child: ColoredBox(
+              color: widget.background,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  FadeTransition(
+                    opacity: ReverseAnimation(_fade),
+                    child: Icon(
+                      Icons.image_rounded,
+                      size: 64,
+                      color: widget.foreground,
+                    ),
                   ),
-                ),
-                if (pixels != null)
-                  RawImage(image: pixels, fit: BoxFit.cover, opacity: _fade),
-              ],
+                  if (pixels != null)
+                    RawImage(image: pixels, fit: BoxFit.cover, opacity: _fade),
+                ],
+              ),
             ),
           ),
         ),
