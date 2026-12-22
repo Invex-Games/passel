@@ -453,6 +453,22 @@ void main() {
       });
     });
 
+    test('leaves out an item deleted from here while it was in flight', () {
+      run(() {
+        resyncWith([note('c')], 'c1');
+
+        controller().loadOlder();
+        controller().delete('a');
+        async.flushMicrotasks();
+        api.deleteItemRequests.single.succeed(null);
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('b'), note('a')]));
+        async.flushMicrotasks();
+
+        expect(ids(), ['c', 'b']);
+      });
+    });
+
     test('a resync abandons the fetch in flight and discards its result', () {
       run(() {
         resyncWith([note('c')], 'c1');
@@ -635,6 +651,191 @@ void main() {
         expect(error, isA<ApiException>());
         expect(api.sendRequests, hasLength(1));
         expect(ids(), ['a']);
+      });
+    });
+  });
+
+  group('deleting', () {
+    /// Starts deleting [id]: the answer is null once it is done, and the error when it failed.
+    ({bool Function() isOver, Object? Function() error}) delete(String id) {
+      var isOver = false;
+      Object? error;
+      unawaited(
+        controller().delete(id).then((_) => isOver = true).onError((e, _) {
+          error = e;
+          return isOver = true;
+        }),
+      );
+      async.flushMicrotasks();
+      return (isOver: () => isOver, error: () => error);
+    }
+
+    void answer([ApiException? error]) {
+      final request = api.deleteItemRequests.last;
+      error == null ? request.succeed(null) : request.fail(error);
+      async.flushMicrotasks();
+    }
+
+    test('the item stays until the API confirms, then leaves with no stream '
+        'to say so', () {
+      run(() {
+        resyncWith([note('b'), note('a')]);
+        api.stream.close();
+        async.flushMicrotasks();
+
+        final deletion = delete('a');
+        expect(api.deleteItemRequests.single.argument, 'a');
+        expect(ids(), ['b', 'a']);
+        expect(deletion.isOver(), isFalse);
+
+        answer();
+        expect(ids(), ['b']);
+        expect(feed().deletedIds, {'a'});
+        expect(deletion.isOver(), isTrue);
+        expect(deletion.error(), isNull);
+      });
+    });
+
+    test('the event first, then whatever the API answers: it is done', () {
+      for (final error in [null, serverError, tooManyRequests(9)]) {
+        run(() {
+          resyncWith([note('b'), note('a')]);
+          final deletion = delete('a');
+          api.stream.deleted('a');
+          async.flushMicrotasks();
+          expect(ids(), ['b']);
+
+          answer(error);
+          expect(deletion.isOver(), isTrue);
+          expect(deletion.error(), isNull);
+
+          async.elapse(const Duration(seconds: 30));
+          expect(api.deleteItemRequests, hasLength(1));
+        });
+      }
+    });
+
+    test('an item that is gone already is not asked for', () {
+      run(() {
+        resyncWith([note('a')]);
+        api.stream.deleted('a');
+        async.flushMicrotasks();
+
+        expect(delete('a').isOver(), isTrue);
+        expect(api.deleteItemRequests, isEmpty);
+      });
+    });
+
+    test('during a resync it leaves at once, and the page can not bring it '
+        'back', () {
+      run(() {
+        resyncWith([note('b'), note('a')]);
+        api.stream.resync();
+        async.flushMicrotasks();
+
+        delete('a');
+        answer();
+        expect(ids(), ['b']);
+
+        answerFirstPage([note('b'), note('a')]);
+        expect(ids(), ['b']);
+      });
+    });
+
+    test('a server fault or no answer is tried again, then fails', () {
+      for (final error in [serverError, const ApiException.network('gone')]) {
+        run(() {
+          resyncWith([note('a')]);
+          final deletion = delete('a');
+
+          for (var i = 1; i <= FeedController.deleteAttempts; i++) {
+            expect(api.deleteItemRequests, hasLength(i));
+            expect(deletion.isOver(), isFalse);
+            answer(error);
+            async.elapse(const Duration(seconds: 30));
+          }
+
+          expect(api.deleteItemRequests, hasLength(3));
+          expect(deletion.error(), same(error));
+          expect(ids(), ['a']);
+
+          final again = delete('a');
+          answer();
+          expect(again.error(), isNull);
+          expect(ids(), isEmpty);
+        });
+      }
+    });
+
+    test('one that never answers is given up, and tried again', () {
+      run(() {
+        resyncWith([note('a')]);
+        delete('a');
+        async.elapse(
+          FeedController.requestTimeout + const Duration(seconds: 2),
+        );
+        expect(api.deleteItemRequests, hasLength(2));
+        answer();
+        expect(ids(), isEmpty);
+      });
+    });
+
+    test('a 429 or a refusal is not tried again on its own', () {
+      for (final error in [
+        tooManyRequests(9).asUnsent(),
+        const ApiException(status: 400, message: 'No'),
+      ]) {
+        run(() {
+          resyncWith([note('a')]);
+          final deletion = delete('a');
+          answer(error);
+          async.elapse(const Duration(minutes: 1));
+
+          expect(deletion.error(), same(error));
+          expect(api.deleteItemRequests, hasLength(1));
+          expect(ids(), ['a']);
+        });
+      }
+    });
+
+    test('a 401 signs out', () {
+      run(() {
+        resyncWith([note('a')]);
+        final deletion = delete('a');
+        answer(unauthorized);
+
+        expect(deletion.error(), same(unauthorized));
+        expect(feed().stream, StreamStatus.signedOut);
+      });
+    });
+  });
+
+  group('an item deleted while no stream was open', () {
+    test('is known from a page that has one below it', () {
+      run(() {
+        resyncWith([note('d'), note('c'), note('b'), note('a')], 'c1');
+        // b and a may only be on the next page now
+        resyncWith([note('e'), note('d'), note('c')], 'c2');
+        expect(feed().deletedIds, isEmpty);
+
+        resyncWith([note('e'), note('c')], 'c3');
+        expect(feed().deletedIds, {'d'});
+      });
+    });
+
+    test('is known from the last page', () {
+      run(() {
+        resyncWith([note('b'), note('a')]);
+        resyncWith([note('b')]);
+        expect(feed().deletedIds, {'a'});
+      });
+    });
+
+    test('is not told from a page of nothing but new items', () {
+      run(() {
+        resyncWith([note('b'), note('a')], 'c1');
+        resyncWith([note('d'), note('c')], 'c2');
+        expect(feed().deletedIds, isEmpty);
       });
     });
   });

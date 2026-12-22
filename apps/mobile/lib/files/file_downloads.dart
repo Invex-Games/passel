@@ -43,7 +43,10 @@ final class DownloadFailed extends DownloadStatus {
 ///
 /// A file is written as it arrives, never held in memory whole, and one that doesn't arrive whole
 /// is deleted. Opening keeps a copy in the app's cache, which another app may only read, until
-/// another file is opened, the session ends or the app starts again.
+/// another file is opened, its item is deleted, the session ends or the app starts again.
+///
+/// A file whose item is deleted, from here or another device, stops arriving and is given up: the API
+/// would let it go on to its end. One saved whole by then is the user's own, and stays.
 ///
 /// Android cuts an app off from the network seconds after the user leaves it, so a download doesn't
 /// survive that; trying again starts from the beginning.
@@ -62,14 +65,30 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
   final Map<String, Object> _asked = {};
   final Map<String, _Download> _running = {};
 
+  // The items there is a finished copy of to open, but for one that starting another has deleted
+  final Set<String> _copied = {};
+
   @override
   Map<String, DownloadStatus> build() {
     ref.watch(sessionProvider);
     _api = ref.read(passelApiProvider);
     _phone = ref.read(phoneFilesProvider);
     ref.onDispose(_endSession);
+
+    ref.listen(feedProvider.select((feed) => feed.deletedIds), (_, deleted) {
+      // All of them, not only the new ones: after a pause, which another page over the feed is, this
+      // hears the last change alone
+      for (final id in deleted) {
+        _running[id]?.cancel();
+        if (_copied.remove(id)) unawaited(_phone.forgetCopy(id));
+      }
+    });
+
     return const {};
   }
+
+  /// Whether the item [id] is gone. Only while its session lasts.
+  bool _isDeleted(String id) => ref.read(feedProvider).deletedIds.contains(id);
 
   void _endSession() {
     _epoch++;
@@ -78,6 +97,7 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
     }
     _running.clear();
     _asked.clear();
+    _copied.clear();
     // Nothing one account received stays for the next
     unawaited(_phone.forgetOpened());
   }
@@ -96,10 +116,6 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
       _once(item, DownloadPurpose.save, (current) async {
         final writer = await _phone.save(savedFileName(item.name));
         if (writer == null) return false;
-        if (!current()) {
-          await writer.discard();
-          return false;
-        }
         return _fetch(item, DownloadPurpose.save, writer, current);
       });
 
@@ -111,6 +127,7 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
     var viewed = await _phone.view(item.id, name, item.mediaType);
 
     if (viewed == ViewResult.missing && current()) {
+      _copied.clear();
       final writer = await _phone.copyToOpen(item.id, name);
       final whole = await _fetch(item, DownloadPurpose.open, writer, current);
       // Android doesn't let an app in the background open another: the next tap finds the copy here
@@ -152,16 +169,29 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
     bool current() => epoch == _epoch;
     _show(item.id, null);
 
+    var done = false;
     try {
-      return await work(current);
+      return done = await work(current);
     } on PhoneFileException catch (e) {
-      if (current()) {
+      if (current() && !_isDeleted(item.id)) {
         _show(item.id, DownloadFailed(purpose, _phoneMessage(e, purpose)));
       }
       return false;
     } finally {
       // Cancelled, it may have been asked for again since
-      if (identical(_asked[item.id], token)) _asked.remove(item.id);
+      if (identical(_asked[item.id], token)) {
+        _asked.remove(item.id);
+        if (!done && current() && _isDeleted(item.id)) {
+          _running.remove(item.id);
+          _show(
+            item.id,
+            DownloadFailed(
+              purpose,
+              '${_failed(purpose)}: "${shortFileName(item.name)}" was deleted.',
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -172,15 +202,25 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
     FileWriter writer,
     bool Function() current,
   ) async {
+    // Choosing where to save it may have taken a while
+    if (!current() || _isDeleted(item.id)) {
+      await writer.discard();
+      return false;
+    }
+
     final download = _Download();
     _running[item.id] = download;
     _show(item.id, Downloading(purpose, 0, item.size));
 
-    // Whether it is still wanted: neither cancelled nor from an earlier session
-    bool wanted() => current() && identical(_running[item.id], download);
-
     var whole = false;
     String? failure;
+
+    // Whether it is still wanted: neither cancelled, nor from an earlier session, nor deleted, which
+    // comes too late for one saved whole
+    bool wanted() =>
+        current() &&
+        identical(_running[item.id], download) &&
+        (whole && purpose == DownloadPurpose.save || !_isDeleted(item.id));
 
     try {
       final bytes = await _api.download(item.id);
@@ -218,12 +258,23 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
 
       await writer.finish();
       whole = true;
-      // The end of a session deletes the copies, and may have come too early for this one
-      if (!current() && purpose == DownloadPurpose.open) {
-        await _phone.forgetOpened();
+      if (purpose == DownloadPurpose.open) {
+        // The end of a session deletes the copies, and a deletion its item's: either may have come
+        // too early for this one
+        if (!current()) {
+          await _phone.forgetOpened();
+        } else if (_isDeleted(item.id)) {
+          await _phone.forgetCopy(item.id);
+        } else {
+          _copied.add(item.id);
+        }
       }
       return wanted();
     } on ApiException catch (e) {
+      // Deleted while no event could say so: its card goes too
+      if (e.status == 404 && wanted()) {
+        ref.read(feedProvider.notifier).itemDeleted(item.id);
+      }
       failure = _apiMessage(e, purpose, wasHidden: download.wasHidden);
       return false;
     } on PhoneFileException catch (e) {
@@ -267,7 +318,6 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
             'Try again, and keep Passel open.',
       ApiException(status: null) =>
         'the connection to Passel broke. Try again.',
-      ApiException(status: 404) => 'this file was deleted.',
       _ => e.message,
     };
     return '${_failed(purpose)}: $why';

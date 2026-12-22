@@ -217,19 +217,14 @@ void main() {
       expect(failure(menu), 'Not saved: there is no space for it.');
     });
 
-    test('when it was deleted, or refused', () async {
-      for (final (error, words) in [
-        (ApiException.fromResponse(404, ''), 'this file was deleted'),
-        (ApiException.fromResponse(503, ''), 'Not saved'),
-      ]) {
-        final saved = downloads().save(menu);
-        await pumpEventQueue();
-        api.downloads.last.fail(error);
+    test('when it was refused', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      api.downloads.last.fail(ApiException.fromResponse(503, ''));
 
-        expect(await saved, isFalse);
-        expect(phone.writers.last.isDiscarded, isTrue);
-        expect(failure(menu), contains(words));
-      }
+      expect(await saved, isFalse);
+      expect(phone.writers.last.isDiscarded, isTrue);
+      expect(failure(menu), 'Not saved: Passel had a problem (503)');
     });
 
     test('when Android cut the app off, which it says', () async {
@@ -320,6 +315,154 @@ void main() {
       await opened;
 
       expect(failure(menu), 'Not opened: this phone is short of space.');
+    });
+  });
+
+  group('a file whose item is deleted', () {
+    const notSaved = 'Not saved: "menu: today?.pdf" was deleted.';
+    const notOpened = 'Not opened: "menu: today?.pdf" was deleted.';
+
+    setUp(() async {
+      container.listen(feedProvider, (_, _) {});
+      await pumpEventQueue();
+      api.stream.resync();
+      await pumpEventQueue();
+      api.listRequests.single.succeed(page([menu, file('f2', size: 5)]));
+      await pumpEventQueue();
+    });
+
+    Future<void> deleted(String id) async {
+      api.stream.deleted(id);
+      await pumpEventQueue();
+    }
+
+    /// Opens [item], whole, in another app.
+    Future<void> opened(FileItem item) async {
+      final opened = downloads().open(item);
+      await pumpEventQueue();
+      final bytes = await body();
+      bytes.add([1, 2, 3, 4, 5]);
+      await bytes.close();
+      await opened;
+    }
+
+    test('stops being saved, and says so', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      final bytes = await body();
+      bytes.add([1, 2]);
+      await deleted('f1');
+
+      expect(await saved, isFalse);
+      expect(bytes.hasListener, isFalse, reason: 'the request is given up');
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), notSaved);
+      expect(container.read(transferringProvider), isFalse);
+    });
+
+    test('stops before its first byte too', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      await deleted('f1');
+      await body();
+
+      expect(await saved, isFalse);
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), notSaved);
+    });
+
+    test('is not fetched once the user has chosen where to save it', () async {
+      phone.choosing = Completer();
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      await deleted('f1');
+      phone.choosing!.complete();
+
+      expect(await saved, isFalse);
+      expect(api.downloads, isEmpty);
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), notSaved);
+    });
+
+    test('stays when it was saved whole just before', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      final finishing = phone.writers.single.finishing = Completer();
+      final bytes = await body();
+      bytes.add([1, 2, 3, 4, 5]);
+      await bytes.close();
+      await deleted('f1');
+      finishing.complete();
+
+      expect(await saved, isTrue);
+      expect(phone.writers.single.isDiscarded, isFalse);
+      expect(status(menu), isNull);
+    });
+
+    test('is not opened, and leaves no copy', () async {
+      for (final isFinishing in [false, true]) {
+        final item = isFinishing ? file('f2', name: menu.name, size: 5) : menu;
+        final opened = downloads().open(item);
+        await pumpEventQueue();
+        final bytes = await body();
+        final finishing = phone.writers.last.finishing = Completer();
+        bytes.add([1, 2, 3, 4, 5]);
+        if (isFinishing) await bytes.close();
+        await deleted(item.id);
+        finishing.complete();
+        await opened;
+
+        expect(failure(item), notOpened);
+        expect(phone.views, hasLength(isFinishing ? 2 : 1));
+        // One given up is deleted by giving it up, and one just finished by its item
+        expect(phone.writers.last.isDiscarded, !isFinishing);
+        expect(phone.forgottenCopies, isFinishing ? ['f2'] : isEmpty);
+      }
+    });
+
+    test('takes its copy with it, and no other', () async {
+      await opened(menu);
+      await deleted('f2');
+      await deleted('a note');
+      expect(phone.copies.keys, ['f1']);
+      expect(phone.forgottenCopies, isEmpty);
+
+      await deleted('f1');
+      expect(phone.copies, isEmpty);
+      expect(phone.forgottenCopies, ['f1']);
+      expect(status(menu), isNull, reason: 'it had been opened');
+    });
+
+    test('leaves the copy that took the place of its own', () async {
+      await opened(menu);
+      await opened(file('f2', size: 5));
+      await deleted('f1');
+
+      expect(phone.copies.keys, ['f2']);
+      expect(phone.forgottenCopies, isEmpty);
+    });
+
+    test('says nothing once the user has cancelled it', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      await body();
+      downloads().cancel('f1');
+      await deleted('f1');
+
+      expect(await saved, isFalse);
+      expect(status(menu), isNull);
+    });
+
+    test('leaves the feed when only the API knew it was gone', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      await api.stream.close();
+      api.downloads.single.fail(ApiException.fromResponse(404, ''));
+
+      expect(await saved, isFalse);
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), notSaved);
+      expect(container.read(feedProvider).items.map((i) => i.id), ['f2']);
     });
   });
 

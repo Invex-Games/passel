@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../feed/feed_state.dart';
+import '../files/file_downloads.dart';
 import '../files/file_sends.dart';
 import '../files/phone_files.dart';
 import '../providers.dart';
@@ -86,6 +87,28 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
   }
 
+  // A received file's own card says why it wasn't saved or opened, unless its item was deleted: the
+  // card went with it
+  void _downloadsMoved(
+    Map<String, DownloadStatus>? before,
+    Map<String, DownloadStatus> now,
+  ) {
+    final deleted = ref.read(feedProvider).deletedIds;
+    for (final MapEntry(key: id, value: status) in now.entries) {
+      if (status case DownloadFailed(:final message)
+          when deleted.contains(id) && !identical(before?[id], status)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            // Nothing else on the screen says it
+            duration: const Duration(seconds: 10),
+            showCloseIcon: true,
+          ),
+        );
+      }
+    }
+  }
+
   void _maybeLoadOlder() {
     if (_scroll.hasClients && _scroll.position.extentAfter < 800) {
       ref.read(feedProvider.notifier).loadOlder();
@@ -134,6 +157,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (next != null) _takeShare();
     });
     ref.listen(fileSendsProvider, _filesMoved);
+    ref.listen(fileDownloadsProvider, _downloadsMoved);
 
     // A page that doesn't fill the screen can't be scrolled to fetch the next one
     if (feed.firstPageLoaded &&

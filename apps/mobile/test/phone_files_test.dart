@@ -195,6 +195,19 @@ void main() {
     }
   });
 
+  test('one copy goes by starting it again and giving that up', () async {
+    platform((call) => call.method == 'copyToOpen' ? 5 : null);
+
+    await files.forgetCopy('f1');
+
+    expect(calls.map((c) => c.method), ['copyToOpen', 'discard']);
+    expect(calls.first.arguments, containsPair('id', 'f1'));
+    expect(calls.last.arguments, {'handle': 5});
+
+    platform((_) => refuse('unwritable'));
+    await files.forgetCopy('f1');
+  });
+
   test('what the user can do nothing about fails quietly', () async {
     platform((_) => refuse('unwritable'));
 

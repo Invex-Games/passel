@@ -520,10 +520,13 @@ void main() {
 
       await tester.tap(find.text('Save'));
       await tester.pump();
-      api.downloads.single.fail(ApiException.fromResponse(404, ''));
+      api.downloads.single.fail(const ApiException.network('gone'));
       await settle(tester);
 
-      expect(find.text('Not saved: this file was deleted.'), findsOneWidget);
+      expect(
+        find.text('Not saved: the connection to Passel broke. Try again.'),
+        findsOneWidget,
+      );
       expect(find.text('Saved'), findsNothing);
 
       await unmount(tester);

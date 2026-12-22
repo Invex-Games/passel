@@ -1,22 +1,29 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/items.dart';
+import '../feed/item_deletions.dart';
+import '../providers.dart';
 import '../theme/motion.dart';
 import '../theme/passel_tokens.g.dart';
 import 'file_actions.dart';
 import 'file_looks.dart';
+import 'item_deletion.dart';
 
 /// One item in the feed: a note on the secondary container, a link on the tertiary one, and a file,
-/// which can be saved and opened, on the primary one.
-class ItemCard extends StatelessWidget {
+/// which can be saved and opened, on the primary one. Each can be deleted.
+class ItemCard extends ConsumerWidget {
   const ItemCard({super.key, required this.item});
 
   final Item item;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final deletion = ref.watch(
+      itemDeletionsProvider.select((deletions) => deletions[item.id]),
+    );
 
     final (
       Color background,
@@ -47,7 +54,8 @@ class ItemCard extends StatelessWidget {
     return Card(
       color: background,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        // The Delete button's own room stands in for some of the space around it
+        padding: const EdgeInsets.fromLTRB(20, 4, 8, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -56,55 +64,71 @@ class ItemCard extends StatelessWidget {
                 Icon(icon, size: 18, color: foreground),
                 const SizedBox(width: 8),
                 Text(kind, style: text.labelLarge?.copyWith(color: foreground)),
-                const Spacer(),
-                Text(
-                  formatWhen(item.createdAt, DateTime.now()),
-                  style: text.labelMedium?.copyWith(
-                    color: foreground.withValues(alpha: 0.8),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    deletion is Deleting
+                        ? 'Deleting'
+                        : formatWhen(item.createdAt, DateTime.now()),
+                    textAlign: TextAlign.end,
+                    style: text.labelMedium?.copyWith(
+                      color: foreground.withValues(alpha: 0.8),
+                    ),
                   ),
                 ),
+                DeleteButton(item: item, foreground: foreground),
               ],
             ),
-            const SizedBox(height: 12),
-            switch (item) {
-              NoteItem(:final text) => SelectableText(
-                text,
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(color: foreground),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: _content(context, foreground),
+            ),
+            if (deletion case DeletionFailed(:final message))
+              Padding(
+                padding: const EdgeInsets.only(top: 16, right: 12),
+                child: DeletionProblem(item: item, message: message),
               ),
-              LinkItem(:final url, :final title) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (title != null)
-                    Text(
-                      title,
-                      style: text.titleLarge?.copyWith(color: foreground),
-                    ),
-                  SelectableText(
-                    url,
-                    style: text.bodyLarge?.copyWith(color: foreground),
-                  ),
-                ],
-              ),
-              final FileItem file => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FileSummary(
-                    name: file.name,
-                    mediaType: file.mediaType,
-                    size: file.size,
-                    background: foreground.withValues(alpha: 0.12),
-                    foreground: foreground,
-                  ),
-                  const SizedBox(height: 16),
-                  FileActions(item: file),
-                ],
-              ),
-            },
           ],
         ),
       ),
     );
+  }
+
+  Widget _content(BuildContext context, Color foreground) {
+    final text = Theme.of(context).textTheme;
+
+    return switch (item) {
+      NoteItem(:final text) => SelectableText(
+        text,
+        style: Theme.of(context).textTheme.titleLarge
+            ?.copyWith(color: foreground),
+      ),
+      LinkItem(:final url, :final title) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Text(title, style: text.titleLarge?.copyWith(color: foreground)),
+          SelectableText(
+            url,
+            style: text.bodyLarge?.copyWith(color: foreground),
+          ),
+        ],
+      ),
+      final FileItem file => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FileSummary(
+            name: file.name,
+            mediaType: file.mediaType,
+            size: file.size,
+            background: foreground.withValues(alpha: 0.12),
+            foreground: foreground,
+          ),
+          const SizedBox(height: 16),
+          FileActions(item: file),
+        ],
+      ),
+    };
   }
 }
 

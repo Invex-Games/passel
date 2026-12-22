@@ -171,6 +171,36 @@ void main() {
       expect((item as NoteItem).text, 'café');
     });
 
+    test('deletes an item, and a 404 is done too', () async {
+      final seen = <http.Request>[];
+      var status = 204;
+      final api = HttpPasselApi(
+        client: MockClient((request) async {
+          seen.add(request);
+          return http.Response('', status);
+        }),
+        baseUri: base,
+        credentials: const DevCredentials('dev'),
+      );
+
+      await api.deleteItem('Vc5hB2nK8sJ4dF7gR3tY9wQe');
+      expect(seen.single.method, 'DELETE');
+      expect(
+        seen.single.url,
+        base.resolve('/api/items/Vc5hB2nK8sJ4dF7gR3tY9wQe'),
+      );
+      expect(seen.single.headers['Authorization'], 'Dev dev');
+
+      status = 404;
+      await api.deleteItem('Vc5hB2nK8sJ4dF7gR3tY9wQe');
+
+      status = 503;
+      await expectLater(
+        api.deleteItem('Vc5hB2nK8sJ4dF7gR3tY9wQe'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 503)),
+      );
+    });
+
     test('turns an error response into an ApiException', () async {
       final api = HttpPasselApi(
         client: MockClient((_) async => http.Response('', 401)),

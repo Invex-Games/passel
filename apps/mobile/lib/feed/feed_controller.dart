@@ -15,10 +15,11 @@ import 'feed_state.dart';
 /// The feed, kept live from the event stream, following docs/api/README.md ("Live events"):
 ///
 /// - It never fetches the list on its own. It opens the stream, and fetches the first page when
-///   `resync` arrives, holding back the events that arrive meanwhile and applying them after.
-/// - Events win over older responses: a resync abandons an older-page fetch, a send's response
-///   across a resync doesn't add its item, and ids deleted while a response was in flight stay
-///   deleted.
+///   `resync` arrives, holding back the items that arrive meanwhile and adding them after.
+/// - Events win over older responses: a resync abandons an older-page fetch, and a send's response
+///   across a resync doesn't add its item.
+/// - A deleted item leaves at once, during a resync too, and no response still on its way brings it
+///   back: ids are never used again.
 /// - Items are upserted by id and never sorted; new ones go on top.
 /// - It reconnects after the `retry:` delay plus up to 50% jitter, doubling after each failed
 ///   attempt up to 60 seconds, sends `Last-Event-ID`, treats 45 seconds without a byte as a dead
@@ -45,6 +46,9 @@ final class FeedController extends Notifier<FeedState> {
   /// How many times an older-page fetch is tried before the feed shows it as failed.
   static const olderPageAttempts = 3;
 
+  /// How many times a deletion is tried before it has failed.
+  static const deleteAttempts = 3;
+
   /// How long a request may take before the feed treats it as failed. A stream gets as long to
   /// answer as it may stay silent.
   static const requestTimeout = Duration(seconds: 30);
@@ -56,6 +60,7 @@ final class FeedController extends Notifier<FeedState> {
   late PasselApi _api;
   late Random _random;
   bool _disposed = false;
+  int _epoch = 0; // of the session
 
   // The stream
   int _connection = 0;
@@ -70,11 +75,8 @@ final class FeedController extends Notifier<FeedState> {
   // Resyncing
   int _generation = 0;
   bool _resyncing = false;
-  List<_Change> _held = [];
+  List<Item> _held = []; // the items that arrived meanwhile, in order
   Timer? _resyncRetryTimer;
-
-  // Ids deleted while each send or older-page fetch was in flight
-  final List<Set<String>> _deletedWhileInFlight = [];
 
   @override
   FeedState build() {
@@ -89,7 +91,6 @@ final class FeedController extends Notifier<FeedState> {
     _generation++;
     _resyncing = false;
     _held = [];
-    _deletedWhileInFlight.clear();
 
     _api = ref.read(passelApiProvider);
     _random = ref.read(randomProvider);
@@ -121,64 +122,58 @@ final class FeedController extends Notifier<FeedState> {
     }
 
     final generation = _generation;
-    final deleted = <String>{};
-    _deletedWhileInFlight.add(deleted);
     state = state.copyWith(loadingOlder: true, olderError: () => null);
 
-    try {
-      for (var attempt = 0; ; attempt++) {
-        try {
-          final page = await _api
-              .listItems(cursor: cursor)
-              .timeout(requestTimeout);
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final page = await _api
+            .listItems(cursor: cursor)
+            .timeout(requestTimeout);
 
-          // A resync abandoned this fetch
-          if (_disposed || generation != _generation) return;
+        // A resync abandoned this fetch
+        if (_disposed || generation != _generation) return;
 
-          final items = List.of(state.items);
+        final items = List.of(state.items);
 
-          for (final item in page.items) {
-            if (deleted.contains(item.id)) continue;
-            final index = items.indexWhere((i) => i.id == item.id);
-            if (index >= 0) {
-              items[index] = item;
-            } else {
-              items.add(item);
-            }
-          }
-
-          state = state.copyWith(
-            items: items,
-            nextCursor: () => page.nextCursor,
-            loadingOlder: false,
-          );
-
-          return;
-        } on Object catch (e) {
-          if (_disposed || generation != _generation) return;
-
-          final error = e is ApiException ? e : ApiException.network('$e');
-
-          if (error.isUnauthorized) {
-            _signedOut();
-            return;
-          }
-
-          if (!error.isTransient || attempt + 1 >= olderPageAttempts) {
-            state = state.copyWith(
-              loadingOlder: false,
-              olderError: () => error.message,
-            );
-            return;
+        for (final item in page.items) {
+          if (state.deletedIds.contains(item.id)) continue;
+          final index = items.indexWhere((i) => i.id == item.id);
+          if (index >= 0) {
+            items[index] = item;
+          } else {
+            items.add(item);
           }
         }
 
-        await Future<void>.delayed(_backoff(attempt));
+        state = state.copyWith(
+          items: items,
+          nextCursor: () => page.nextCursor,
+          loadingOlder: false,
+        );
 
+        return;
+      } on Object catch (e) {
         if (_disposed || generation != _generation) return;
+
+        final error = e is ApiException ? e : ApiException.network('$e');
+
+        if (error.isUnauthorized) {
+          _signedOut();
+          return;
+        }
+
+        if (!error.isTransient || attempt + 1 >= olderPageAttempts) {
+          state = state.copyWith(
+            loadingOlder: false,
+            olderError: () => error.message,
+          );
+          return;
+        }
       }
-    } finally {
-      _deletedWhileInFlight.remove(deleted);
+
+      await Future<void>.delayed(_backoff(attempt));
+
+      if (_disposed || generation != _generation) return;
     }
   }
 
@@ -188,18 +183,12 @@ final class FeedController extends Notifier<FeedState> {
   /// again. Throws an [ApiException].
   Future<Item> send(Outgoing outgoing) async {
     final generation = _generation;
-    final deleted = <String>{};
-    _deletedWhileInFlight.add(deleted);
 
     try {
       final item = await _api.send(outgoing).timeout(requestTimeout);
 
       // Across a resync, the item comes with the resync's page or as `item-created` instead
-      if (!_disposed &&
-          generation == _generation &&
-          !deleted.contains(item.id)) {
-        _applyOrHold(_Created(item));
-      }
+      if (!_disposed && generation == _generation) _itemCreated(item);
 
       return item;
     } on ApiException catch (e) {
@@ -210,9 +199,51 @@ final class FeedController extends Notifier<FeedState> {
       rethrow;
     } on Object catch (e) {
       throw ApiException.network('$e');
-    } finally {
-      _deletedWhileInFlight.remove(deleted);
     }
+  }
+
+  /// Deletes the item [id] from every device, trying again after a server fault or no answer. The
+  /// item leaves once the API confirms, whatever the stream does, or before that when the stream
+  /// says it is gone, which counts as done however the request ends. Throws an [ApiException] when
+  /// it failed: the item stays, and deleting it again is safe.
+  Future<void> delete(String id) async {
+    final epoch = _epoch;
+
+    for (var attempt = 0; ; attempt++) {
+      if (_disposed || epoch != _epoch) {
+        throw const ApiException.network('The session ended');
+      }
+      if (state.deletedIds.contains(id)) return;
+
+      try {
+        await _api.deleteItem(id).timeout(requestTimeout);
+        if (epoch == _epoch) itemDeleted(id);
+        return;
+      } on Object catch (e) {
+        final error = e is ApiException ? e : ApiException.network('$e');
+
+        if (_disposed || epoch != _epoch) throw error;
+        if (state.deletedIds.contains(id)) return;
+        if (error.isUnauthorized) _signedOut();
+        if (!error.isTransient || attempt + 1 >= deleteAttempts) throw error;
+      }
+
+      await Future<void>.delayed(_backoff(attempt));
+    }
+  }
+
+  /// The item [id] is gone, as its `item-deleted` event, the API's answer to a deletion, or a 404 for
+  /// it says. Whichever comes second changes nothing.
+  void itemDeleted(String id) {
+    if (_disposed || state.deletedIds.contains(id)) return;
+
+    state = state.copyWith(
+      items: [
+        for (final item in state.items)
+          if (item.id != id) item,
+      ],
+      deletedIds: {...state.deletedIds, id},
+    );
   }
 
   /// Opens the stream again after a 401, when the user asks to.
@@ -380,15 +411,10 @@ final class FeedController extends Notifier<FeedState> {
 
       case 'item-created':
         final item = Item.tryParse(_tryDecode(data));
-        if (item != null) _applyOrHold(_Created(item));
+        if (item != null) _itemCreated(item);
 
       case 'item-deleted':
-        if (_tryDecode(data) case {'id': final String id}) {
-          for (final deleted in _deletedWhileInFlight) {
-            deleted.add(id);
-          }
-          _applyOrHold(_Deleted(id));
-        }
+        if (_tryDecode(data) case {'id': final String id}) itemDeleted(id);
 
       default:
       // `ping`, and event names this version doesn't know
@@ -448,16 +474,21 @@ final class FeedController extends Notifier<FeedState> {
 
     if (_disposed || generation != _generation) return;
 
-    var items = List.of(page.items);
-    for (final change in _held) {
-      items = change.applyTo(items);
+    final deletedIds = {...state.deletedIds, ..._missedDeletions(page)};
+    var items = page.items;
+    for (final item in _held) {
+      items = _withItem(items, item);
     }
 
     _held = [];
     _resyncing = false;
 
     state = state.copyWith(
-      items: items,
+      items: [
+        for (final item in items)
+          if (!deletedIds.contains(item.id)) item,
+      ],
+      deletedIds: deletedIds,
       nextCursor: () => page.nextCursor,
       firstPageLoaded: true,
       loadingOlder: false,
@@ -465,12 +496,35 @@ final class FeedController extends Notifier<FeedState> {
     );
   }
 
-  void _applyOrHold(_Change change) {
+  /// The items that [page], a new first page, shows were deleted while no stream was open to say so.
+  /// It has no gaps, so an item it lacks is gone when the list has it above one that the page still
+  /// has. One further down may only be on an older page, unless this page is the last.
+  Iterable<String> _missedDeletions(ItemPage page) {
+    final onPage = {for (final item in page.items) item.id};
+    final reach = page.nextCursor == null
+        ? state.items.length
+        : state.items.lastIndexWhere((item) => onPage.contains(item.id)) + 1;
+
+    return state.items
+        .take(reach)
+        .map((item) => item.id)
+        .where((id) => !onPage.contains(id));
+  }
+
+  /// `item-created`, or a send's response.
+  void _itemCreated(Item item) {
     if (_resyncing) {
-      _held.add(change);
-    } else {
-      state = state.copyWith(items: change.applyTo(state.items));
+      _held.add(item);
+    } else if (!state.deletedIds.contains(item.id)) {
+      state = state.copyWith(items: _withItem(state.items, item));
     }
+  }
+
+  /// [items] with [item] in the place of the one with the same id, or on top.
+  static List<Item> _withItem(List<Item> items, Item item) {
+    final index = items.indexWhere((i) => i.id == item.id);
+
+    return index >= 0 ? (List.of(items)..[index] = item) : [item, ...items];
   }
 
   /// The wait before retrying a failed `GET`: 1 second, doubling to at most 30, plus up to 50%.
@@ -481,41 +535,11 @@ final class FeedController extends Notifier<FeedState> {
 
   void _dispose() {
     _disposed = true;
+    _epoch++;
     _connection++;
     _subscription?.cancel();
     _silenceTimer?.cancel();
     _reconnectTimer?.cancel();
     _resyncRetryTimer?.cancel();
   }
-}
-
-sealed class _Change {
-  List<Item> applyTo(List<Item> items);
-}
-
-/// `item-created`, or a send's response: replaces the item with the same id in place, or adds it on
-/// top.
-final class _Created implements _Change {
-  _Created(this.item);
-
-  final Item item;
-
-  @override
-  List<Item> applyTo(List<Item> items) {
-    final index = items.indexWhere((i) => i.id == item.id);
-
-    return index >= 0 ? (List.of(items)..[index] = item) : [item, ...items];
-  }
-}
-
-/// `item-deleted`: removes the item with that id, if the list has it.
-final class _Deleted implements _Change {
-  _Deleted(this.id);
-
-  final String id;
-
-  @override
-  List<Item> applyTo(List<Item> items) => items.any((i) => i.id == id)
-      ? items.where((i) => i.id != id).toList()
-      : items;
 }
