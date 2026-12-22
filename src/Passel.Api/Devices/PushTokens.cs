@@ -127,8 +127,8 @@ public sealed partial class PushTokens(NpgsqlDataSource dataSource, TimeProvider
     }
 
     /// <summary>
-    ///     Where a new item of the user's is pushed: every installation of the user with a token, that hasn't expired,
-    ///     but the one it was sent from, if it was sent from one.
+    ///     Where a push about the user's items goes: every installation of the user with a token, that hasn't expired,
+    ///     but the one that sent or deleted the item, if it was an installation that did.
     /// </summary>
     public async Task<List<PushTarget>> Targets(Guid userId, Guid? exceptSessionId, CancellationToken cancellationToken)
     {

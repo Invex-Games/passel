@@ -29,6 +29,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `devices/list.json` | `GET /api/devices` from the Android device, with a browser of the same account signed in after it |
 | `devices/push-token.json` | A `PUT /api/devices/current/push` body. The token is only an example, which FCM would refuse |
 | `push/item-created.json` | Not an HTTP payload: the `data` of the FCM message the Android app gets for a new item ([Devices and push](../README.md#what-a-push-carries)). `itemId` and `deviceId` are compared by pattern |
+| `push/item-deleted.json` | The same for a deleted item. It has no `kind` |
 | `problems/full.json` | The 403 of a sign-in that would create an account past the signup cap: the "Passel is full" page |
 | `problems/file-too-large.json`, `problems/storage-full.json`, `problems/server-storage-full.json` | The refusals of an upload that a client tells apart by `type`: over 100 MB (413), past the user's 1 GB (409), and the server's disk short of space (507) |
 | `problems/too-many-items.json` | The 409 of a send, or of an upload, at the [item limit](../README.md#the-item-limit) |

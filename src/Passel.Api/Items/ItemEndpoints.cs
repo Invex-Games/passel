@@ -156,7 +156,7 @@ public static class ItemEndpoints
         var response = item.ToResponse(ids)!;
 
         // The sender's other Android devices, in the background: the send doesn't wait for FCM (decision 0018)
-        push.Enqueue(new(userId, context.User.SessionId(), response.Id, item.Kind));
+        push.Enqueue(new ItemCreatedPush(userId, context.User.SessionId(), response.Id, item.Kind));
 
         return TypedResults.Created($"/api/items/{response.Id}", response);
     }
@@ -240,6 +240,7 @@ public static class ItemEndpoints
         IDocumentSession session,
         FileStorage storage,
         PublicIds ids,
+        PushQueue push,
         CancellationToken cancellationToken)
     {
         if (await FindOwnItem(id, context, session, ids, cancellationToken) is not { } item)
@@ -253,6 +254,10 @@ public static class ItemEndpoints
         // Its row went with the item (StoredFiles); the bytes go once that is certain
         if (item.FileId is { } fileId)
             storage.Delete(fileId);
+
+        // The user's other Android devices, which may show a notification for it (decision 0018). In the background, as
+        // for a send
+        push.Enqueue(new ItemDeletedPush(item.UserId, context.User.SessionId(), ids.Encode(item.Id)));
 
         return TypedResults.NoContent();
     }

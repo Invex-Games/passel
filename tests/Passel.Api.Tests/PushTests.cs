@@ -10,8 +10,8 @@ using Passel.Api.Tests.Infrastructure;
 namespace Passel.Api.Tests;
 
 /// <summary>
-///     Push through FCM (decisions 0012 and 0018), against <see cref="FakeFcm" />: who gets a push, what it carries,
-///     cleaning up tokens FCM refuses, retries, and the API without a key.
+///     Push through FCM (decisions 0012 and 0018), against <see cref="FakeFcm" />: who gets a push when an item is sent
+///     and when it is deleted, what it carries, cleaning up tokens FCM refuses, retries, and the API without a key.
 /// </summary>
 public sealed class PushTests(ApiFixture fixture)
 {
@@ -85,6 +85,200 @@ public sealed class PushTests(ApiFixture fixture)
         Assert.Equal(new[] { tokens["sender"], tokens["tablet"] }.Order(), messages.Skip(2).Select(m => m.Token).Order());
 
         AssertNoTokenLogged(logs, tokens.Values);
+    }
+
+    [Fact]
+    public async Task A_deletion_pushes_once_to_each_other_device_with_a_token_and_never_to_the_one_that_deleted()
+    {
+        await using var fcm = await FakeFcm.Start();
+        using var logs = new CapturedLogs();
+        await using var api = PushApi(fcm, logs);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        using var tablet = await SignedIn.As(api, subject);
+        using var browser = await SignedIn.As(api, subject);
+        using var someoneElse = await SignedIn.As(api, FakeGoogle.NewSubject());
+
+        var tokens = new Dictionary<string, string>
+        {
+            ["sender"] = DeviceTests.PushToken(),
+            ["phone"] = DeviceTests.PushToken(),
+            ["tablet"] = DeviceTests.PushToken(),
+            ["someoneElse"] = DeviceTests.PushToken(),
+        };
+
+        await SetToken(sender, tokens["sender"]);
+        await SetToken(phone, tokens["phone"]);
+        await SetToken(tablet, tokens["tablet"]);
+        await SetToken(someoneElse, tokens["someoneElse"]);
+
+        var senderId = await CurrentId(sender);
+        var tabletId = await CurrentId(tablet);
+
+        const string secret = "The note's text, which never goes to Google";
+        var itemId = await Send(sender, secret);
+        await fcm.WaitFor(2);
+
+        // Another device than the one that sent it, which so gets a push this time
+        await Delete(phone, itemId);
+        await fcm.WaitFor(4);
+
+        // Nothing more comes: not to the phone, the browser without a token, or another user
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        Assert.Equal(4, fcm.Messages.Count);
+        var deletions = Deletions(fcm);
+
+        Assert.Equal(new[] { tokens["sender"], tokens["tablet"] }.Order(), deletions.Select(m => m.Token).Order());
+
+        foreach (var message in deletions)
+        {
+            // The same properties as the fixture, so no kind
+            Fixtures.AssertMatches("push/item-deleted.json",
+                System.Text.Json.JsonSerializer.SerializeToElement(message.Data), except: ["itemId", "deviceId"]);
+            Assert.Equal(itemId, message.Data["itemId"]);
+            Assert.Equal(message.Token == tokens["sender"] ? senderId : tabletId, message.Data["deviceId"]);
+
+            Assert.DoesNotContain(secret, message.Body);
+            Assert.DoesNotContain("\"notification\"", message.Body);
+
+            // It shows the user nothing, so high priority could cost new items theirs. Kept as long as a new item's
+            // push, and beside other deletions
+            Assert.Contains("\"priority\":\"NORMAL\"", message.Body);
+            Assert.DoesNotContain("\"ttl\"", message.Body);
+            Assert.DoesNotContain("\"collapse", message.Body);
+        }
+
+        // The new item's own pushes still wake the phone
+        Assert.All(fcm.Messages.Except(deletions), m => Assert.Contains("\"priority\":\"HIGH\"", m.Body));
+
+        // A browser, with no token of its own, deletes one: every phone hears of it
+        var second = await Send(sender, "Another");
+        await fcm.WaitFor(6);
+        await Delete(browser, second);
+        await fcm.WaitFor(9);
+        Assert.Equal(new[] { tokens["sender"], tokens["phone"], tokens["tablet"] }.Order(),
+            Deletions(fcm).Where(m => m.Data["itemId"] == second).Select(m => m.Token).Order());
+
+        AssertNoTokenLogged(logs, tokens.Values);
+    }
+
+    [Fact]
+    public async Task A_deleted_file_is_pushed_as_any_item_is()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var api = PushApi(fcm, null);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        var token = DeviceTests.PushToken();
+        await SetToken(phone, token);
+
+        using var upload = await FileTests.Upload(sender.Client, "The file"u8.ToArray());
+        using var sent = await FileTests.Send(sender.Client,
+            (await upload.ReadJson()).GetProperty("id").GetString(), "Tax return.txt");
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var itemId = (await sent.ReadJson()).GetProperty("id").GetString()!;
+        await fcm.WaitFor(1);
+
+        await Delete(sender, itemId);
+
+        var deletion = (await fcm.WaitFor(2))[1];
+        Assert.Equal(token, deletion.Token);
+        Fixtures.AssertMatches("push/item-deleted.json",
+            System.Text.Json.JsonSerializer.SerializeToElement(deletion.Data), except: ["itemId", "deviceId"]);
+        Assert.Equal(itemId, deletion.Data["itemId"]);
+        Assert.DoesNotContain("Tax return", deletion.Body);
+    }
+
+    [Fact]
+    public async Task A_deletion_that_finds_nothing_pushes_nothing()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var api = PushApi(fcm, null);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        var other = FakeGoogle.NewSubject();
+        using var someoneElse = await SignedIn.As(api, other);
+        using var theirPhone = await SignedIn.As(api, other);
+        await SetToken(phone, DeviceTests.PushToken());
+        await SetToken(theirPhone, DeviceTests.PushToken());
+
+        var gone = await Send(sender, "Deleted twice");
+        await fcm.WaitFor(1);
+        await Delete(sender, gone);
+        await fcm.WaitFor(2);
+
+        var kept = await Send(sender, "Someone else tries");
+        await fcm.WaitFor(3);
+
+        // Already deleted, not an id, and another account's item
+        foreach (var (device, id) in new[] { (sender, gone), (sender, "not-an-id"), (someoneElse, kept), (theirPhone, kept) })
+        {
+            using var refused = await device.Client.DeleteAsync($"/api/items/{id}", Ct);
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        Assert.Equal(3, fcm.Messages.Count);
+        Assert.Equal(gone, Assert.Single(Deletions(fcm)).Data["itemId"]);
+    }
+
+    [Fact]
+    public async Task A_deletion_does_not_wait_for_FCM_and_is_tried_again()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var api = PushApi(fcm, null);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        var token = DeviceTests.PushToken();
+        await SetToken(phone, token);
+
+        var itemId = await Send(sender, "hello");
+        await fcm.WaitFor(1);
+
+        // FCM busy for the first two tries: the push takes 3 seconds, the deletion doesn't
+        fcm.Answer(token, FcmAnswer.Unavailable, FcmAnswer.Unavailable);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        await Delete(sender, itemId);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2), $"The deletion took {started.Elapsed}");
+
+        await fcm.WaitFor(4);
+        var tries = Deletions(fcm);
+        Assert.Equal(3, tries.Count);
+        Assert.All(tries, m => Assert.Contains("\"priority\":\"NORMAL\"", m.Body));
+    }
+
+    [Fact]
+    public async Task A_token_FCM_says_is_gone_when_an_item_is_deleted_is_removed()
+    {
+        await using var fcm = await FakeFcm.Start();
+        await using var api = PushApi(fcm, null);
+
+        var subject = FakeGoogle.NewSubject();
+        using var sender = await SignedIn.As(api, subject);
+        using var uninstalled = await SignedIn.As(api, subject);
+        using var phone = await SignedIn.As(api, subject);
+        var tokens = new[] { DeviceTests.PushToken(), DeviceTests.PushToken() };
+        await SetToken(uninstalled, tokens[0]);
+        await SetToken(phone, tokens[1]);
+
+        var itemId = await Send(sender, "hello");
+        await fcm.WaitFor(2);
+        fcm.Answer(tokens[0], FcmAnswer.Unregistered);
+
+        await Delete(sender, itemId);
+
+        await Eventually(async () => !await HasPush(uninstalled));
+        Assert.True(await HasPush(phone));
+        Assert.Equal(2, Deletions(fcm).Count);
     }
 
     [Fact]
@@ -269,7 +463,7 @@ public sealed class PushTests(ApiFixture fixture)
 
         // Nothing reads it, so the 1,025th job finds it full
         for (var i = 0; i <= 1024; i++)
-            queue.Enqueue(new(Guid.NewGuid(), null, "x7Kp2mQ9vR4tL8wN3bZ6cHf", "note"));
+            queue.Enqueue(new ItemCreatedPush(Guid.NewGuid(), null, "x7Kp2mQ9vR4tL8wN3bZ6cHf", "note"));
 
         var line = Assert.Single(logs.All);
         Assert.Equal(LogLevel.Warning, line.Level);
@@ -318,10 +512,15 @@ public sealed class PushTests(ApiFixture fixture)
 
         Assert.Equal(HttpStatusCode.NoContent,
             (await bearer.PutAsJsonAsync("/api/devices/current/push", new { token = DeviceTests.PushToken() }, Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Created,
-            (await bearer.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct)).StatusCode);
+        using var sent = await bearer.PostAsJsonAsync("/api/items", new { kind = "note", text = "hello" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var itemId = (await sent.ReadJson()).GetProperty("id").GetString();
+        Assert.Equal(HttpStatusCode.NoContent, (await bearer.DeleteAsync($"/api/items/{itemId}", Ct)).StatusCode);
 
-        Assert.False(services.GetRequiredService<PushQueue>().Enabled);
+        // Neither is queued, where nothing would ever read them
+        var queue = services.GetRequiredService<PushQueue>();
+        Assert.False(queue.Enabled);
+        Assert.False(queue.Reader.TryRead(out _));
         Assert.Null(services.GetService<FcmClient>());
 
         var warnings = logs.All.Where(e => e.Category == typeof(PushDispatcher).FullName).ToList();
@@ -368,7 +567,7 @@ public sealed class PushTests(ApiFixture fixture)
     }
 
     [Fact]
-    public async Task A_development_device_is_pushed_to_when_another_development_client_sends()
+    public async Task A_development_device_is_pushed_to_when_another_development_client_sends_or_deletes()
     {
         await using var fcm = await FakeFcm.Start();
         await using var api = PushApi(fcm, null);
@@ -393,6 +592,14 @@ public sealed class PushTests(ApiFixture fixture)
         Assert.Equal(HttpStatusCode.Created, own.StatusCode);
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
         Assert.Single(fcm.Messages);
+
+        // Nor what it deletes itself, unlike what the web app, which has no device, deletes
+        foreach (var (client, item) in new[] { (phone, own), (web, sent) })
+            Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(item.Headers.Location, Ct)).StatusCode);
+
+        await fcm.WaitFor(2);
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        Assert.Equal(message.Data["itemId"], Assert.Single(Deletions(fcm)).Data["itemId"]);
     }
 
     private ApiFactory PushApi(FakeFcm fcm, CapturedLogs? logs)
@@ -402,6 +609,24 @@ public sealed class PushTests(ApiFixture fixture)
 
         return api;
     }
+
+    /// <summary>Sends a note, and answers with its id.</summary>
+    private static async Task<string> Send(SignedIn device, string text)
+    {
+        using var sent = await device.Client.PostAsJsonAsync("/api/items", new { kind = "note", text }, Ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+
+        return (await sent.ReadJson()).GetProperty("id").GetString()!;
+    }
+
+    private static async Task Delete(SignedIn device, string itemId)
+    {
+        using var deleted = await device.Client.DeleteAsync($"/api/items/{itemId}", Ct);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
+    private static List<FcmMessage> Deletions(FakeFcm fcm) =>
+        fcm.Messages.Where(m => m.Data["type"] == "item-deleted").ToList();
 
     private static async Task SetToken(SignedIn device, string token) =>
         Assert.Equal(HttpStatusCode.NoContent,
