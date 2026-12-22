@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- For TransferService, which goes on with a file once the user has left the app or the screen has locked. Android
+         grants all three when the app is installed, and asks the user nothing -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- Out of backups, and the secure token store out of device-to-device transfer too, which
          allowBackup="false" doesn't stop on Android 12 and later (res/xml/) -->
     <application
@@ -41,6 +46,11 @@
                 <data android:mimeType="*/*"/>
             </intent-filter>
         </activity>
+        <!-- Runs only while a file is on its way (TransferService.kt) -->
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"/>
         <!-- Lends another app a received file to open, read only and one at a time (PhoneFiles.kt) -->
         <provider
             android:name="androidx.core.content.FileProvider"

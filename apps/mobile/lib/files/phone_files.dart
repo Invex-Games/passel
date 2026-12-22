@@ -136,7 +136,8 @@ abstract interface class PhoneFiles {
   /// Deletes every copy [copyToOpen] made.
   Future<void> forgetOpened();
 
-  /// Keeps the screen from turning itself off, which would cut off a file on its way.
+  /// Keeps the screen from turning itself off, which cuts off a file on its way when nothing else
+  /// keeps the app running.
   Future<void> keepScreenOn(bool on);
 
   /// Leaves the app as its Home button does, without closing it.

@@ -110,7 +110,9 @@ class _GoingCard extends ConsumerWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Keep Passel open until it has gone.',
+              ref.watch(backgroundTransfersProvider)
+                  ? 'Keep Passel open until it has gone.'
+                  : 'It carries on if you leave Passel, but not if you close it.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onPrimaryContainer,
               ),

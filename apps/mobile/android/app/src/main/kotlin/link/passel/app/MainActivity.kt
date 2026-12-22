@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
     private var pendingShare: Share? = null
     private var shareChannel: MethodChannel? = null
     private var phoneFiles: PhoneFiles? = null
+    private var transfers: Transfers? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored activity, or one opened again from recents, still holds the share it started
@@ -77,6 +78,9 @@ class MainActivity : FlutterActivity() {
         // Picking, reading, saving and opening files (lib/files/phone_files.dart)
         val files = PhoneFiles(this, messenger).also { phoneFiles = it }
 
+        // Going on with a file in the background (lib/files/background_transfers.dart)
+        transfers = Transfers(applicationContext, messenger)
+
         // A share to Passel: Dart takes it once, at start and each time "shared" says there's more
         shareChannel = MethodChannel(messenger, "link.passel.app/share").also {
             it.setMethodCallHandler { call, result ->
@@ -104,6 +108,8 @@ class MainActivity : FlutterActivity() {
         shareChannel = null
         phoneFiles?.dispose()
         phoneFiles = null
+        transfers?.dispose()
+        transfers = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

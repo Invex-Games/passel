@@ -135,12 +135,18 @@ Files are sent, saved and opened as [the contract](../../docs/api/README.md#file
 
 ### Leaving the app
 
-Android cuts an app with nothing running in the foreground off from the network soon after it leaves the screen. On the emulator with Android 16, the API saw an upload's connection close about 9 seconds after Home, and the app lost it about 5 seconds after the screen locked. So a large file doesn't survive either, and Passel doesn't pretend that it does: the file fails, says why, and offers to start again. A download is the same. Until then:
+A file that is being sent, saved or fetched to open carries on when the user leaves Passel or the screen locks. Android cuts an app with nothing running in the foreground off from the network soon after it leaves the screen: on the emulator with Android 16, the API saw an upload's connection close about 9 seconds after Home. So meanwhile the app runs a foreground service, of the type `dataSync`. `lib/files/background_transfers.dart` holds the rules, and `Transfers.kt` and `TransferService.kt` Android's side of them.
 
-- The screen stays on by itself while a file is on its way, which needs no permission.
-- Back leaves the app, as Home does, instead of closing it, so a file that is nearly there can finish.
+- **Only while a file is on its way:** from the first one until there is none, across the whole queue, and never for the feed's live stream or a push. The service moves nothing itself. That it runs is what keeps the app going and on the network, and the file goes on as if the app were open. With the screen off the phone would still sleep between two parts of a file, so the service holds a wake lock, for 3 minutes each time something moves.
+- **The live stream** stays open while the service runs, because Android gives the network to the whole app. That is also how a deletion or a sign-out on another device still stops a file. Once the service has ended, Android cuts the stream as before.
+- **The notification** says what is on its way and how far it is, as in "Sending file 2 of 5", and opens Passel. It has a quiet channel of its own. With Passel's notifications off it doesn't show, and the files carry on all the same. No permission is asked for: Android grants the three in the manifest when the app is installed.
+- **A file that fails while Passel isn't on the screen** is told by a notification, which goes when the user comes back, or once the file turns out to have arrived after all. One that gets through isn't told.
+- **A file fetched to open** isn't opened while Passel isn't on the screen, since Android doesn't let an app in the background open another. Open then finds it there.
+- **Android may refuse the service, or end it:** when the user has restricted Passel's battery use, and since Android 15 once the service has run for 6 hours of the last 24 without the user opening Passel. A file then needs Passel to stay open. The card of one being sent says so, and the screen stays on by itself. One that Android stops fails, says why, and offers to start again. When the service ends while Passel isn't on the screen, the app gives up what is on its way at once, while it can still tell the user.
+- **Closing Passel**, as by swiping it away from the recent apps, stops the files. A notification says so, and nothing stays of a file that was being saved. Android's own list of active apps has a Stop that ends Passel without a word: then nothing is told, and what is left of a save is deleted at the next start.
+- **Back** leaves the app while a file is on its way, as Home does, instead of closing it.
 
-Going on in the background would take a foreground service or a user-initiated data transfer job, each with new permissions, which is the owner's decision.
+Android also has user-initiated data transfer jobs for this. On the emulator with Android 16 one did exactly as well as the service, but they exist only since Android 14, and the older versions would need the service as well.
 
 ### Saving and opening
 
@@ -196,12 +202,12 @@ A release build reports the app's unhandled errors to `POST /api/client-errors` 
 | `lib/auth/` | Google sign-in, Passel's tokens and refreshing them, and their secure storage |
 | `lib/errors/` | The error reporter and its hooks |
 | `lib/feed/` | The feed's state: resync, live events, paging, late responses, and deleting items |
-| `lib/files/` | The files on their way, those being saved or opened, the pictures of images, the files' names, and the channel to `PhoneFiles.kt` |
+| `lib/files/` | The files on their way, those being saved or opened, going on with both in the background, the pictures of images, the files' names, and the channels to `PhoneFiles.kt` and `Transfers.kt` |
 | `lib/push/` | Registering for push, the background handler, the notifications and what push keeps in secure storage |
 | `lib/share/` | The text or files other apps share, from `MainActivity` |
 | `lib/theme/` | The theme from the tokens (`passel_tokens.g.dart` is generated: don't edit it), and spring motion |
 | `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards with their pictures and the dialog that deletes one, the files on their way, the send sheet, the notification prompt and the device list |
-| `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM, the notifications and the phone's files, driven step by step by the tests |
+| `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM, the notifications, the phone's files and Android's foreground service, driven step by step by the tests |
 | `tool/` | The [stub API](#run-it) |
 | `assets/fonts/` | Roboto Flex, under the SIL Open Font License |
 | `docs/screenshots/` | The feed in the brand palette and in the wallpaper's colours, light and dark |

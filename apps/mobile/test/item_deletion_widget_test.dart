@@ -339,7 +339,6 @@ void main() {
     expect(phone.writers.single.isDiscarded, isTrue);
     expect(find.text('Not saved: "menu.pdf" was deleted.'), findsOneWidget);
     expect(find.text('Saved'), findsNothing);
-    expect(phone.screenOn, [true, false]);
 
     // The API's own answer comes after the stream's, and changes nothing
     api.deleteItemRequests.single.succeed(null);
