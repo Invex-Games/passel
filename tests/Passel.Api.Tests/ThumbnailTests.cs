@@ -460,6 +460,28 @@ public sealed class ThumbnailTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task One_whose_client_gave_up_is_made_all_the_same_and_alerts_nobody()
+    {
+        using var logs = new CapturedLogs();
+        await using var api = FileTests.Start(fixture.ConnectionString, [], logs);
+        using var client = api.CreateClient(Users.New());
+        var item = await FileTests.SendFile(client, Pictures.Photo(3000, 3000, SKEncodedImageFormat.Png), "x.png");
+        var thumbnails = api.Services.GetRequiredService<Thumbnails>();
+
+        // As when its card is scrolled off the screen
+        using var gaveUp = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var request = client.GetAsync($"/api/items/{FileTests.Id(item)}/thumbnail", gaveUp.Token);
+        await FileTests.Eventually(() => thumbnails.Waiting == 1);
+        await gaveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+
+        await FileTests.Eventually(() => thumbnails.Waiting == 0);
+        Assert.NotEqual(0, new FileInfo(Assert.Single(FileTests.Temps(api))).Length);
+        Assert.DoesNotContain(logs.All, e => e.Level >= LogLevel.Warning && e.Category.StartsWith("Passel."));
+        Assert.DoesNotContain(logs.All, e => e.Level >= LogLevel.Error);
+    }
+
+    [Fact]
     public async Task Many_images_at_once_are_all_made_and_the_feed_does_not_wait_for_them()
     {
         await using var api = FileTests.Start(fixture.ConnectionString, []);

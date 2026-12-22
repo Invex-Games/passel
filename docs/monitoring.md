@@ -144,8 +144,8 @@ What the API logs about files ([0019](decisions/0019-files.md)) names one by its
 |-|-|-|
 | Warning | `Refused an upload: the disk has ... bytes free` | The disk is down to the margin an upload must leave ([Deploying](deploying.md#files)). Each such upload also answers 507, so three in 10 minutes set off **Passel API 5xx responses**. Links and notes still work. Make room on the disk |
 | Warning | `Could not delete a file's bytes; the sweep will try again` | Its record is gone, so nobody can reach it, but its bytes are still on the disk |
-| Warning | `Stopped making the thumbnail of file ...: it took too much time`, or `memory` | An image that is damaged, or was made to do harm. Its process was ended, and the item shows an icon. The API tries again a day later, if someone looks at it |
-| Warning | `Making the thumbnail of file ... crashed its process, with exit code ...` | The same. 139 and 134 are a fault in the decoder: if they keep coming, look for a newer SkiaSharp. 137 is the kernel's, when the server ran out of memory |
+| Warning | `Stopped making the thumbnail of file ...: it took too much time`, or `memory` | An image that is damaged, was made to do harm, or is a very large progressive JPEG. Its process was ended, and the item shows an icon. The API tries again a day later, if someone looks at it |
+| Warning | `Making the thumbnail of file ... crashed its process, with exit code ...` | A damaged or harmful image again, with the same result. 139 and 134 are a fault in the decoder: if they keep coming, look for a newer SkiaSharp. 137 is the kernel's, when the server ran out of memory |
 | Warning | `Could not keep a thumbnail; it is made again next time` | Writing it to the `files` volume failed. Uploads most likely fail as well |
 | Error | `Could not delete the bytes of ... files that nothing refers to` | The sweep failed to delete them too. Someone was told they are gone, so look at the `files` volume's owner and mode: it belongs to the API's user, 1654, with mode 700 |
 | Error | `The files' sweep failed; it runs again later` | Usually PostgreSQL was away. Look at it if it keeps coming, every 15 minutes |

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace Passel.Api.Files;
@@ -42,14 +43,29 @@ internal static class ThumbnailCommand
         }
     }
 
-    /// <summary>The API and the database go first: for the processor, and when the server runs out of memory.</summary>
+    /// <summary>
+    ///     The API and the database go first: for the processor, and when the server runs out of memory. A host that
+    ///     doesn't allow one of these still gets its thumbnails.
+    /// </summary>
     private static void GiveWay()
     {
-        using (var self = Process.GetCurrentProcess())
+        try
+        {
+            using var self = Process.GetCurrentProcess();
             self.PriorityClass = ProcessPriorityClass.BelowNormal;
+        }
+        catch (Win32Exception)
+        {
+        }
 
-        // The first process the kernel ends when there is no memory left. Any process may say so of itself
-        if (OperatingSystem.IsLinux())
-            File.WriteAllText("/proc/self/oom_score_adj", "1000");
+        try
+        {
+            // The first process the kernel ends when there is no memory left. Any process may say so of itself
+            if (OperatingSystem.IsLinux())
+                File.WriteAllText("/proc/self/oom_score_adj", "1000");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 }
