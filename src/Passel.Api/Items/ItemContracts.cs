@@ -6,8 +6,9 @@ namespace Passel.Api.Items;
 // contract and the storage can change separately.
 
 /// <summary>
-///     An item as the API returns it: <c>Note</c>, <c>Link</c> or <c>File</c>, told apart by <c>kind</c>. The properties come in the
-///     order of the contract's examples: <c>kind</c>, <c>id</c>, <c>createdAt</c>, then the kind's own.
+///     An item as the API returns it: <c>Note</c>, <c>Link</c> or <c>File</c>, told apart by <c>kind</c>. The
+///     properties come in the order of the contract's examples: <c>kind</c>, <c>id</c>, <c>createdAt</c>, then the
+///     kind's own.
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(NoteResponse), "note")]

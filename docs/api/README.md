@@ -246,9 +246,9 @@ A file takes two requests: an upload of its bytes, and a send that names the upl
 ```
 
 - **The body is the bytes as they are,** not a form. The request's `Content-Type` isn't used, and the file's name isn't part of this request.
-- **Send a `Content-Length` when the size is known,** as `fetch` does for a `File` or a `Blob`. Then an upload that can't fit is refused before it starts. A chunked body works too.
+- **Send a `Content-Length` when the size is known,** as `fetch` does for a `File` or a `Blob`. Then an upload that can't fit is refused before it starts. A chunked body works too, but two of them that run at once and don't both fit can both be refused.
 - **Check the size first.** A client doesn't start an upload over 100 MB, and shows its own message. A refusal can come while the client is still sending, and some clients then report a network error instead of the answer.
-- **One request, from start to end.** An upload that breaks off leaves nothing behind, and the client starts it again from the beginning. One that sends no bytes for two minutes gets **408**.
+- **One request, from start to end.** An upload that breaks off leaves nothing behind, and the client starts it again from the beginning. One that sends no bytes for two minutes gets **408**. An upload whose connection was lost can count towards the user's 1 GB for those two minutes, so a retry right after it can get **409** although the file fits.
 - **It waits an hour to be sent.** After that the API deletes it, within 15 minutes, and the user uploads the file again.
 
 ### Sending a file

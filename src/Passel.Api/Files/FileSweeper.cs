@@ -35,7 +35,8 @@ public sealed partial class FileSweeper(
             {
                 await Sweep(stoppingToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // Only the API's own stop ends the loop: anything else that gets out would stop the API
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 LogFailed(ex);
             }
