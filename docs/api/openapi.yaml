@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.5.0
+  version: 0.6.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
@@ -282,9 +282,8 @@ paths:
         API version doesn't know, as the feed does. The response is streamed as it is read, so a
         large export starts at once.
 
-        Files arrive later: then file items appear in `items` like the others, and the files'
-        contents come as a zip, from an endpoint of their own, with each file named by its item's
-        `id`. This document's shape stays as it is.
+        File items appear in `items` like the others. The files' contents come as a zip, from
+        `GET /api/me/export/files`.
       responses:
         '200':
           description: The export.
@@ -305,6 +304,55 @@ paths:
                 $ref: '#/components/schemas/AccountExport'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/me/export/files:
+    get:
+      tags: [Me]
+      operationId: exportFiles
+      summary: Export the signed-in user's files
+      description: |
+        The contents of every file the caller has sent, newest first, as one zip to save as a file.
+        Each is named by its item's `id`, with no extension: `GET /api/me/export` has the names. It
+        holds the caller's own files only, and no upload that wasn't sent.
+
+        The zip is made as it is sent, with the files stored uncompressed, so `Content-Length` is
+        exact. Anything that goes wrong once it has begun breaks the connection off, a file deleted
+        before the zip reached it included: the body then ends in an error, short of its length, and
+        the client throws it away and starts again. Ranges aren't answered. "Exporting the files" in
+        the README has the rest.
+
+        A file whose contents the server has lost is listed, by its item's `id`, in an entry named
+        `missing.txt`, which the zip has only then.
+      responses:
+        '200':
+          description: The zip.
+          headers:
+            Content-Length:
+              description: The zip's exact length. Fewer bytes are not an export.
+              schema:
+                type: integer
+            Content-Disposition:
+              description: |
+                `attachment`, with a file name of `passel-files-<date>.zip`, the date in UTC.
+              schema:
+                type: string
+                example: attachment; filename="passel-files-2026-12-22.zip"
+            Content-Security-Policy:
+              $ref: '#/components/headers/FilePolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '204':
+          description: The caller has no files.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/ExportTooManyRequests'
   /api/items:
     get:
       tags: [Items]
@@ -1024,6 +1072,26 @@ components:
             title: Too Many Requests
             status: 429
             detail: At most 60 uploads a minute. Try again after Retry-After seconds.
+    ExportTooManyRequests:
+      description: |
+        An export of the caller's files is running already, on this device or another. Try again
+        when it is done.
+      headers:
+        Retry-After:
+          description: |
+            How many seconds to wait before asking again. Nobody knows when the running export ends.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://tools.ietf.org/html/rfc6585#section-4
+            title: Too Many Requests
+            status: 429
+            detail: Your files are being exported already. Try again when that export is done.
     AuthTooManyRequests:
       description: |
         Too many requests to this endpoint from this client address this minute. Try again after

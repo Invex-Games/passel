@@ -85,6 +85,14 @@ public sealed partial class FileStorage
         }
     }
 
+    /// <summary>How many bytes of a file are there, or null when there is no such file.</summary>
+    public long? Length(Guid id)
+    {
+        var file = new FileInfo(FinalPath(id));
+
+        return file.Exists ? file.Length : null;
+    }
+
     /// <summary>
     ///     Deletes a file's bytes; ones already gone count as deleted. A failure is logged and answered with false, not
     ///     thrown: the row is gone by now, so the sweep tries again.

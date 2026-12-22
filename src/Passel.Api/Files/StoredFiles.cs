@@ -10,6 +10,9 @@ namespace Passel.Api.Files;
 /// <summary>A finished upload: its id, its size, and the type its bytes say it is.</summary>
 public sealed record StoredFile(Guid Id, long Size, string MediaType);
 
+/// <summary>A file that was sent: its id, its item's, its size, and when it was uploaded.</summary>
+public readonly record struct SentFile(Guid Id, Guid ItemId, long Size, DateTimeOffset CreatedAt);
+
 /// <summary>What became of a finished upload.</summary>
 public enum AddOutcome
 {
@@ -74,6 +77,25 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
         Installations.AddParameters(command.Parameters, userId);
 
         return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    /// <summary>The user's files that were sent, newest first, as the feed has them. Not the uploads that wait to be.</summary>
+    public async Task<List<SentFile>> Sent(Guid userId, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"select id, item_id, size, created_at from {Table} where user_id = $1 and item_id is not null order by item_id desc");
+
+        Installations.AddParameters(command.Parameters, userId);
+
+        var sent = new List<SentFile>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        while (await reader.ReadAsync(cancellationToken))
+            sent.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetInt64(2),
+                reader.GetFieldValue<DateTimeOffset>(3)));
+
+        return sent;
     }
 
     /// <summary>Records a finished upload, if it fits in the user's quota.</summary>

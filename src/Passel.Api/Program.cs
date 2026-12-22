@@ -102,6 +102,8 @@ builder.Services.AddSingleton<StoredFiles>();
 builder.Services.AddSingleton<UploadsInProgress>();
 builder.Services.AddSingleton<DiskSpace>();
 builder.Services.AddSingleton<FileUploads>();
+builder.Services.AddSingleton<ExportsInProgress>();
+builder.Services.AddSingleton<FileExports>();
 builder.Services.AddHostedService<FileSweeper>();
 
 // How long the API, when it is stopped, waits for the requests still running. A transfer over a slow connection can take
