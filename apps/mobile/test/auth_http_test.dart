@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -58,6 +59,18 @@ void main() {
         expect(tokens.user.name, 'Test User');
       },
     );
+
+    test('a refresh whose TLS handshake failed is a network failure', () async {
+      final api = HttpAuthApi(
+        client: MockClient((_) async => throw const HandshakeException()),
+        baseUri: base,
+      );
+
+      await expectLater(
+        api.refresh('EXAMPLE-refresh-token-NOT-REAL'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', isNull)),
+      );
+    });
 
     test('refresh sends the refresh token, as the fixture has it', () async {
       late http.Request seen;

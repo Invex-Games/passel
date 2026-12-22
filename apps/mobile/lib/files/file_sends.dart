@@ -198,8 +198,8 @@ final class FileSends extends Notifier<FileSendsState> {
   /// Tries a failed file again.
   void retry(int id) => _retry(_jobs.where((job) => job.id == id));
 
-  /// Tries every failed file again that trying again may help, but for those that may have arrived:
-  /// the user decides about each of them.
+  /// Tries every failed file again that trying again may help, but for those that would be uploaded
+  /// again though they may have arrived: the user decides about each of them.
   void retryAll() => _retry(_jobs.where((job) => !job.mayHaveArrived));
 
   void _retry(Iterable<_Job> jobs) {
