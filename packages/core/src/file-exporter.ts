@@ -88,6 +88,17 @@ export async function chooseExportTarget(
     return fileTarget(handle);
 }
 
+/** The browser won't write to the place the user chose. */
+class PlaceError extends Error {
+    /** Whether choosing the place may have left an empty file there. */
+    readonly leftEmpty: boolean;
+
+    constructor(leftEmpty: boolean, cause: unknown) {
+        super('The chosen place could not be written to', { cause });
+        this.leftEmpty = leftEmpty;
+    }
+}
+
 /** The file the user chose. The browser writes to a file beside it, which takes its place only when it is closed. */
 async function fileTarget(handle: SaveFileHandle): Promise<ExportTarget> {
     // Choosing a file creates it, or empties the one that was there. One that isn't empty isn't this export's to delete.
@@ -107,8 +118,7 @@ async function fileTarget(handle: SaveFileHandle): Promise<ExportTarget> {
     try {
         file = await handle.createWritable();
     } catch (error) {
-        await removeEmpty();
-        throw error;
+        throw new PlaceError(!(await removeEmpty()), error);
     }
     return {
         name: handle.name,
@@ -218,8 +228,9 @@ export class FileExporter {
         try {
             const target = await this.#choose(defaultFilesExportName(new Date(this.#now())));
             end = target ? await this.#exportTo(target, signal) : idle;
-        } catch {
+        } catch (error) {
             end = failed('Your browser couldn’t save the export there. Start again, and choose another place.');
+            if (error instanceof PlaceError && error.leftEmpty) end = withEmptyFile(end);
         }
         this.#running = null;
         this.#set(end);
@@ -245,7 +256,7 @@ export class FileExporter {
             end = signal.aborted ? { ...idle, phase: 'stopped', message: 'The export was stopped, and nothing was saved.' } : this.#failure(error);
         }
         if (end.phase === 'saved' || (await target.discard())) return end;
-        return { ...end, message: `${end.message} An empty file may be left where you chose to save it.` };
+        return withEmptyFile(end);
     }
 
     async #receive(target: ExportTarget, signal: AbortSignal): Promise<FilesExport> {
@@ -311,6 +322,12 @@ export class FileExporter {
 }
 
 const failed = (message: string): FilesExport => ({ ...idle, phase: 'failed', message });
+
+/** An end that also says that the empty file, which choosing a place makes, may still be there. */
+const withEmptyFile = (end: FilesExport): FilesExport => ({
+    ...end,
+    message: `${end.message} An empty file may be left where you chose to save it.`,
+});
 
 async function saving(step: Promise<void>): Promise<void> {
     try {

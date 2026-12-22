@@ -385,9 +385,23 @@ describe('FileExporter', () => {
         const { fake, disk, exporter } = exporting();
         disk.createWritable = () => Promise.reject(new DOMException('No', 'NotAllowedError'));
         await exporter.start();
-        expect(exporter.state).toMatchObject({ phase: 'failed', message: expect.stringContaining('choose another place') });
+        expect(exporter.state).toMatchObject({ phase: 'failed', message: expect.stringMatching(/choose another place\.$/) });
         expect(fake.requests).toEqual([]);
         expect(disk.content).toBeNull();
+    });
+
+    it('says when that leaves an empty file it couldn’t delete', async () => {
+        const { fake, disk, exporter } = exporting();
+        disk.createWritable = () => Promise.reject(new DOMException('No', 'NotAllowedError'));
+        disk.onremove = () => {
+            throw new DOMException('No', 'NotAllowedError');
+        };
+        await exporter.start();
+        expect(exporter.state).toMatchObject({
+            phase: 'failed',
+            message: expect.stringMatching(/choose another place\. An empty file may be left where you chose to save it\.$/),
+        });
+        expect(fake.requests).toEqual([]);
     });
 
     it('tells how far it is at most ten times a second', async () => {
