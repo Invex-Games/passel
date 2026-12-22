@@ -68,7 +68,7 @@ public sealed class FileSweeperTests(ApiFixture fixture)
     }
 
     [Fact]
-    public async Task An_upload_in_progress_survives_a_sweep_however_long_it_takes()
+    public async Task An_upload_in_progress_survives_a_sweep()
     {
         await using var database = await SchemaDatabase.Create(fixture);
         await using var api = FileTests.Start(database.Admin, []);
@@ -79,8 +79,8 @@ public sealed class FileSweeperTests(ApiFixture fixture)
         await upload.Send(new byte[1000]);
         await FileTests.Eventually(() => FileTests.Temps(api).Length == 1);
 
-        // Begun long ago, and still written to
-        File.SetCreationTimeUtc(FileTests.Temps(api)[0], DateTime.UtcNow.AddHours(-5));
+        // Quiet for far longer than an upload may be, but not for the hour that makes it nobody's
+        Age(FileTests.Temps(api), TimeSpan.FromMinutes(55));
         await FileTests.Sweeper(api).Sweep(Ct);
         Assert.Single(FileTests.Temps(api));
 

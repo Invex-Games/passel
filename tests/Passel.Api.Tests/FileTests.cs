@@ -188,6 +188,13 @@ public sealed class FileTests(ApiFixture fixture)
             Assert.Equal("bytes */300000", past.Content.Headers.ContentRange?.ToString());
         }
 
+        // Several at once get the whole file
+        using (var several = await Get(client, path, r => r.Headers.TryAddWithoutValidation("Range", "bytes=0-9,20-29")))
+        {
+            Assert.Equal(HttpStatusCode.OK, several.StatusCode);
+            Assert.Equal(bytes, await several.Content.ReadAsByteArrayAsync(Ct));
+        }
+
         // If-Range: the rest of the same file, but the whole of what isn't
         using var whole = await client.GetAsync(path, Ct);
         var tag = whole.Headers.ETag!;
