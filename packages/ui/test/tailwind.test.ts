@@ -27,6 +27,18 @@ async function loadStylesheet(id: string, base: string) {
     return { path, base: dirname(path), content: readFileSync(path, 'utf8') };
 }
 
+/** What fixes the size of an image's picture on its card, and fades it in. */
+const pictureClasses = [
+    'w-full',
+    'aspect-4/3',
+    'max-h-[50svh]',
+    'max-h-70',
+    'bg-current/12',
+    'transition-opacity',
+    'starting:opacity-0',
+    'motion-reduce:transition-none',
+];
+
 let css = '';
 
 beforeAll(async () => {
@@ -46,6 +58,7 @@ beforeAll(async () => {
         'ease-emphasized-decelerate',
         'bg-blue-500',
         'text-red-600',
+        ...pictureClasses,
         ...focusRing.split(' '),
     ]);
 });
@@ -81,6 +94,27 @@ describe('the Tailwind theme', () => {
         // outline-none sets --tw-outline-style to none, and outline-3 reads it, so the ring must set the style itself.
         const solid = /\.focus-visible\\:outline-solid:focus-visible \{[^}]*--tw-outline-style: solid/.exec(css);
         expect(solid).not.toBeNull();
+    });
+
+    it('gives a picture its size before it arrives, and no more than half of the window or of the popup', () => {
+        expect(css).toMatch(/\.w-full \{\s*width: 100%/);
+        expect(css).toMatch(/\.aspect-4\\\/3 \{\s*aspect-ratio: 4\s*\/\s*3/);
+        expect(css).toMatch(/\.max-h-\\\[50svh\\\] \{\s*max-height: 50svh/);
+        // 70 steps of 4 px are 280 px: half of the 560 px that popup.css gives the popup at least.
+        expect(css).toMatch(/\.max-h-70 \{\s*max-height: calc\(var\(--spacing\) \* 70\)/);
+        expect(css).toMatch(/--spacing: 0\.25rem/);
+    });
+
+    it('fades in a picture that loads before the browser first draws it', () => {
+        expect(css).toMatch(/@starting-style \{\s*\.starting\\:opacity-0 \{\s*opacity: 0/);
+    });
+
+    it('shows a picture at once with reduced motion', () => {
+        const fades = css.indexOf('.transition-opacity {');
+        const still = /@media \(prefers-reduced-motion: reduce\) \{\s*\.motion-reduce\\:transition-none \{\s*transition-property: none/.exec(css);
+        expect(fades).toBeGreaterThan(-1);
+        // Later in the sheet, so that it wins.
+        expect(still!.index).toBeGreaterThan(fades);
     });
 
     it('keeps the tokens in the stylesheet', () => {

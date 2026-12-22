@@ -6,7 +6,7 @@
     outcome the popup didn't see, such as "Passel is full", waits for it in storage.session.
 -->
 <script lang="ts">
-    import { FeedStore, FileSaver, FileSender, type ApiClient, type SessionState } from '@passel/core';
+    import { FeedStore, FileSaver, FileSender, Thumbnails, type ApiClient, type SessionState } from '@passel/core';
     import { Button, LegalLinks, SignInScreen } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
@@ -85,6 +85,7 @@
         readonly store: FeedStore;
         readonly files: FileSender;
         readonly saver: FileSaver;
+        readonly thumbnails: Thumbnails;
     }
 
     // One feed per signed-in user.
@@ -94,7 +95,14 @@
         if (feed?.id !== id || feed.store.state.status === 'signed-out') {
             const api = createApiClient(session);
             const store = new FeedStore({ api });
-            feed = { id, api, store, files: new FileSender({ api, feed: store }), saver: new FileSaver({ api, feed: store }) };
+            feed = {
+                id,
+                api,
+                store,
+                files: new FileSender({ api, feed: store }),
+                saver: new FileSaver({ api, feed: store }),
+                thumbnails: new Thumbnails({ api, feed: store }),
+            };
         }
         return feed;
     }
@@ -121,6 +129,7 @@
                     store={feedFor(current.user.id).store}
                     files={feedFor(current.user.id).files}
                     saver={feedFor(current.user.id).saver}
+                    thumbnails={feedFor(current.user.id).thumbnails}
                     user={current.user.name ?? 'your Google account'}
                     onaccount={() => (view = 'account')}
                     {signedOutMessage}
@@ -130,6 +139,7 @@
                 <PopupFeed
                     store={feedFor(current.user.id).store}
                     saver={feedFor(current.user.id).saver}
+                    thumbnails={feedFor(current.user.id).thumbnails}
                     user={current.user.name ?? 'your Google account'}
                     onaccount={() => (view = 'account')}
                     {signedOutMessage}

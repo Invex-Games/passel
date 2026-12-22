@@ -16,7 +16,8 @@
 //
 // It keeps files in memory, under the API's limits. To see a client's upload refused, lower them: PASSEL_STUB_FILE_MB
 // (100, the largest file), PASSEL_STUB_STORAGE_MB (1024, all of a user's files), or set PASSEL_STUB_DISK_FULL=1 for the
-// server's own disk being full. Unlike the API, it reads the whole upload before it refuses it.
+// server's own disk being full. Unlike the API, it reads the whole upload before it refuses it. The thumbnail of an image
+// is the image itself, not a smaller copy.
 
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';

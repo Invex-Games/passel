@@ -114,7 +114,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `.devcontainer/` | The dev container for Codespaces, VS Code and Rider |
 | `.claude/settings.json` | Shared Claude Code permissions for the routine commands |
 | `package.json` | The npm workspace's root: `packages/*` and `apps/*` |
-| `packages/core/` | The client core with no framework: the API client, Google sign-in's tokens (`AuthSession`: refresh, rotation and sign-out), the event stream reader, the feed store, and sending and saving files (`FileSender`, `FileSaver`), and a fake API (`testing/`) for tests and local runs |
+| `packages/core/` | The client core with no framework: the API client, Google sign-in's tokens (`AuthSession`: refresh, rotation and sign-out), the event stream reader, the feed store, sending and saving files (`FileSender`, `FileSaver`), and the pictures of images (`Thumbnails`), and a fake API (`testing/`) for tests and local runs |
 | `packages/ui/` | The design tokens (`src/tokens/`), the outputs generated from them, and the Material 3 Svelte components (`src/components/`) |
 | `apps/web/` | The SvelteKit web app, with the static adapter and the PWA plugin |
 | `apps/extension/` | The WXT Chrome extension (Manifest V3): the popup, the background service worker, and the same app in a tab (`entrypoints/files/`), which sends files and saves large ones |

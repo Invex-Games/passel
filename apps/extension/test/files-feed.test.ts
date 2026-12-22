@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The page in a tab, opened to save a file: that file has a card of its own above the feed.
-import { ApiClient, FeedStore, FileSaver, FileSender, type SavedFile } from '@passel/core';
-import { FakePassel } from '@passel/core/testing';
+import { ApiClient, FeedStore, FileSaver, FileSender, Thumbnails, type SavedFile } from '@passel/core';
+import { FakePassel, FakeScreen, pngBytes } from '@passel/core/testing';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FilesFeed from '../entrypoints/files/FilesFeed.svelte';
@@ -23,6 +23,7 @@ afterEach(async () => {
     component = undefined;
     document.body.innerHTML = '';
     location.hash = '';
+    vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {
@@ -41,7 +42,8 @@ async function open(saveId: string) {
     const files = new FileSender({ api, feed: store });
     const saver = new FileSaver({ api, feed: store, save: (file) => saved.push(file) });
     const target = document.body.appendChild(document.createElement('div'));
-    component = mount(FilesFeed, { target, props: { api, store, files, saver, user: 'dev', onaccount: () => {}, active: true } });
+    const thumbnails = new Thumbnails({ api, feed: store });
+    component = mount(FilesFeed, { target, props: { api, store, files, saver, thumbnails, user: 'dev', onaccount: () => {}, active: true } });
     await settle();
     return { saved };
 }
@@ -80,6 +82,28 @@ describe('the file that the page was opened to save', () => {
         expect(wanted()).toBeNull();
         expect(document.body.textContent).toContain('“film.mp4” was deleted before it was saved.');
         expect(saved).toEqual([]);
+    });
+
+    it('shows its picture on both of its cards, asked for once, until it is deleted', async () => {
+        const screen = new FakeScreen();
+        vi.stubGlobal('URL', screen.URL);
+        vi.stubGlobal('IntersectionObserver', screen.IntersectionObserver);
+        const item = fake.storeFile('dev', 'cat.png', pngBytes());
+        await open(item.id);
+        const pictures = [...document.querySelectorAll<HTMLImageElement>('article img')].map((img) => img.src);
+        expect(pictures).toEqual([...screen.urls.keys(), ...screen.urls.keys()]);
+        expect(wanted()!.querySelector('img')).not.toBeNull();
+        expect(fake.requests.filter((request) => request.endsWith('/thumbnail'))).toHaveLength(1);
+
+        // The card in the list leaves the screen; the one above the feed keeps the picture.
+        screen.show((element) => wanted()!.contains(element));
+        await settle();
+        expect(screen.urls.size).toBe(1);
+
+        fake.remove('dev', item.id);
+        await settle();
+        expect(document.querySelector('article')).toBeNull();
+        expect(screen.urls.size).toBe(0);
     });
 
     it('says so when it was deleted before the page opened', async () => {

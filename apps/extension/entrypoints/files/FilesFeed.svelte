@@ -4,7 +4,16 @@
     file (`#save=<id>`), it shows that file first and starts saving it, until the file is deleted.
 -->
 <script lang="ts">
-    import { ApiError, type ApiClient, type FeedStore, type FileItem, type FileSaver, type FileSender, type Item } from '@passel/core';
+    import {
+        ApiError,
+        type ApiClient,
+        type FeedStore,
+        type FileItem,
+        type FileSaver,
+        type FileSender,
+        type Item,
+        type Thumbnails,
+    } from '@passel/core';
     import { FeedItemCard, FeedScreen, LegalLinks, Snackbar } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
@@ -16,6 +25,7 @@
         store: FeedStore;
         files: FileSender;
         saver: FileSaver;
+        thumbnails: Thumbnails;
         /** Who is signed in. */
         user: string;
         /** Opens the account screen, with the devices and Sign out. */
@@ -26,7 +36,7 @@
         active: boolean;
     }
 
-    let { api, store, files, saver, user, onaccount, signedOutMessage, active }: Props = $props();
+    let { api, store, files, saver, thumbnails, user, onaccount, signedOutMessage, active }: Props = $props();
 
     /** The file the page was opened to save. */
     let wanted = $state<FileItem | null>(null);
@@ -60,7 +70,7 @@
     }
 </script>
 
-<FeedScreen {store} {files} {saver} {user} {onaccount} {signedOutMessage} {active} top={shown ? wantedFile : undefined}>
+<FeedScreen {store} {files} {saver} {thumbnails} {user} {onaccount} {signedOutMessage} {active} top={shown ? wantedFile : undefined}>
     {#snippet footer()}
         <LegalLinks origin={websiteOrigin} newTab />
     {/snippet}
@@ -78,6 +88,7 @@
                 deletion={feed.current.deletions.get(item.id)}
                 ondelete={(button) => askToDelete(item, button)}
                 onretrydelete={() => void store.delete(item.id)}
+                {thumbnails}
             />
         </section>
     {/if}
