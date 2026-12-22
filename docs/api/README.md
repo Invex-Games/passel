@@ -15,6 +15,7 @@
 | `GET /api/me` | The signed-in user |
 | `DELETE /api/me` | Deletes the signed-in user's account, at once |
 | `GET /api/me/export` | The signed-in user's items, as one JSON file |
+| `GET /api/me/export/files` | The signed-in user's files, as one zip |
 | `GET /api/items` | The feed: one page of items, newest first |
 | `POST /api/items` | Sends a note, a link or an uploaded file |
 | `GET /api/items/{id}` | One item |
@@ -124,7 +125,7 @@ Authorization: Dev dev
 
 ### JSON
 
-- **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names. The exceptions are a file's bytes: an [upload](#uploading)'s request and a [download](#downloading)'s response.
+- **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names. The exceptions are files' bytes: an [upload](#uploading)'s request, a [download](#downloading)'s response, and the zip of an [export](#exporting-the-files).
 - **Responses always include nullable properties,** as `null` when they have no value. In requests, an optional property may be left out or sent as `null`, to the same effect.
 - **Unknown properties are ignored,** by the API in requests and by the clients in responses. New properties can arrive without a new API version.
 - **Requests are at most 1 MB.** That holds the longest note even when every character is written as a `\uXXXX` escape. A larger body gets **413**, and a body that isn't `application/json` gets **415**. An [upload](#uploading) has its own limit and takes any type.
@@ -198,7 +199,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 
 | Status | When |
 |-|-|
-| 200, 201, 204 | Success. A send answers **201** with the whole item and a `Location` of `/api/items/{id}`; a delete answers **204** with no body |
+| 200, 201, 204 | Success. A send answers **201** with the whole item and a `Location` of `/api/items/{id}`; a delete answers **204** with no body, and so does an [export of files](#exporting-the-files) for a user who has none |
 | 206, 304 | A [download](#downloading): the part asked for, or nothing new since the caller's copy |
 | 400 | A request that breaks a rule, an invalid `cursor` or `limit`, a deletion that doesn't name the caller's account, a send that names no upload waiting to be sent, or an upload that ended early |
 | 401 | No credentials, or credentials the API doesn't accept: refresh once, then sign in again. The body may be empty |
@@ -223,6 +224,7 @@ Past a limit the API answers **429** with `Retry-After`, a whole number of secon
 |-|-|-|
 | `POST /api/items` | 60 sends in any 60 seconds, per user ([0017](../decisions/0017-tokens-and-limits.md)) | Every send let through, one refused as invalid too. A send refused with 429 isn't counted, so room comes back as each send turns a minute old, and `Retry-After` says when the oldest does |
 | `POST /api/uploads` | 60 uploads in any 60 seconds, per user, apart from the sends ([0019](../decisions/0019-files.md)) | Every upload let through, one refused or given up too |
+| `GET /api/me/export/files` | One at a time, per user ([0019](../decisions/0019-files.md)) | The [export](#exporting-the-files) that is running, until its last byte or until it is broken off. `Retry-After` is how often to ask, not when it ends |
 | `POST /api/auth/google` | 10 a minute per client address | Every request let through, a refused sign-in too |
 | `POST /api/auth/refresh` | 30 a minute per client address, apart from sign-in's | Every request let through, a refused refresh too |
 | `POST /api/client-errors` | 10 a minute per client address, and 60 a minute in all | [Below](#client-error-reports) |
@@ -270,6 +272,7 @@ A file takes two requests: an upload of its bytes, and a send that names the upl
 - **For the owner only, with the access token.** There are no public or signed links, so a client fetches the file with its `Authorization` header and saves what it gets. A plain link or an `<img>` can't send one.
 - **Another user's file** gets the same **404** as one that doesn't exist, and so does an item that isn't a file.
 - **Ranges.** `Range: bytes=...` gets **206** with that part, so a download that broke off can go on where it stopped. The `ETag` is strong and never changes; send it as `If-Range`. A range past the end gets **416**. Several ranges at once get the whole file.
+- **All of them at once** come as one zip, from the [export](#exporting-the-files).
 - **Never shown as a page.** Every download has `Content-Disposition: attachment` with the file's name in both of its forms (`filename` in ASCII and `filename*` in UTF-8), `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
 ### The limits
@@ -284,7 +287,7 @@ The first two are the owner's ([0017](../decisions/0017-tokens-and-limits.md)). 
 
 ### Deleting a file
 
-Deleting the item deletes the bytes at once and gives the user their room back. [Deleting the account](#deleting) deletes every file of it, the uploads that wait to be sent too. Only the backups keep a copy, for up to 90 days. A download already running when the file is deleted goes on to its end.
+Deleting the item deletes the bytes at once and gives the user their room back. [Deleting the account](#deleting) deletes every file of it, the uploads that wait to be sent too. Only the backups keep a copy, for up to 90 days. A download already running when the file is deleted goes on to its end. An [export](#exporting-the-files) that hasn't reached the file yet breaks off.
 
 ## Client error reports
 
@@ -331,7 +334,30 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 - **The caller's own items only,** each in the same shape as in the feed, and all of them, with no paging. A kind this version of the API doesn't know is left out, as the feed leaves it out.
 - **To save as a file:** the response has `Content-Disposition: attachment` with the file name `passel-export-<date>.json` (the date in UTC), and `Cache-Control: no-store`.
 - **Streamed.** The API writes the items as it reads them, in one query, so the export is one consistent snapshot, and a large one starts arriving at once.
-- **Files** appear in `items` like any other kind, with their name, size and type. Their contents aren't in this document: they come [later](#later), as a zip from an endpoint of their own, each file named by its item's `id`. Until then a client downloads them [one by one](#downloading). This document's shape stays as it is; new properties may be added, which clients ignore.
+- **Files** appear in `items` like any other kind, with their name, size and type. Their contents aren't in this document: they come [as a zip](#exporting-the-files), from an endpoint of their own. New properties may be added to this document, which clients ignore.
+
+### Exporting the files
+
+`GET /api/me/export/files` answers **200** with the contents of every file the caller has sent, as one zip (`application/zip`).
+
+- **The caller's sent files only,** newest first, each named by its item's `id`, with no extension. The [export of the items](#exporting) says which name and type belong to an `id`. An upload that wasn't sent isn't in it.
+- **The two halves are two requests,** so an item sent or deleted in between is in only one of them.
+- **No files:** a user who has none gets **204**, with no body. A client says so, rather than save an empty file.
+- **To save as a file:** the response has `Content-Disposition: attachment` with the file name `passel-files-<date>.zip` (the date in UTC), and is as [closed to a browser](#downloading) as a download of one file.
+- **The length is exact.** The files are in the zip as they are, not compressed, so `Content-Length` gives its size from the start, for showing progress and for checking that there is room. The largest is a little over 1 GB.
+- **Whole, or broken off.** When anything goes wrong once the zip has begun, the API breaks the connection off, so reading the body fails before `Content-Length` bytes have arrived. It never ends the zip early: what did arrive lacks the list of entries that a zip ends with.
+- **After a break, start again from the beginning,** when the user asks for it: unlike other `GET`s, a client doesn't repeat this one on its own. It throws away what it has, and never offers that as an export. A `Range` is ignored, so an export can't go on where it stopped.
+- **What breaks it off:** the server stopping or failing, a client that takes no bytes, or hardly any, for two minutes, and a file that is deleted, by itself or with the account, before the zip has reached it. Started again, the zip holds the files there are by then. A file deleted after the zip has passed it stays in the zip.
+- **Before deleting the account,** a client lets a running export end, or tells the user that deleting stops it. There is nothing to start again from.
+- **Lost contents:** a file whose contents the server has lost can't be in the zip, and doesn't stop the others. The zip then also has `missing.txt`, a text for people that lists the `id` of each such item on a line of its own. No `id` has a dot, so a file never has that name.
+- **One at a time.** While an export of the same user runs, on any device, another gets **429** ([Rate limits](#rate-limits)). After a connection was lost without a word, the API can take two minutes to notice, and refuses a new export until then.
+- **The access token** is checked when the export starts, not while it runs, however long that takes. Refresh it first when it is close to its end.
+
+**Saving 1 GB in a browser.** The request needs the `Authorization` header, so it is a `fetch`, and the page saves what it gets:
+
+1. **Choose the place first, then `fetch`.** A file picker (`showSaveFilePicker`, where the browser has it) opens only shortly after a click, and an export that nobody reads for two minutes is broken off.
+2. **Write `response.body` to the file as it arrives.** `response.blob()` gathers the whole zip before the page can save any of it, so keep it for browsers that offer nothing better.
+3. **Keep the file only once the body has ended without an error** and `Content-Length` bytes were written. Otherwise delete it.
 
 ## Devices and push
 
@@ -502,7 +528,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 | Thumbnails | A small picture of an image file, made by the API ([poc-notes](../poc-notes.md)) |
 | Resumable uploads | An upload that goes on where it broke off, instead of starting again |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
-| Exporting files | The files of an [export](#exporting), as a zip, each named by its item's `id` ([0010](../decisions/0010-privacy-and-deletion.md)) |
 | Limits | A quota on the number of items, and caps on open event streams. The [rate limits](#rate-limits) and the [files' limits](#the-limits) are built |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

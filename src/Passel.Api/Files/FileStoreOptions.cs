@@ -32,6 +32,9 @@ public sealed class FileStoreOptions
     /// <summary>How often <see cref="FileSweeper" /> runs.</summary>
     public TimeSpan SweepInterval { get; set; } = TimeSpan.FromMinutes(15);
 
-    /// <summary>How long an upload may go without a byte before it is given up.</summary>
+    /// <summary>
+    ///     How long an upload may go without a byte before it is given up, and an export of files without its client
+    ///     taking any.
+    /// </summary>
     public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(2);
 }

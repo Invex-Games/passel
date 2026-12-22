@@ -736,12 +736,14 @@ public sealed class FileTests(ApiFixture fixture)
 
         var item = await SendFile(client, Encoding.UTF8.GetBytes(content), name);
         using var download = await client.GetAsync($"/api/items/{Id(item)}/file", Ct);
+        using var export = await client.GetAsync("/api/me/export/files", Ct);
+        Assert.Equal(HttpStatusCode.OK, export.StatusCode);
         var again = await (await Upload(client, [1])).ReadJson();
         await Send(client, Id(again), $"{name}\n");
         await client.DeleteAsync($"/api/items/{Id(item)}", Ct);
         await DeleteAccount(client);
 
-        Assert.True((await logs.WaitForRequests(7)).Count >= 7);
+        Assert.True((await logs.WaitForRequests(8)).Count >= 8);
         Assert.DoesNotContain(logs.All, e => e.Rendered.Contains("divorce", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(logs.All, e => e.Rendered.Contains("secret content", StringComparison.OrdinalIgnoreCase));
     }
@@ -788,6 +790,7 @@ public sealed class FileTests(ApiFixture fixture)
         await SendFile(client, [2], "two");
         await Upload(client, [3]);
         Assert.Equal([1], await client.GetByteArrayAsync($"/api/items/{Id(first)}/file", Ct));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/me/export/files", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/items/{Id(first)}", Ct)).StatusCode);
         await Sweeper(production).Sweep(Ct);
         Assert.Equal(2, Kept(production).Length);
