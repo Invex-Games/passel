@@ -18,7 +18,6 @@ internal static class Ci
     private const string SetupJavaAction = "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880";
     private const string SetupJavaTag = "v6.3.0";
     private const string Cache = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
-    private const string CacheRestore = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
     private const string CacheTag = "v6.1.0";
     private const string Tailscale = "tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c";
     private const string TailscaleTag = "v4.4.0";
@@ -124,32 +123,24 @@ internal static class Ci
     ///     match, so that a build asks Maven Central, which rate limits the runners, only for what changed.
     /// </summary>
     /// <remarks>
-    ///     <c>setup-java</c>'s own Gradle cache restores an exact key only, so every change to the key files would start
-    ///     with nothing. This one falls back to the newest cache of the branch, or else of <c>main</c>.
+    ///     <para>
+    ///         Never add this to <c>PublishApk</c>, which holds the release keystore. Every job of a run on <c>main</c>,
+    ///         including those that run npm packages, can write the caches that a later job there restores, and Gradle
+    ///         runs what it restores. That job downloads everything itself, and Gradle's retry covers a rate limit
+    ///         (<c>apps/mobile/android/gradle.properties</c>).
+    ///     </para>
+    ///     <para>
+    ///         <c>setup-java</c>'s own Gradle cache restores an exact key only, so every change to the key files would
+    ///         start with nothing. This one falls back to the newest cache of the branch, or else of <c>main</c>.
+    ///     </para>
     /// </remarks>
-    public static readonly IBuildOption CacheGradle = GradleCacheStep($"Cache Gradle downloads ({CacheTag})", Cache);
-
-    /// <summary>
-    ///     Restores what <see cref="CacheGradle" /> saved and never saves, for the job that signs the release: anyone who
-    ///     can open a pull request can read <c>main</c>'s caches, so that job must not write one.
-    /// </summary>
-    /// <remarks>
-    ///     A run on <c>main</c> restores only caches that runs on <c>main</c> saved. A pull request's caches belong to its
-    ///     merge ref, which only that pull request's runs can read, so it can't plant one here. That holds as long as no
-    ///     workflow runs a pull request's code on a trigger that runs on <c>main</c>. Every job of a run on <c>main</c> can
-    ///     write <c>main</c>'s caches, though, so this trusts the merged code and the packages all of those jobs run.
-    /// </remarks>
-    public static readonly IBuildOption RestoreGradleCache =
-        GradleCacheStep($"Restore Gradle downloads ({CacheTag})", CacheRestore);
-
-    // Both steps need the same paths: GitHub matches a cache by its paths as well as its key
-    private static GitHubCustomAdditionalStep GradleCacheStep(string name, string action) => new()
+    public static readonly IBuildOption CacheGradle = new GitHubCustomAdditionalStep
     {
         Order = -700,
         Step = new Step.UsesStep
         {
-            Name = name,
-            Uses = action,
+            Name = $"Cache Gradle downloads ({CacheTag})",
+            Uses = Cache,
             With = new Dictionary<string, Template>
             {
                 // Only the downloads: the rest of ~/.gradle/caches is what Gradle makes from them
