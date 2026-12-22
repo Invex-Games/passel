@@ -195,32 +195,22 @@ void main() {
     }
   });
 
-  test('one copy goes by starting it again and giving that up', () async {
-    platform((call) => call.method == 'copyToOpen' ? 5 : null);
-
-    await files.forgetCopy('f1');
-
-    expect(calls.map((c) => c.method), ['copyToOpen', 'discard']);
-    expect(calls.first.arguments, containsPair('id', 'f1'));
-    expect(calls.last.arguments, {'handle': 5});
-
-    platform((_) => refuse('unwritable'));
-    await files.forgetCopy('f1');
-  });
-
   test('what the user can do nothing about fails quietly', () async {
     platform((_) => refuse('unwritable'));
 
+    await files.forgetCopy('f1');
     await files.forgetOpened();
     await files.keepScreenOn(true);
     await files.moveToBack();
 
     expect(calls.map((c) => c.method), [
+      'forgetCopy',
       'forgetOpened',
       'keepScreenOn',
       'moveToBack',
     ]);
-    expect(calls[1].arguments, {'on': true});
+    expect(calls[0].arguments, {'id': 'f1'});
+    expect(calls[2].arguments, {'on': true});
   });
 
   test('an error says nothing of which file', () {
