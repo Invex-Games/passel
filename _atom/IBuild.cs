@@ -76,6 +76,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     [
                         ..Ci.Steps(mobile: true),
                         Ci.SetupJava,
+                        Ci.RestoreGradleCache,
                         BuildOptions.Deploy.ToEnvironment("production"),
                         BuildOptions.GitHub.TokenPermissions.Set(new Permissions.Exact(new()
                         {
@@ -142,6 +143,6 @@ internal interface IBuild : IWorkflowBuildDefinition,
         new(nameof(BuildWeb)) { Options = Ci.Steps(mobile: false) },
         new(nameof(TestWeb)) { Options = Ci.Steps(mobile: false) },
         new(nameof(TestMobile)) { Options = Ci.Steps(mobile: true) },
-        new(nameof(BuildMobile)) { Options = [..Ci.Steps(mobile: true), Ci.SetupJava] },
+        new(nameof(BuildMobile)) { Options = [..Ci.Steps(mobile: true), Ci.SetupJava, Ci.CacheGradle] },
     ];
 }
