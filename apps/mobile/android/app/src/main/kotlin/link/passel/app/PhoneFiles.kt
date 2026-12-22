@@ -414,9 +414,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
          * a file that stays is better than a whole one that goes.
          */
         fun delete(): Boolean {
-            val (tries, before) = triesBefore()
             var isOver = true
             try {
+                val (tries, before) = triesBefore()
                 // Asked first: a deletion can take a cloud drive so long to fail that the user has saved there again
                 val left = before ?: try { stateOf(uri) } catch (_: Exception) { null }
                 isOver = left == null || !keep(tries + 1, left) || tries + 1 >= MOST_TRIES
@@ -619,9 +619,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         // To read as well: a permission to write isn't one to ask what the document is
         const val LASTING = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-        // Each start of the app is one, so a drive may be out of reach for days. One that has always refused by then
-        // hardly ever will do it, and the permission is one of the few that Android keeps for an app: 128 before
-        // Android 11, and 512 since
+        // Enough for days without a connection, since each start of the app is one try. Not without end, because some
+        // documents can never be deleted, and Android keeps only so many permissions for an app: 128 before Android 11,
+        // and 512 since
         const val MOST_TRIES = 50
 
         const val UNKNOWN_TYPE = "application/octet-stream"
