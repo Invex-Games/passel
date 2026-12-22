@@ -22,7 +22,7 @@
         const started = exporter;
         let running = started.busy;
         return started.subscribe(({ phase, message: ended }) => {
-            if (running && phase === 'saved') message = ended;
+            if (running && (phase === 'saved' || phase === 'empty')) message = ended;
             if (running && phase === 'failed') message = 'Your files weren’t exported.';
             running = started.busy;
         });

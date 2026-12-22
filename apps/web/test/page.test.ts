@@ -280,6 +280,30 @@ describe('exporting the files from the page', () => {
         expect(document.querySelector('[role="alert"]')!.textContent).toContain('The export broke off');
     });
 
+    it('says at the feed that there were no files', async () => {
+        const { calls } = stubPicker();
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => (answer = resolve));
+        fake.intercept = async (request, next) => {
+            if (!request.url.endsWith('/api/me/export/files')) return undefined;
+            await held;
+            return next();
+        };
+        await render();
+        button('Account').click();
+        await settle();
+        button('Download files').click();
+        await settle();
+        button('Back to feed').click();
+        await settle();
+        expect(document.body.textContent).not.toContain('You have no files to export.');
+
+        answer();
+        await settle();
+        expect(document.body.textContent).toContain('You have no files to export.');
+        expect(calls).toEqual(['abort', 'remove']);
+    });
+
     it('stops when the account is deleted, and leaves no file', async () => {
         const { calls, release } = stubPicker();
         await start();
