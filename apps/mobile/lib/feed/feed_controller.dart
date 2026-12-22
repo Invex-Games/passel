@@ -78,6 +78,9 @@ final class FeedController extends Notifier<FeedState> {
   List<Item> _held = []; // the items that arrived meanwhile, in order
   Timer? _resyncRetryTimer;
 
+  // The ids among the deleted ones that only a first page without them told of
+  final Set<String> _presumed = {};
+
   @override
   FeedState build() {
     final session = ref.watch(sessionProvider);
@@ -91,6 +94,7 @@ final class FeedController extends Notifier<FeedState> {
     _generation++;
     _resyncing = false;
     _held = [];
+    _presumed.clear();
 
     _api = ref.read(passelApiProvider);
     _random = ref.read(randomProvider);
@@ -134,9 +138,10 @@ final class FeedController extends Notifier<FeedState> {
         if (_disposed || generation != _generation) return;
 
         final items = List.of(state.items);
+        final deletedIds = _deletedBeside(page);
 
         for (final item in page.items) {
-          if (state.deletedIds.contains(item.id)) continue;
+          if (deletedIds.contains(item.id)) continue;
           final index = items.indexWhere((i) => i.id == item.id);
           if (index >= 0) {
             items[index] = item;
@@ -147,6 +152,7 @@ final class FeedController extends Notifier<FeedState> {
 
         state = state.copyWith(
           items: items,
+          deletedIds: deletedIds,
           nextCursor: () => page.nextCursor,
           loadingOlder: false,
         );
@@ -217,7 +223,7 @@ final class FeedController extends Notifier<FeedState> {
 
       try {
         await _api.deleteItem(id).timeout(requestTimeout);
-        if (epoch == _epoch) itemDeleted(id);
+        if (epoch == _epoch) _itemDeleted(id);
         return;
       } on Object catch (e) {
         final error = e is ApiException ? e : ApiException.network('$e');
@@ -232,9 +238,10 @@ final class FeedController extends Notifier<FeedState> {
     }
   }
 
-  /// The item [id] is gone, as its `item-deleted` event, the API's answer to a deletion, or a 404 for
-  /// it says. Whichever comes second changes nothing.
-  void itemDeleted(String id) {
+  /// The item [id] is gone, as its `item-deleted` event or the API's answer to a deletion says.
+  /// Whichever comes second changes nothing.
+  void _itemDeleted(String id) {
+    _presumed.remove(id);
     if (_disposed || state.deletedIds.contains(id)) return;
 
     state = state.copyWith(
@@ -414,7 +421,7 @@ final class FeedController extends Notifier<FeedState> {
         if (item != null) _itemCreated(item);
 
       case 'item-deleted':
-        if (_tryDecode(data) case {'id': final String id}) itemDeleted(id);
+        if (_tryDecode(data) case {'id': final String id}) _itemDeleted(id);
 
       default:
       // `ping`, and event names this version doesn't know
@@ -474,7 +481,9 @@ final class FeedController extends Notifier<FeedState> {
 
     if (_disposed || generation != _generation) return;
 
-    final deletedIds = {...state.deletedIds, ..._missedDeletions(page)};
+    final missed = _missedDeletions(page);
+    final deletedIds = {..._deletedBeside(page), ...missed};
+    _presumed.addAll(missed);
     var items = page.items;
     for (final item in _held) {
       items = _withItem(items, item);
@@ -499,7 +508,10 @@ final class FeedController extends Notifier<FeedState> {
   /// The items that [page], a new first page, shows were deleted while no stream was open to say so.
   /// It has no gaps, so an item it lacks is gone when the list has it above one that the page still
   /// has. One further down may only be on an older page, unless this page is the last.
-  Iterable<String> _missedDeletions(ItemPage page) {
+  ///
+  /// The list may differ from the API's order where two devices sent at once, so this can be wrong
+  /// about one at the page's very end: [_deletedBeside] puts it right.
+  Set<String> _missedDeletions(ItemPage page) {
     final onPage = {for (final item in page.items) item.id};
     final reach = page.nextCursor == null
         ? state.items.length
@@ -508,7 +520,17 @@ final class FeedController extends Notifier<FeedState> {
     return state.items
         .take(reach)
         .map((item) => item.id)
-        .where((id) => !onPage.contains(id));
+        .where((id) => !onPage.contains(id))
+        .toSet();
+  }
+
+  /// The deleted ids, without those only presumed deleted that [page], fetched since, still has.
+  Set<String> _deletedBeside(ItemPage page) {
+    final back = {
+      for (final item in page.items)
+        if (_presumed.remove(item.id)) item.id,
+    };
+    return back.isEmpty ? state.deletedIds : state.deletedIds.difference(back);
   }
 
   /// `item-created`, or a send's response.

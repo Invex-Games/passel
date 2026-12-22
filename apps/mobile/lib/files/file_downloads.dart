@@ -271,10 +271,6 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
       }
       return wanted();
     } on ApiException catch (e) {
-      // Deleted while no event could say so: its card goes too
-      if (e.status == 404 && wanted()) {
-        ref.read(feedProvider.notifier).itemDeleted(item.id);
-      }
       failure = _apiMessage(e, purpose, wasHidden: download.wasHidden);
       return false;
     } on PhoneFileException catch (e) {
@@ -318,6 +314,8 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
             'Try again, and keep Passel open.',
       ApiException(status: null) =>
         'the connection to Passel broke. Try again.',
+      // Deleted while no event could say so, or lost by the server, which leaves an item to delete
+      ApiException(status: 404) => 'Passel no longer has this file.',
       _ => e.message,
     };
     return '${_failed(purpose)}: $why';

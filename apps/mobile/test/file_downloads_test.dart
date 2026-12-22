@@ -453,7 +453,8 @@ void main() {
       expect(status(menu), isNull);
     });
 
-    test('leaves the feed when only the API knew it was gone', () async {
+    test('keeps its card when only the API knew it was gone, as the server may '
+        'have lost the bytes alone', () async {
       final saved = downloads().save(menu);
       await pumpEventQueue();
       await api.stream.close();
@@ -461,8 +462,8 @@ void main() {
 
       expect(await saved, isFalse);
       expect(phone.writers.single.isDiscarded, isTrue);
-      expect(failure(menu), notSaved);
-      expect(container.read(feedProvider).items.map((i) => i.id), ['f2']);
+      expect(failure(menu), 'Not saved: Passel no longer has this file.');
+      expect(container.read(feedProvider).items.map((i) => i.id), ['f1', 'f2']);
     });
   });
 

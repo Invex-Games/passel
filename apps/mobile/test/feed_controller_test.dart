@@ -831,6 +831,37 @@ void main() {
       });
     });
 
+    test('comes back when an older page has it after all', () {
+      run(() {
+        // Sent from two devices at once, and here the other way round
+        resyncWith([note('b'), note('a')], 'c1');
+        resyncWith([note('c'), note('a')], 'c2');
+        expect(feed().deletedIds, {'b'});
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('b')]));
+        async.flushMicrotasks();
+        expect(ids(), ['c', 'a', 'b']);
+        expect(feed().deletedIds, isEmpty);
+      });
+    });
+
+    test('stays deleted once an event has said so too', () {
+      run(() {
+        resyncWith([note('b'), note('a')], 'c1');
+        resyncWith([note('c'), note('a')], 'c2');
+        controller().loadOlder();
+        api.stream.deleted('b');
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('b')]));
+        async.flushMicrotasks();
+
+        expect(ids(), ['c', 'a']);
+        expect(feed().deletedIds, {'b'});
+      });
+    });
+
     test('is not told from a page of nothing but new items', () {
       run(() {
         resyncWith([note('b'), note('a')], 'c1');
