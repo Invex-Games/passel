@@ -204,8 +204,9 @@ public sealed class ThumbnailTests(ApiFixture fixture)
         await using var api = FileTests.Start(fixture.ConnectionString, []);
         using var client = api.CreateClient(Users.New());
 
-        var note = await (await client.PostAsync("/api/items",
-            new StringContent("""{ "kind": "note", "text": "x" }""", new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")), Ct)).ReadJson();
+        using var text = new StringContent("""{ "kind": "note", "text": "x" }""",
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/json"));
+        var note = await (await client.PostAsync("/api/items", text, Ct)).ReadJson();
 
         // A HEIC photo's first bytes, a TIFF's, text and nothing
         foreach (var item in new[]
@@ -385,6 +386,37 @@ public sealed class ThumbnailTests(ApiFixture fixture)
 
         Assert.NotEmpty(await Bytes(client, item));
         Assert.Empty(FileTests.Temps(roomy));
+    }
+
+    [Fact]
+    public async Task What_the_uploads_have_still_to_write_leaves_no_room_to_keep_it()
+    {
+        await using var api = FileTests.Start(fixture.ConnectionString, []);
+        using var client = api.CreateClient(Users.New());
+        await FileTests.SendFile(client, Pictures.Photo(800, 600, SKEncodedImageFormat.Jpeg), "x.jpg");
+        var id = Guid.ParseExact(Path.GetFileName(Assert.Single(FileTests.Kept(api))), "N");
+        using var logs = new CapturedLogs();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+
+        // A disk with 10 MB to spare, all of it promised to an upload
+        var disk = new DiskSpace(() => 30_000_000, 20_000_000, factory.CreateLogger<DiskSpace>());
+        var thumbnails = ActivatorUtilities.CreateInstance<Thumbnails>(api.Services, disk);
+        var upload = disk.Start();
+        Assert.True(upload.TryTake(10_000_000));
+
+        Assert.NotNull((await thumbnails.Get(Guid.NewGuid(), id, Ct)).Image);
+        Assert.Empty(FileTests.Temps(api));
+
+        // No upload was refused, so none is logged
+        Assert.Empty(logs.All);
+
+        upload.Dispose();
+        Assert.NotNull((await thumbnails.Get(Guid.NewGuid(), id, Ct)).Image);
+        Assert.Single(FileTests.Temps(api));
+
+        // What it took is given back
+        using var next = disk.Start();
+        Assert.True(next.TryTake(10_000_000));
     }
 
     [Fact]

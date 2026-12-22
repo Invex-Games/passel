@@ -15,7 +15,7 @@ public sealed partial class Thumbnails(
     FileStorage storage,
     ThumbnailProcess process,
     IOptions<ThumbnailOptions> options,
-    IOptions<FileStoreOptions> files,
+    DiskSpace diskSpace,
     IHostApplicationLifetime lifetime,
     ILogger<Thumbnails> logger)
 {
@@ -123,13 +123,18 @@ public sealed partial class Thumbnails(
         var image = await process.Make(fileId, storage.PathOf(fileId), _stopping);
 
         // A user's thumbnails don't count towards their quota, so they never take more of the disk than their files do.
-        // The disk's margin is for the database. One that isn't kept is made again next time
-        if (image is not null && (image.Length > Math.Max(originalBytes, DiskBlockBytes) ||
-                                  storage.FreeBytes() < files.Value.MinFreeBytes))
+        // One that isn't kept is made again next time
+        if (image is not null && image.Length > Math.Max(originalBytes, DiskBlockBytes))
             return image;
 
         try
         {
+            // The disk's margin is for the database. What the uploads have still to write counts too
+            using var disk = diskSpace.Start();
+
+            if (image is not null && !disk.TryTake(image.Length, quietly: true))
+                return image;
+
             return await storage.KeepThumbnail(fileId, image ?? []) ? image : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
