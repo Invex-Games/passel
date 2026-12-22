@@ -1,0 +1,7 @@
+{
+  "type": "https://passel.link/problems/file-too-large",
+  "title": "The file is too large",
+  "status": 413,
+  "detail": "A file can be at most 100 MB.",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+}

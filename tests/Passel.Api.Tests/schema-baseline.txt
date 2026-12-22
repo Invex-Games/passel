@@ -1,3 +1,9 @@
+column file.created_at timestamp with time zone not null
+column file.id uuid not null
+column file.item_id uuid
+column file.media_type text not null
+column file.size bigint not null
+column file.user_id uuid not null
 column installation.created_at timestamp with time zone not null
 column installation.expires_at timestamp with time zone not null
 column installation.id uuid not null
@@ -26,6 +32,8 @@ column push_token.token text not null
 column push_token.token_hash bytea not null
 column push_token.updated_at timestamp with time zone not null
 column push_token.user_id uuid not null
+foreign key file.file_item_id_fkey: FOREIGN KEY (item_id) REFERENCES passel.mt_doc_item(id) ON DELETE CASCADE
+foreign key file.file_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
 foreign key installation.installation_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
 foreign key mt_doc_item.mt_doc_item_user_id_fkey: FOREIGN KEY (user_id) REFERENCES passel.mt_doc_user(id) ON DELETE CASCADE
 foreign key push_token.push_token_installation_id_fkey: FOREIGN KEY (installation_id) REFERENCES passel.installation(id) ON DELETE CASCADE
@@ -50,6 +58,9 @@ function mt_jsonb_path_to_array(text, character) returns text[]
 function mt_jsonb_remove(jsonb, text[], jsonb) returns jsonb
 function mt_jsonb_remove_key(jsonb, text[], text) returns jsonb
 function mt_safe_unaccent(use_unaccent boolean, word text) returns text
+index file.file_idx_item_id: CREATE UNIQUE INDEX file_idx_item_id ON passel.file USING btree (item_id)
+index file.file_idx_user_id: CREATE INDEX file_idx_user_id ON passel.file USING btree (user_id)
+index file.pkey_file_id: CREATE UNIQUE INDEX pkey_file_id ON passel.file USING btree (id)
 index installation.installation_idx_session_id: CREATE UNIQUE INDEX installation_idx_session_id ON passel.installation USING btree (session_id)
 index installation.installation_idx_user_id: CREATE INDEX installation_idx_user_id ON passel.installation USING btree (user_id)
 index installation.pkey_installation_id: CREATE UNIQUE INDEX pkey_installation_id ON passel.installation USING btree (id)
@@ -62,6 +73,7 @@ index mt_doc_user.pkey_mt_doc_user_id: CREATE UNIQUE INDEX pkey_mt_doc_user_id O
 index push_token.pkey_push_token_installation_id: CREATE UNIQUE INDEX pkey_push_token_installation_id ON passel.push_token USING btree (installation_id)
 index push_token.push_token_idx_token_hash: CREATE UNIQUE INDEX push_token_idx_token_hash ON passel.push_token USING btree (token_hash)
 index push_token.push_token_idx_user_id: CREATE INDEX push_token_idx_user_id ON passel.push_token USING btree (user_id)
+table file
 table installation
 table mt_doc_item
 table mt_doc_user

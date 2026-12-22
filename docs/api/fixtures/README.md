@@ -7,8 +7,11 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `me.json` | `GET /api/me` |
 | `items/note.json`, `items/note-multiline.json` | A note, as a list entry, a send response, `GET /api/items/{id}` and the `item-created` event's data |
 | `items/link.json`, `items/link-without-title.json` | A link with a title, and one whose `title` is `null` |
+| `items/file.json` | A file, in the same places. Its `size` is only an example |
+| `uploads/upload.json` | The answer to `POST /api/uploads` |
 | `item-page.json` | `GET /api/items`: one page, here the last (`nextCursor` is `null`) |
 | `send/*.json` | `POST /api/items` bodies that are accepted. `send/X.json` answers with `items/X.json`; `note-kind-last.json` answers with `items/note.json` |
+| `send/file.json` | The one of those that needs an upload first: its `uploadId` is only an example, and the tests put a real one in its place |
 | `send/rejected.json` | Bodies that are refused: the status, and for a 400 the keys of `errors`. A case has `body` (JSON) or `rawBody` (sent as is). `contentType` is `application/json` unless the case sets it, and `null` means no `Content-Type` header |
 | `events/resync.json`, `events/ping.json`, `events/item-deleted.json` | The `data` of those events. `item-created`'s data is an item, as in `items/` |
 | `events/stream.txt` | The example stream from the README, byte for byte |
@@ -27,6 +30,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `devices/push-token.json` | A `PUT /api/devices/current/push` body. The token is only an example, which FCM would refuse |
 | `push/item-created.json` | Not an HTTP payload: the `data` of the FCM message the Android app gets for a new item ([Devices and push](../README.md#what-a-push-carries)). `itemId` and `deviceId` are compared by pattern |
 | `problems/full.json` | The 403 of a sign-in that would create an account past the signup cap: the "Passel is full" page |
+| `problems/file-too-large.json`, `problems/storage-full.json`, `problems/server-storage-full.json` | The refusals of an upload that a client tells apart by `type`: over 100 MB (413), past the user's 1 GB (409), and the server's disk short of space (507) |
 | `compose/link-or-note.json` | Not a payload: the clients' rule for whether typed text is sent as a link or a note. Each case has a `name` and the `text` typed; a link has the `url` it is sent with, the text trimmed, and a note is sent with the text exactly as typed. The web app's and the Android app's tests both read it, and the API's tests check its links ([below](#the-link-or-note-cases)) |
 
 ## How the API's tests compare

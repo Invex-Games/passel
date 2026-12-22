@@ -127,7 +127,8 @@ public sealed class SchemaTests(ApiFixture fixture)
         await using var database = await SchemaDatabase.Create(fixture);
         Assert.Equal(0, (await SchemaDatabase.RunMigrate(database.Owner)).ExitCode);
 
-        await database.Execute(database.Owner, "alter table passel.mt_doc_item drop constraint pkey_mt_doc_item_id");
+        // With the foreign key of the files, which refers to it
+        await database.Execute(database.Owner, "alter table passel.mt_doc_item drop constraint pkey_mt_doc_item_id cascade");
 
         await using var api = new ApiFactory(database.Api, "Production");
         var error = AssertStartFails(api);

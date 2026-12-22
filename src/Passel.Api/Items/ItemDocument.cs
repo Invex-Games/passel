@@ -7,6 +7,7 @@ public static class ItemKinds
 {
     public const string Note = "note";
     public const string Link = "link";
+    public const string File = "file";
 }
 
 /// <summary>
@@ -33,12 +34,28 @@ public sealed class ItemDocument
     /// <summary>A link's title, exactly as sent, or null.</summary>
     public string? Title { get; set; }
 
+    /// <summary>A file's name, exactly as sent.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>A file's size in bytes.</summary>
+    public long? Size { get; set; }
+
+    /// <summary>A file's type, told from its bytes (<see cref="Files.MediaTypes" />).</summary>
+    public string? MediaType { get; set; }
+
+    /// <summary>
+    ///     The id a file's bytes are stored under (<see cref="Files.FileStorage" />), which is the upload's, not the
+    ///     item's.
+    /// </summary>
+    public Guid? FileId { get; set; }
+
     /// <summary>The item's wire shape, or null for a kind this version doesn't know.</summary>
     public ItemResponse? ToResponse(PublicIds ids) =>
         Kind switch
         {
             ItemKinds.Note => new NoteResponse(ids.Encode(Id), CreatedAt, Text!),
             ItemKinds.Link => new LinkResponse(ids.Encode(Id), CreatedAt, Url!, Title),
+            ItemKinds.File => new FileResponse(ids.Encode(Id), CreatedAt, Name!, Size!.Value, MediaType!),
             _ => null,
         };
 }

@@ -11,6 +11,9 @@ public sealed class RateLimitOptions
     /// <summary>Sends one user may make in any 60 seconds (decision 0017).</summary>
     public int SendsPerMinute { get; set; } = 60;
 
+    /// <summary>Uploads one user may start in any 60 seconds: the same as sends, since a file takes one of each.</summary>
+    public int UploadsPerMinute { get; set; } = 60;
+
     /// <summary>Google sign-ins one client address may try a minute.</summary>
     public int SignInsPerAddressPerMinute { get; set; } = 10;
 
@@ -19,23 +22,22 @@ public sealed class RateLimitOptions
 }
 
 /// <summary>
-///     Sends per user (decision 0017): at most <see cref="RateLimitOptions.SendsPerMinute" /> in any 60 seconds. A
-///     sliding log of each user's accepted sends rather than a fixed window, which would let twice the limit through
-///     across a window's edge. A refused send isn't logged, so a client that keeps trying gets in as soon as its oldest
-///     send is a minute old.
+///     Something a user may do at most so often in any 60 seconds, such as sending. A sliding log of each user's
+///     accepted sends rather than a fixed window, which would let twice the limit through across a window's edge. A
+///     refused send isn't logged, so a client that keeps trying gets in as soon as its oldest send is a minute old.
 /// </summary>
 /// <remarks>
 ///     In memory, so each API instance counts on its own. Production runs one: the compose file has a single
 ///     <c>api</c> service, and a deploy stops the old container before it starts the new one. A user's log holds at
 ///     most the limit's timestamps, and logs idle for a minute are dropped.
 /// </remarks>
-public sealed class SendLimiter(IOptions<RateLimitOptions> options, TimeProvider time)
+public abstract class UserLimiter(int limit, TimeProvider time)
 {
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
 
-    private readonly int _limit = options.Value.SendsPerMinute;
+    private readonly int _limit = limit;
 
-    /// <summary>The sends a user may make in any 60 seconds.</summary>
+    /// <summary>How many a user may make in any 60 seconds.</summary>
     public int Limit => _limit;
     private readonly Dictionary<Guid, Queue<DateTimeOffset>> _logs = [];
     private readonly Lock _lock = new();
@@ -96,12 +98,20 @@ public sealed class SendLimiter(IOptions<RateLimitOptions> options, TimeProvider
     }
 }
 
+/// <summary>Sends per user (decision 0017), of every kind.</summary>
+public sealed class SendLimiter(IOptions<RateLimitOptions> options, TimeProvider time)
+    : UserLimiter(options.Value.SendsPerMinute, time);
+
+/// <summary>Uploads per user, apart from sends, so sending notes doesn't use up a file's.</summary>
+public sealed class UploadLimiter(IOptions<RateLimitOptions> options, TimeProvider time)
+    : UserLimiter(options.Value.UploadsPerMinute, time);
+
 /// <summary>
 ///     The anonymous auth endpoints' limits, per client address: Google sign-in and refresh each have their own
 ///     allowance, so a flood of one can't use up the other. Fixed windows of a minute.
 /// </summary>
 /// <remarks>
-///     In memory, for the same reason as <see cref="SendLimiter" />, and because a client address is kept nowhere else:
+///     In memory, for the same reason as <see cref="UserLimiter" />, and because a client address is kept nowhere else:
 ///     the keys are forgotten once idle, and never logged or stored.
 /// </remarks>
 public sealed class AuthLimiter : IAsyncDisposable

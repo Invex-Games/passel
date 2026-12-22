@@ -119,7 +119,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `apps/mobile/` | The Flutter app for Android |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/` itself) |
-| `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL. `Database/` holds its schema setup: the `db-migrate` command, the startup check and `roles.sql` ([docs/database.md](docs/database.md)) |
+| `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL. `Database/` holds its schema setup: the `db-migrate` command, the startup check and `roles.sql` ([docs/database.md](docs/database.md)). `Files/` keeps the files' bytes on the disk ([0019](docs/decisions/0019-files.md)); locally in `.files/`, which git ignores |
 | `src/Passel.AppHost/` | The Aspire AppHost that runs everything locally (`aspire.config.json` points `aspire run` at it) |
 | `src/Passel.ServiceDefaults/` | OpenTelemetry and health checks, shared by the .NET services |
 | `tests/Passel.Api.Tests/` | The API's integration tests |
@@ -160,6 +160,8 @@ Start the stub API, in memory, and then either client:
 
 These cost time once; the fixes are in place, but they bite again in new code.
 
+- **The server's Caddy sets security headers on every response,** and replaces the ones the API sends unless the site block says otherwise (`?` before the header's name). Check a header the API sets through the local stack, not only on the API.
+- **Reading a request's body with a timeout:** cancel it with `BodyReader.CancelPendingRead`. Cancelling the read's token leaves Kestrel's reader half-way, and it logs an Error, which alerts.
 - **Marten 10** generates no code at runtime, and logs a lost optimistic-concurrency race at Error even when the code handles it, which an Error alert then sees.
 - **A test that starts its own server** copies the API's `appsettings.json`, whose `AllowedHosts` answers every request with 400 unless the test overrides it, as `ApiFixture` does.
 - **Driving the AppHost from a script:** `dotnet aspire start` runs it in the background, `dotnet aspire logs <resource>` reads a resource's output, including the command line it started, and `dotnet aspire stop` stops everything it started.

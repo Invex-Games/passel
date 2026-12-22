@@ -6,6 +6,7 @@ public static class SendItemValidation
     public const int MaxTextLength = 65_536;
     public const int MaxUrlLength = 2_048;
     public const int MaxTitleLength = 256;
+    public const int MaxNameLength = 255;
 
     /// <summary>The messages for each field that breaks a rule, keyed by the field's JSON name. Empty when valid.</summary>
     public static Dictionary<string, string[]> Validate(SendItemRequest request)
@@ -40,6 +41,19 @@ public static class SendItemValidation
                     else if (link.Title.Contains('\0'))
                         errors["title"] = ["The title must not contain the null character (U+0000)."];
                 }
+
+                break;
+
+            case SendFileRequest file:
+                if (string.IsNullOrEmpty(file.UploadId))
+                    errors["uploadId"] = ["The upload's id is required: upload the file first, with POST /api/uploads."];
+
+                if (string.IsNullOrWhiteSpace(file.Name))
+                    errors["name"] = ["The file's name must not be empty or whitespace only."];
+                else if (file.Name.Length > MaxNameLength)
+                    errors["name"] = [$"The file's name must be at most {MaxNameLength} characters."];
+                else if (file.Name is "." or ".." || file.Name.Any(c => c is '/' or '\\' || char.IsControl(c)))
+                    errors["name"] = ["The file's name must be a name, not a path: no /, \\ or control characters."];
 
                 break;
         }

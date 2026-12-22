@@ -52,9 +52,11 @@ Anything beyond that is accepted and logged at Information: extra columns, index
 
 ## Foreign keys to the user
 
-Everything stored for a user has a foreign key from its `user_id` to the user's row, `passel.mt_doc_user(id)`, with `ON DELETE CASCADE`: the items (`mt_doc_item`), the installations with their refresh-token hashes (`installation`), and the Android devices' push tokens (`push_token`), which also cascade from their installation, so signing a device out deletes its token. So deleting the user's row, which is what deleting an account does, deletes the rest in the same statement, and a row written for a user that no longer exists is refused, so a send or a sign-in that raced the deletion leaves nothing behind ([the API contract](api/README.md#deleting)).
+Everything stored for a user has a foreign key from its `user_id` to the user's row, `passel.mt_doc_user(id)`, with `ON DELETE CASCADE`: the items (`mt_doc_item`), the installations with their refresh-token hashes (`installation`), the Android devices' push tokens (`push_token`), which also cascade from their installation, so signing a device out deletes its token, and the files' records (`file`), which also cascade from their item, so deleting the item deletes its file's record. So deleting the user's row, which is what deleting an account does, deletes the rest in the same statement, and a row written for a user that no longer exists is refused, so a send or a sign-in that raced the deletion leaves nothing behind ([the API contract](api/README.md#deleting)).
 
 A new table of something per user declares the same foreign key, and then goes with the account with no other change. Something stored outside PostgreSQL, such as the files' bytes, can't, and is deleted after the account's transaction commits (`AccountDeletion` in the API).
+
+**Files after a rollback.** A release from before files doesn't know them: its feed leaves file items out, and nothing can be uploaded or downloaded. Deleting an item or an account still deletes the files' records, through the foreign keys above, but not their bytes. The next release that knows files deletes those, since its sweep deletes bytes that have no record ([0019](decisions/0019-files.md)).
 
 ## Rollback
 
