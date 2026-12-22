@@ -143,6 +143,10 @@ final class FileItem extends Item {
   /// documents are `application/zip`.
   final String mediaType;
 
+  /// Whether to ask the API for a picture of it. There may be none, as for a HEIC photo: which
+  /// formats have one is the API's to know.
+  bool get isImage => mediaType.startsWith('image/');
+
   @override
   bool operator ==(Object other) =>
       other is FileItem &&

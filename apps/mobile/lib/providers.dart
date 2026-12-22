@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ import 'feed/feed_state.dart';
 import 'feed/item_deletions.dart';
 import 'files/file_downloads.dart';
 import 'files/file_sends.dart';
+import 'files/thumbnails.dart';
 import 'push/messaging.dart';
 import 'push/notifications.dart';
 import 'push/push_registration.dart';
@@ -152,6 +154,11 @@ final fileDownloadsProvider =
     NotifierProvider<FileDownloads, Map<String, DownloadStatus>>(
       FileDownloads.new,
     );
+
+/// The small pictures of the image files in the feed, by their item's id.
+final thumbnailsProvider = NotifierProvider<Thumbnails, Map<String, Uint8List>>(
+  Thumbnails.new,
+);
 
 /// Whether a file is on its way, either way: the screen stays on, and Back doesn't close the app.
 final transferringProvider = Provider<bool>(

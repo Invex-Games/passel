@@ -9,9 +9,11 @@ import '../theme/passel_tokens.g.dart';
 import 'file_actions.dart';
 import 'file_looks.dart';
 import 'item_deletion.dart';
+import 'item_picture.dart';
 
 /// One item in the feed: a note on the secondary container, a link on the tertiary one, and a file,
-/// which can be saved and opened, on the primary one. Each can be deleted.
+/// which can be saved and opened, on the primary one, with a picture when it is an image. Each can be
+/// deleted.
 class ItemCard extends ConsumerWidget {
   const ItemCard({super.key, required this.item});
 
@@ -96,6 +98,7 @@ class ItemCard extends ConsumerWidget {
 
   Widget _content(BuildContext context, Color foreground) {
     final text = Theme.of(context).textTheme;
+    final tonal = foreground.withValues(alpha: 0.12);
 
     return switch (item) {
       NoteItem(:final text) => SelectableText(
@@ -121,8 +124,16 @@ class ItemCard extends ConsumerWidget {
             name: file.name,
             mediaType: file.mediaType,
             size: file.size,
-            background: foreground.withValues(alpha: 0.12),
+            background: tonal,
             foreground: foreground,
+            picture: file.isImage
+                ? ItemPicture(
+                    key: ValueKey(file.id),
+                    id: file.id,
+                    background: tonal,
+                    foreground: foreground,
+                  )
+                : null,
           ),
           const SizedBox(height: 16),
           FileActions(item: file),

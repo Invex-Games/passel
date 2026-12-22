@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show IOException;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -35,6 +36,11 @@ abstract interface class PasselApi {
   /// Opens the bytes of the file item [id] (`GET /api/items/{id}/file`), and answers once the
   /// response's headers arrive. Cancelling the subscription aborts the request.
   Future<Stream<List<int>>> download(String id);
+
+  /// The small picture of the image file item [id] (`GET /api/items/{id}/thumbnail`), a WebP image. A
+  /// 404 means there is none, and there won't be one later. [abort] gives it up, also while the API
+  /// is still making it.
+  Future<Uint8List> thumbnail(String id, {Future<void>? abort});
 
   /// Deletes the item [id], and a file's bytes with it (`DELETE /api/items/{id}`). A 404, an item
   /// already gone, is success too.
@@ -86,7 +92,7 @@ final class HttpPasselApi implements PasselApi {
        _baseUri = baseUri,
        _credentials = credentials;
 
-  /// How long the event stream or a download may take to answer. The request is aborted after it,
+  /// How long the event stream, a download or a thumbnail may take to answer. The request is aborted after it,
   /// so a server that accepts the connection but never answers doesn't leave it open.
   final Duration openTimeout;
 
@@ -95,9 +101,13 @@ final class HttpPasselApi implements PasselApi {
   /// deletion may have gone through.
   final Duration requestTimeout;
 
-  /// How long a download may go without a byte. It then fails; how long the whole of it takes
-  /// doesn't matter.
+  /// How long a download or a thumbnail may go without a byte. It then fails; how long the whole of
+  /// it takes doesn't matter.
   final Duration downloadStallLimit;
+
+  /// The most bytes a thumbnail may have: as many as its 1,024 by 1,024 pixels take unpacked. A
+  /// WebP is far smaller, so more than this is a mistake, and isn't held in memory.
+  static const maxThumbnailSize = 1024 * 1024 * 4;
 
   final http.Client _client;
   final PostFile _postFile;
@@ -172,13 +182,34 @@ final class HttpPasselApi implements PasselApi {
       const {'Accept': '*/*'},
     );
 
-    return body.timeout(
-      downloadStallLimit,
-      onTimeout: (sink) => sink
-        ..addError(const ApiException.network('The download stopped moving'))
-        ..close(),
-    );
+    return _untilStalled(body);
   }
+
+  @override
+  Future<Uint8List> thumbnail(String id, {Future<void>? abort}) async {
+    final body = await _openRenewing(
+      _uri('/api/items/${Uri.encodeComponent(id)}/thumbnail'),
+      const {'Accept': 'image/webp'},
+      abort: abort,
+    );
+
+    final picture = BytesBuilder(copy: false);
+    await for (final chunk in _untilStalled(body)) {
+      picture.add(chunk);
+      if (picture.length > maxThumbnailSize) {
+        throw const ApiException.network('The thumbnail is too large');
+      }
+    }
+    return picture.takeBytes();
+  }
+
+  /// [body], failing once it has gone [downloadStallLimit] without a byte.
+  Stream<List<int>> _untilStalled(Stream<List<int>> body) => body.timeout(
+    downloadStallLimit,
+    onTimeout: (sink) => sink
+      ..addError(const ApiException.network('The download stopped moving'))
+      ..close(),
+  );
 
   @override
   Future<void> deleteItem(String id) async {
@@ -286,22 +317,34 @@ final class HttpPasselApi implements PasselApi {
           'Last-Event-ID': lastEventId,
       });
 
-  /// Opens a response to read as it arrives, once more with renewed credentials after a 401.
+  /// Opens a response to read as it arrives, once more with renewed credentials after a 401. [abort]
+  /// gives the request up at any time, before its headers arrive too: nothing is renewed or sent for
+  /// it after that.
   Future<Stream<List<int>>> _openRenewing(
     Uri uri,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    Future<void>? abort,
+  }) async {
+    var isGivenUp = false;
+    unawaited(abort?.then((_) => isGivenUp = true));
+    void expectWanted() {
+      if (isGivenUp) throw const ApiException.network('It was given up');
+    }
+
     final authorization = await _credentials.authorization();
+    expectWanted();
 
     try {
-      return await _openOnce(uri, headers, authorization);
+      return await _openOnce(uri, headers, authorization, abort);
     } on ApiException catch (e) {
       if (!e.isUnauthorized) rethrow;
+      expectWanted();
 
       final renewed = await _credentials.renew(authorization);
       if (renewed == null) rethrow;
+      expectWanted();
 
-      return _openOnce(uri, headers, renewed);
+      return _openOnce(uri, headers, renewed, abort);
     }
   }
 
@@ -309,17 +352,20 @@ final class HttpPasselApi implements PasselApi {
     Uri uri,
     Map<String, String> headers,
     String authorization,
+    Future<void>? abort,
   ) async {
-    final abort = Completer<void>();
+    final aborted = Completer<void>();
     final request = http.AbortableRequest(
       'GET',
       uri,
-      abortTrigger: abort.future,
+      abortTrigger: aborted.future,
     )..headers.addAll({...headers, 'Authorization': authorization});
 
     void cancel() {
-      if (!abort.isCompleted) abort.complete();
+      if (!aborted.isCompleted) aborted.complete();
     }
+
+    unawaited(abort?.then((_) => cancel()));
 
     var timedOut = false;
     final deadline = Timer(openTimeout, () {
