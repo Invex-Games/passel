@@ -280,6 +280,21 @@ describe('exporting the files from the page', () => {
         expect(document.querySelector('[role="alert"]')!.textContent).toContain('The export broke off');
     });
 
+    it('says at the feed that it was stopped, when the user goes back before it has', async () => {
+        const { calls, release } = stubPicker();
+        await start();
+        document.querySelector<HTMLButtonElement>('[aria-label="Cancel downloading your files"]')!.click();
+        await settle();
+        button('Back to feed').click();
+        await settle();
+        expect(document.body.textContent).not.toContain('The export was stopped');
+
+        release();
+        await settle();
+        expect(calls).toEqual(['abort', 'remove']);
+        expect(document.body.textContent).toContain('The export was stopped, and nothing was saved.');
+    });
+
     it('says at the feed that there were no files', async () => {
         const { calls } = stubPicker();
         let answer = () => {};

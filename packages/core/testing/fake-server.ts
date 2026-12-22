@@ -694,7 +694,7 @@ export class FakePassel {
     /**
      * As the API: 429 while another export of the user's files runs, 204 for a user who has none, and otherwise one zip
      * whose length is exact, read as the client takes it. It breaks off when a file goes before the zip has reached it,
-     * by itself or with the account.
+     * by itself or with the account. Unlike the API, it names each file by its item's id: no client reads the names.
      */
     #exportFiles(user: UserRecord, request: Request): Response {
         if (this.#exports.has(user.name))

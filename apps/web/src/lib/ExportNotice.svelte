@@ -22,8 +22,8 @@
         const started = exporter;
         let running = started.busy;
         return started.subscribe(({ phase, message: ended }) => {
-            if (running && (phase === 'saved' || phase === 'empty')) message = ended;
-            if (running && phase === 'failed') message = 'Your files weren’t exported.';
+            // Why it failed is a longer story, which the account screen tells.
+            if (running && !started.busy) message = phase === 'failed' ? 'Your files weren’t exported.' : ended;
             running = started.busy;
         });
     });
