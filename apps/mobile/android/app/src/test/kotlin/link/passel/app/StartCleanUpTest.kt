@@ -104,6 +104,8 @@ class StartCleanUpTest {
         deleting.open()
         phone.write(handle, "Whole").done()
         phone.finish(handle).done()
+        // Closing the app waits for the clean-up, so its turn has come and gone
+        phone.end()
         assertEquals("Whole", phone.documents.read(second))
 
         phone.startAgain()

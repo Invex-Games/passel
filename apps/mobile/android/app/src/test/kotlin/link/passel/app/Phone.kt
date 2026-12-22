@@ -106,7 +106,10 @@ class Phone : ExternalResource() {
         start()
     }
 
-    /** The disk as it is now: the app's files, the documents, and the permissions Android keeps for the app. */
+    /**
+     * The disk as it is now: the app's files, the documents, and the permissions Android keeps for the app. It is read
+     * file by file, so not while another thread of the app may still change it.
+     */
     fun disk() = Disk()
 
     /** The app's threads for its work on files. */
