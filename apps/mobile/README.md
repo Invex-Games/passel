@@ -1,6 +1,6 @@
 # Passel for Android
 
-The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link, a note or a file, which text or files shared from another app open, saving and opening the files that arrive, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
+The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link, a note or a file, which text or files shared from another app open, saving and opening the files that arrive, deleting any item from every device, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
 
 ## Build and test
 
@@ -146,11 +146,25 @@ Going on in the background would take a foreground service or a user-initiated d
 - **Save** asks where with Android's own dialog (`ACTION_CREATE_DOCUMENT`), starting from the file's name, with `_` for the characters Android's file systems refuse, and at most 240 bytes long. The file is written as it arrives. One that doesn't arrive whole is deleted, also at the next start when the app was closed in between. Only where the chosen place doesn't tell correctly when a file last changed can an empty one stay behind, when nothing arrived: it might be the user's own.
 - **Replacing a file** the user already has, an empty one too, leaves the old one alone until the new one has arrived whole. Android can't swap one for the other, only empty the old one and write it again, so the new one waits in the app's cache, and for a moment the phone holds it twice. On the phone's own storage and its SD card, the app checks that the new one fits before it touches the old one. A copy that still fails after that leaves neither: what was written is deleted, also at the next start. The copy in the cache goes in every case.
 - **Open** fetches the file into the app's cache and hands it to another app as a `content://` address that it may only read (`FileProvider`). A web page, an SVG image or an XML file opens as the text the API says it is ([0019](../../docs/decisions/0019-files.md)), from a copy with `.txt` added to its name, so that no browser runs what is in it. When Android knows no type for the file, it always shows its chooser, because Google Play services claims every such file as a wallet pass and then does nothing with it. An Android app (`.apk`) isn't fetched: Android's installer refuses an app without the permission to install others, and says nothing, so Passel says to save the file and open it from the Files app.
-- **The copy goes** when another file is opened, when the session ends and when the app starts again, so opening the same file twice in a row fetches it once.
+- **The copy goes** when another file is opened, when its item is deleted, when the session ends and when the app starts again, so opening the same file twice in a row fetches it once.
 
 ### What is never kept or told
 
 No file name, address or content goes into a log, an error report or a notification: `PhoneFiles.kt` answers a failure with a code alone, since an exception's own text may hold a name. Android's own apps do log the names of files shared or saved through them. Sending leaves no copy in the app, and signing out gives up what is on its way and deletes the copy that was opened.
+
+## Deleting an item
+
+Every card has a Delete button, for a link, a note or a file, which deletes the item from all of the user's devices with `DELETE /api/items/{id}` ([the contract](../../docs/api/README.md#endpoints)). `FeedController` in `lib/feed/` holds the rules, `lib/feed/item_deletions.dart` what each card shows meanwhile, and `lib/ui/item_deletion.dart` the button and the dialog. A screen reader hears what the button deletes, such as "Delete menu.pdf".
+
+- **Confirmed first:** the button opens a dialog, and only the dialog's own Delete sends anything. Its Cancel has the focus, so Enter on a keyboard cancels.
+- **Once at a time:** until the API answers, the card says "Deleting" and its button is off.
+- **The item leaves the feed** when the API confirms, which a 404 does too, or when `item-deleted` arrives, whichever is first. So it leaves with the stream down as well, and a deletion the stream has announced counts as done however the request ends. The feed remembers the ids deleted during the session, so that no answer still on its way brings one back.
+- **A deletion that fails** leaves the item, and its card says why, with a Try again that doesn't ask a second time. Before that, the app has tried a server fault, a lost connection or no answer within 30 seconds three times, since deleting is safe to repeat. The API doesn't limit deletions, so a 429 comes from refreshing the access token: the card says how long to wait, and nothing is sent again on its own.
+- **Deleted elsewhere while the stream was down:** the first page that follows a `resync` has no gaps, so an item it lacks was deleted if the feed had it above one that the page still has, or if the page is the last. The one it was above must have come from a page too: two items that arrived live, sent from two devices at once, may be the other way round than in the API's order. An item taken for deleted that a later page still has comes back. Any item further down leaves the feed with the older pages, and only comes back with them if it still exists.
+- **A file being saved or opened** stops once the item leaves the feed as deleted, not when the deletion is only asked for, though the API would let the download finish. Its card is gone, so a bar at the bottom of the feed says, for example, "Not saved: "menu.pdf" was deleted.", and nothing of the file stays, as with any that doesn't arrive whole. A file already saved whole is the user's own, and stays.
+- **A 404 for a file** keeps the card, which says that Passel no longer has the file: it was deleted while the stream was down, or the server lost its bytes and the item is still there to delete.
+- **The copy of an opened file** is deleted from the cache with its item. The app can miss that only when the item was deleted elsewhere while the stream was down and is further down than the new first page tells: then the copy goes as [any other does](#saving-and-opening).
+- **Room for files:** the API gives a deleted file's room back at once, so the message for a full 1 GB says to delete files, and an upload started again after that fits.
 
 ## Error reports
 
@@ -168,12 +182,12 @@ A release build reports the app's unhandled errors to `POST /api/client-errors` 
 | `lib/api/` | The items, what is sent and the link-or-note rule, the HTTP client and the server-sent events parser |
 | `lib/auth/` | Google sign-in, Passel's tokens and refreshing them, and their secure storage |
 | `lib/errors/` | The error reporter and its hooks |
-| `lib/feed/` | The feed's state: resync, live events, paging, and late responses |
+| `lib/feed/` | The feed's state: resync, live events, paging, late responses, and deleting items |
 | `lib/files/` | The files on their way, those being saved or opened, their names, and the channel to `PhoneFiles.kt` |
 | `lib/push/` | Registering for push, the background handler, the notifications and what push keeps in secure storage |
 | `lib/share/` | The text or files other apps share, from `MainActivity` |
 | `lib/theme/` | The theme from the tokens (`passel_tokens.g.dart` is generated: don't edit it), and spring motion |
-| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards, the files on their way, the send sheet, the notification prompt and the device list |
+| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards and the dialog that deletes one, the files on their way, the send sheet, the notification prompt and the device list |
 | `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM, the notifications and the phone's files, driven step by step by the tests |
 | `tool/` | The [stub API](#run-it) |
 | `assets/fonts/` | Roboto Flex, under the SIL Open Font License |

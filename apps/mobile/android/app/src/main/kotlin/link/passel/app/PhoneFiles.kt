@@ -121,6 +121,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
             }
             "discard" -> inBackground(result, "unwritable") { writers.remove(call.argument("handle")!!)?.discard() }
             "view" -> view(call.argument("id")!!, call.argument("name")!!, call.argument("mediaType")!!, result)
+            "forgetCopy" -> inBackground(result, "unwritable") {
+                folderOf(call.argument("id")!!).deleteRecursively()
+            }
             "forgetOpened" -> inBackground(result, "unwritable") { openedFolder.deleteRecursively() }
             "keepScreenOn" -> {
                 // Android cuts Passel off from the network seconds after the screen locks. This needs no permission

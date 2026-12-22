@@ -130,6 +130,9 @@ abstract interface class PhoneFiles {
   /// Opens the copy of the item [id] in another app, which may read it and nothing more.
   Future<ViewResult> view(String id, String name, String mediaType);
 
+  /// Deletes the copy [copyToOpen] made of the item [id], and no other item's.
+  Future<void> forgetCopy(String id);
+
   /// Deletes every copy [copyToOpen] made.
   Future<void> forgetOpened();
 
@@ -180,6 +183,9 @@ final class PlatformPhoneFiles implements PhoneFiles {
         'android-app' => ViewResult.androidApp,
         _ => ViewResult.noApp,
       };
+
+  @override
+  Future<void> forgetCopy(String id) => _quietly('forgetCopy', {'id': id});
 
   @override
   Future<void> forgetOpened() => _quietly('forgetOpened');

@@ -73,6 +73,14 @@ void main() {
     });
   });
 
+  test('a message names a file in at most 40 characters', () {
+    expect(shortFileName('menu.pdf'), 'menu.pdf');
+    expect(shortFileName('${'a' * 36}.pdf'), '${'a' * 36}.pdf');
+    expect(shortFileName('${'a' * 37}.pdf'), '${'a' * 35}….pdf');
+    // Never half of a character
+    expect(shortFileName('😀' * 30), '${'😀' * 19}…');
+  });
+
   group('the name another app opens a file under', () {
     test('is the one it is saved under', () {
       for (final name in ['menu.pdf', 'What?.docx', 'html', 'a.html.zip']) {

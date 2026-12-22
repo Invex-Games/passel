@@ -36,6 +36,10 @@ abstract interface class PasselApi {
   /// response's headers arrive. Cancelling the subscription aborts the request.
   Future<Stream<List<int>>> download(String id);
 
+  /// Deletes the item [id], and a file's bytes with it (`DELETE /api/items/{id}`). A 404, an item
+  /// already gone, is success too.
+  Future<void> deleteItem(String id);
+
   /// Opens the live event stream and answers once the response's headers arrive, with its body. The
   /// stream ends when the server closes it; cancelling the subscription aborts the request.
   /// [lastEventId] goes in the `Last-Event-ID` header.
@@ -174,6 +178,19 @@ final class HttpPasselApi implements PasselApi {
         ..addError(const ApiException.network('The download stopped moving'))
         ..close(),
     );
+  }
+
+  @override
+  Future<void> deleteItem(String id) async {
+    final response = await _send(
+      'DELETE',
+      _uri('/api/items/${Uri.encodeComponent(id)}'),
+      _headers,
+    );
+
+    // Deleted already, here or from another device
+    if (response.statusCode == 404) return;
+    _expectSuccess(response);
   }
 
   @override

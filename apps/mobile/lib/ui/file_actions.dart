@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/items.dart';
 import '../files/file_downloads.dart';
 import '../providers.dart';
-import '../theme/passel_tokens.g.dart';
+import 'card_problem.dart';
 import 'file_looks.dart';
 
 /// Saves or opens a received file, from its card: the two buttons, or how far fetching it is, and
@@ -72,23 +72,7 @@ class FileActions extends ConsumerWidget {
         ),
         if (status case DownloadFailed(:final message)) ...[
           const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            container: true,
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              decoration: BoxDecoration(
-                color: scheme.errorContainer,
-                borderRadius: BorderRadius.circular(PasselShape.largeIncreased),
-              ),
-              child: Text(
-                message,
-                style: Theme.of(context).textTheme.bodyLarge
-                    ?.copyWith(color: scheme.onErrorContainer),
-              ),
-            ),
-          ),
+          CardProblem(message),
         ],
       ],
     );

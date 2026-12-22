@@ -101,6 +101,8 @@ final class FakePhoneFiles implements PhoneFiles {
   /// Whether some app opens files.
   bool hasViewer = true;
 
+  /// The items whose copy was deleted on its own, in order.
+  final List<String> forgottenCopies = [];
   int forgotten = 0;
   final List<bool> screenOn = [];
   int movedToBack = 0;
@@ -145,6 +147,12 @@ final class FakePhoneFiles implements PhoneFiles {
     if (name.endsWith('.apk')) return ViewResult.androidApp;
     if (copies[id]?.isFinished != true) return ViewResult.missing;
     return hasViewer ? ViewResult.opened : ViewResult.noApp;
+  }
+
+  @override
+  Future<void> forgetCopy(String id) async {
+    forgottenCopies.add(id);
+    copies.remove(id);
   }
 
   @override

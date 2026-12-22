@@ -73,9 +73,18 @@ String openedFileName(String name) {
       : saved;
 }
 
+/// [name] as a message names the file: at most 40 characters, with an ellipsis where it was cut.
+String shortFileName(String name) =>
+    _cut(name, 40, (text) => text.length, mark: '…');
+
 /// Cuts [name] to at most [most], as [measure] counts it, keeping its extension and whole
-/// characters.
-String _cut(String name, int most, int Function(String text) measure) {
+/// characters, with [mark] where it was cut.
+String _cut(
+  String name,
+  int most,
+  int Function(String text) measure, {
+  String mark = '',
+}) {
   if (measure(name) <= most) return name;
 
   // An extension longer than this isn't one
@@ -84,7 +93,7 @@ String _cut(String name, int most, int Function(String text) measure) {
       ? name.substring(dot)
       : '';
   final stem = name.substring(0, name.length - extension.length).runes.toList();
-  final room = most - measure(extension);
+  final room = most - measure(mark) - measure(extension);
 
   var used = 0;
   var kept = 0;
@@ -94,5 +103,5 @@ String _cut(String name, int most, int Function(String text) measure) {
     kept++;
   }
 
-  return String.fromCharCodes(stem.take(kept)) + extension;
+  return String.fromCharCodes(stem.take(kept)) + mark + extension;
 }

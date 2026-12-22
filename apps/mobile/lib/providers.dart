@@ -12,6 +12,7 @@ import 'auth/google_id_tokens.dart';
 import 'auth/token_store.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
+import 'feed/item_deletions.dart';
 import 'files/file_downloads.dart';
 import 'files/file_sends.dart';
 import 'push/messaging.dart';
@@ -134,6 +135,12 @@ final randomProvider = Provider<Random>((ref) => Random());
 final feedProvider = NotifierProvider<FeedController, FeedState>(
   FeedController.new,
 );
+
+/// The items being deleted, and those that couldn't be, by their id.
+final itemDeletionsProvider =
+    NotifierProvider<ItemDeletions, Map<String, ItemDeletion>>(
+      ItemDeletions.new,
+    );
 
 /// The files on their way from this phone.
 final fileSendsProvider = NotifierProvider<FileSends, FileSendsState>(

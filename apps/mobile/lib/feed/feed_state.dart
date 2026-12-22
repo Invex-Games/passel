@@ -24,6 +24,7 @@ final class FeedState {
     this.loadingOlder = false,
     this.olderError,
     this.stream = StreamStatus.connecting,
+    this.deletedIds = const {},
   });
 
   /// The first page and the older pages fetched since, with live changes applied.
@@ -43,6 +44,11 @@ final class FeedState {
 
   final StreamStatus stream;
 
+  /// The ids of the items deleted, from here or another device, since the session began, as an event,
+  /// the API's answer or a new first page without them tells. One that a later page still has leaves
+  /// it again. An item can leave [items] without being deleted: a resync drops the older pages.
+  final Set<String> deletedIds;
+
   bool get hasOlder => nextCursor != null;
 
   FeedState copyWith({
@@ -52,6 +58,7 @@ final class FeedState {
     bool? loadingOlder,
     String? Function()? olderError,
     StreamStatus? stream,
+    Set<String>? deletedIds,
   }) => FeedState(
     items: items ?? this.items,
     nextCursor: nextCursor == null ? this.nextCursor : nextCursor(),
@@ -59,5 +66,6 @@ final class FeedState {
     loadingOlder: loadingOlder ?? this.loadingOlder,
     olderError: olderError == null ? this.olderError : olderError(),
     stream: stream ?? this.stream,
+    deletedIds: deletedIds ?? this.deletedIds,
   );
 }
