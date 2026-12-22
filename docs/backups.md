@@ -55,10 +55,13 @@ Users delete files at any time, so a run expects some to go while it lists and r
 
 | Deleted | In the list | In the snapshot | What the log shows |
 |-|-|-|-|
+| Once the dump has begun, before the listing comes to it | No | No | Nothing, and the number in the last line leaves it out |
 | While the checksums are taken | No | No | `No such file or directory`, from `sha256sum` or `find` |
 | After that, before restic comes to it | Yes | No | Nothing from restic; the run finds it by comparing the snapshot with the list |
 | Just before restic opens it | Yes | No | `error: open ...: no such file or directory` |
 | Once restic has it open | Yes | Yes | `error: incomplete metadata for ...: no such file or directory` |
+
+The dump comes first, so it still holds the item of a file deleted at any of these moments. A restore brings that item back, and in every row but the last without its bytes ([Restoring production](#restoring-production), step 4).
 
 Any other error fails the run and pings `/fail`: a file that is there but can't be read, an I/O error, a wrong password, no snapshot saved, or a failed dump. restic exits with 3 both for a deleted file and for an unreadable one, so the run doesn't go by that. It counts a file as deleted only if the error says exactly that it doesn't exist, or it is listed but not in the snapshot, and, in both cases, it is gone from the volume when the run looks again. A run that fails on a file has still saved its snapshot, with everything that could be read, and stops before the retention, so it forgets no earlier one.
 
@@ -164,7 +167,7 @@ Only when production's data is lost or damaged. It replaces the database and the
    If a step fails it stops there, with the API and the web app stopped: fix the cause and run it again, which starts over from step 1.
 
    If a check fails or finds a difference, it stops before step 9, with the API and the web app stopped and the restored snapshot kept in `/var/lib/passel-backup/restore`, and says which. A row or a file written while the backup ran explains a small difference: one more or fewer row in a table, a file that isn't listed. Anything larger means the snapshot isn't what the backup recorded: look at it with a scratch restore before going on. To accept the differences, run the restore again with `--accept-differences`, which goes through to step 9 and reports what it accepted.
-4. **Check** `https://passel.link/api/health`, and sign in. If the restore named files deleted while the backup ran, their items are back without their bytes, because the database was dumped before they were deleted. Downloading one answers 404 and logs an Error, which alerts, until its user deletes the item again.
+4. **Check** `https://passel.link/api/health`, and sign in. If users deleted files while the backup ran, those items may be back without their bytes, because the database was dumped first. The restore names the ones in the backup's list. It can't name one deleted before it was listed, so there can be such an item even when every check matched. Downloading one answers 404 and logs an Error, which alerts, until its user deletes the item again.
 5. **Remove the saved dump** once all is well: `sudo rm /var/lib/passel-backup/before-restore-*.dump`. It holds users' data, and isn't covered by the 90-day retention.
 
 ## The restore drill
