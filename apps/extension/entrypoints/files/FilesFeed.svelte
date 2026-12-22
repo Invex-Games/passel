@@ -1,10 +1,10 @@
 <!--
     The signed-in page in a tab: the feed and the send field as in the popup, and what the popup can't do, because
     Chrome closes it as soon as something else takes the focus: send files, and save large ones. Opened to save a
-    file (`#save=<id>`), it shows that file first and starts saving it.
+    file (`#save=<id>`), it shows that file first and starts saving it, until the file is deleted.
 -->
 <script lang="ts">
-    import type { ApiClient, FeedStore, FileItem, FileSaver, FileSender } from '@passel/core';
+    import { ApiError, type ApiClient, type FeedStore, type FileItem, type FileSaver, type FileSender, type Item } from '@passel/core';
     import { FeedItemCard, FeedScreen, LegalLinks, Snackbar } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
@@ -33,6 +33,9 @@
     let message = $state<string | null>(null);
     // svelte-ignore state_referenced_locally
     const saves = fromStore(saver);
+    // svelte-ignore state_referenced_locally
+    const feed = fromStore(store);
+    const shown = $derived(wanted && !feed.current.deleted.has(wanted.id) ? wanted : null);
 
     onMount(() => {
         const id = fileToSave(location.hash);
@@ -48,27 +51,33 @@
             if (item?.kind !== 'file') return;
             wanted = item;
             void saver.save(item);
-        } catch {
-            message = 'Couldn’t start saving the file. Save it from your feed instead.';
+        } catch (error) {
+            message =
+                error instanceof ApiError && error.status === 404
+                    ? 'That file was deleted before it was saved.'
+                    : 'Couldn’t start saving the file. Save it from your feed instead.';
         }
     }
 </script>
 
-<FeedScreen {store} {files} {saver} {user} {onaccount} {signedOutMessage} {active} top={wanted ? wantedFile : undefined}>
+<FeedScreen {store} {files} {saver} {user} {onaccount} {signedOutMessage} {active} top={shown ? wantedFile : undefined}>
     {#snippet footer()}
         <LegalLinks origin={websiteOrigin} newTab />
     {/snippet}
 </FeedScreen>
 
-{#snippet wantedFile()}
-    {#if wanted}
-        {@const item = wanted}
+{#snippet wantedFile(askToDelete: (item: Item, button: HTMLElement) => void)}
+    {#if shown}
+        {@const item = shown}
         <section aria-label="The file you’re saving">
             <FeedItemCard
                 {item}
                 save={saves.current.get(item.id)}
                 onsave={() => void saver.save(item)}
                 oncancelsave={() => saver.cancel(item.id)}
+                deletion={feed.current.deletions.get(item.id)}
+                ondelete={(button) => askToDelete(item, button)}
+                onretrydelete={() => void store.delete(item.id)}
             />
         </section>
     {/if}

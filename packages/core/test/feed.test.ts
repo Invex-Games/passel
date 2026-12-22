@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FeedStore, type FeedState } from '../src/feed.ts';
 import type { Item } from '../src/types.ts';
 import { ApiClient } from '../src/api.ts';
-import { hold, isFirstPage, isOlderPage, isSend, origin, settle, setup } from './helpers.ts';
+import { hold, isDelete, isFirstPage, isOlderPage, isSend, isStream, origin, settle, setup } from './helpers.ts';
 
-function feed(options: { user?: string; pageSize?: number } = {}) {
+function feed(options: { user?: string; pageSize?: number; now?: () => number } = {}) {
     const { fake, api } = setup({ user: options.user });
-    const store = new FeedStore({ api, pageSize: options.pageSize, random: () => 0 });
+    const store = new FeedStore({ api, pageSize: options.pageSize, random: () => 0, now: options.now });
     const texts = () => store.state.items.map((item) => (item.kind === 'note' ? item.text : (item.kind === 'link' ? item.url : item.name)));
     return { fake, api, store, texts };
 }
@@ -308,6 +308,184 @@ describe('FeedStore', () => {
             await loading;
             expect(texts()).toEqual(['4', '3 again', '1']);
             expect(four).toBeDefined();
+            store.stop();
+        });
+    });
+
+    describe('deleting', () => {
+        /** A feed on screen with two notes, the newer one first. */
+        async function twoNotes(options: { pageSize?: number; now?: () => number } = {}) {
+            const { fake, store, texts } = feed(options);
+            const kept = fake.store('dev', note('kept'));
+            const item = fake.store('dev', note('unwanted'));
+            store.start();
+            await settle();
+            return { fake, store, texts, kept, item };
+        }
+
+        const deletes = (requests: readonly string[]) => requests.filter((r) => r.startsWith('DELETE'));
+
+        it('keeps the item, marked, until the API confirms, and asks only once', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            const held = hold(fake, isDelete);
+            const deleting = store.delete(item.id);
+            void store.delete(item.id);
+            await settle();
+            expect(texts()).toEqual(['unwanted', 'kept']);
+            expect(store.state.deletions.get(item.id)).toEqual({ phase: 'deleting', message: null, retryAt: null });
+            expect(held.held).toBe(1);
+
+            held.release();
+            await deleting;
+            expect(texts()).toEqual(['kept']);
+            expect(store.state.deletions.size).toBe(0);
+            expect(store.state.deleted.has(item.id)).toBe(true);
+
+            // Gone already: there is nothing to ask for.
+            await store.delete(item.id);
+            expect(deletes(fake.requests)).toHaveLength(1);
+            store.stop();
+        });
+
+        it('removes the item on the API’s word alone while the stream is down', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            fake.intercept = (request) => (isStream(request) ? new Response(null, { status: 503 }) : undefined);
+            fake.closeStreams();
+            await settle();
+            expect(store.state.connection).toBe('waiting');
+            const pages = fake.requests.filter((r) => r === 'GET /api/items').length;
+
+            await store.delete(item.id);
+            expect(texts()).toEqual(['kept']);
+            expect(fake.openStreams()).toBe(0);
+            expect(fake.requests.filter((r) => r === 'GET /api/items')).toHaveLength(pages);
+            store.stop();
+        });
+
+        it('removes the item on the stream’s word, whatever becomes of the answer', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            const held = hold(fake, isDelete, 'after');
+            fake.intercept = ((inner) => async (request, next) => {
+                await inner!(request, next);
+                if (isDelete(request)) throw new TypeError('Failed to fetch');
+                return undefined;
+            })(fake.intercept);
+
+            const deleting = store.delete(item.id);
+            await settle();
+            // The API deleted it, but its answer isn't here yet, and never will be.
+            expect(texts()).toEqual(['kept']);
+            for (let i = 0; i < 4; i++) {
+                held.release();
+                await settle();
+            }
+            await deleting;
+            expect(store.state.deletions.size).toBe(0);
+            expect(texts()).toEqual(['kept']);
+            store.stop();
+        });
+
+        it('counts an item that is already gone as deleted', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            fake.intercept = (request) => (isDelete(request) ? Response.json({ status: 404 }, { status: 404 }) : undefined);
+            await store.delete(item.id);
+            expect(texts()).toEqual(['kept']);
+            store.stop();
+        });
+
+        it.each([
+            ['no connection', () => { throw new TypeError('Failed to fetch'); }, 'Couldn’t delete it. Check your connection, then try again.', 4],
+            ['a server fault', () => new Response(null, { status: 503 }), 'Couldn’t delete it. Check your connection, then try again.', 4],
+            ['any other refusal', () => new Response(null, { status: 403 }), 'Couldn’t delete it. Try again.', 1],
+        ])('keeps the item after %s, says so, and deletes it when asked again', async (_, answer: () => Response, message, requests) => {
+            const { fake, store, texts, item } = await twoNotes();
+            fake.intercept = (request) => (isDelete(request) ? answer() : undefined);
+            await store.delete(item.id);
+            expect(deletes(fake.requests)).toHaveLength(requests);
+            expect(texts()).toEqual(['unwanted', 'kept']);
+            expect(store.state.deletions.get(item.id)).toEqual({ phase: 'failed', message, retryAt: null });
+
+            fake.intercept = null;
+            await store.delete(item.id);
+            expect(texts()).toEqual(['kept']);
+            expect(store.state.deletions.size).toBe(0);
+            store.stop();
+        });
+
+        it('says how long to wait after a 429', async () => {
+            const { fake, store, texts, item } = await twoNotes({ now: () => 1_000_000 });
+            fake.intercept = (request) => (isDelete(request) ? new Response(null, { status: 429, headers: { 'Retry-After': '42' } }) : undefined);
+            await store.delete(item.id);
+            expect(deletes(fake.requests)).toHaveLength(1);
+            expect(texts()).toEqual(['unwanted', 'kept']);
+            expect(store.state.deletions.get(item.id)).toEqual({
+                phase: 'failed',
+                message: 'Couldn’t delete it. Slow down, try again in 42 s.',
+                retryAt: 1_042_000,
+            });
+            store.stop();
+        });
+
+        it('forgets a failed deletion once another client deletes the item', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            fake.intercept = (request) => (isDelete(request) ? new Response(null, { status: 403 }) : undefined);
+            await store.delete(item.id);
+            expect(store.state.deletions.size).toBe(1);
+            fake.remove('dev', item.id);
+            await settle();
+            expect(texts()).toEqual(['kept']);
+            expect(store.state.deletions.size).toBe(0);
+            store.stop();
+        });
+
+        it('signs out on a 401', async () => {
+            const { fake, store, item } = await twoNotes();
+            fake.intercept = (request) => (isDelete(request) ? new Response(null, { status: 401 }) : undefined);
+            await store.delete(item.id);
+            expect(store.state.status).toBe('signed-out');
+            expect(store.state.deletions.size).toBe(0);
+        });
+
+        it('leaves the item out of a first page that was read before it was deleted', async () => {
+            const { fake, store, texts, item } = await twoNotes();
+            const held = hold(fake, isFirstPage, 'after');
+            fake.emit('dev', 'resync', {});
+            await settle();
+            expect(held.held).toBe(1);
+
+            // It goes at once, not when the page arrives.
+            await store.delete(item.id);
+            expect(texts()).toEqual(['kept']);
+            held.release();
+            await settle();
+            expect(texts()).toEqual(['kept']);
+            store.stop();
+        });
+
+        it('leaves the item out of an older page, and never lets a late event bring it back', async () => {
+            const { fake, store, texts, kept } = await twoNotes({ pageSize: 1 });
+            const held = hold(fake, isOlderPage, 'after');
+            const loading = store.loadOlder();
+            await settle();
+            await store.delete(kept.id);
+            held.release();
+            await loading;
+            expect(texts()).toEqual(['unwanted']);
+
+            fake.emit('dev', 'item-created', kept);
+            await settle();
+            expect(texts()).toEqual(['unwanted']);
+            store.stop();
+        });
+
+        it('tells a deleted item from one that a resync dropped with the older pages', async () => {
+            const { fake, store, texts, kept } = await twoNotes({ pageSize: 1 });
+            await store.loadOlder();
+            expect(texts()).toEqual(['unwanted', 'kept']);
+            fake.emit('dev', 'resync', {});
+            await settle();
+            expect(texts()).toEqual(['unwanted']);
+            expect(store.state.deleted.has(kept.id)).toBe(false);
             store.stop();
         });
     });

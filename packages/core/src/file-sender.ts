@@ -382,8 +382,8 @@ function uploadFailure(error: ApiError, brokeOff: boolean): Failure {
     if (error.status === 413 || type === fileTooLargeProblemType) return { message: tooLargeMessage, retry: null };
     if (type === storageFullProblemType) {
         const message = brokeOff
-            ? 'It doesn’t fit in your 1 GB of storage. The upload that broke off can count for two more minutes, so wait, then try again.'
-            : 'Your files fill your 1 GB of storage, so this one doesn’t fit.';
+            ? 'It doesn’t fit in your 1 GB of storage. The upload that broke off can count for two more minutes, so wait or delete files you don’t need, then try again.'
+            : 'Your files fill your 1 GB of storage, so this one doesn’t fit. Delete files you don’t need, then try again.';
         return { message, retry: 'upload' };
     }
     if (type === serverStorageFullProblemType)

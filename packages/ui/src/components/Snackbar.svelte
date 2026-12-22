@@ -1,6 +1,7 @@
 <!--
     A short message at the bottom of the screen, announced to screen readers, with an optional action. It springs up
-    from the bottom edge, or fades when the system asks for reduced motion, and closes itself after `timeout` ms.
+    from the bottom edge, or fades when the system asks for reduced motion, and closes itself after `timeout` ms, or
+    stays until its action when that is `null`.
 -->
 <script lang="ts">
     import { prefersReducedMotion, Spring } from 'svelte/motion';
@@ -14,7 +15,7 @@
         onclose: () => void;
         actionLabel?: string;
         onaction?: () => void;
-        timeout?: number;
+        timeout?: number | null;
     }
 
     let { message, onclose, actionLabel, onaction, timeout = 6000 }: Props = $props();
@@ -23,7 +24,7 @@
 
     $effect(() => {
         offset.set(message ? 0 : 1, { instant: prefersReducedMotion.current });
-        if (!message) return;
+        if (!message || timeout === null) return;
         const handle = setTimeout(onclose, timeout);
         return () => clearTimeout(handle);
     });
