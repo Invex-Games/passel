@@ -301,6 +301,34 @@ void main() {
       await given;
     });
 
+    test('given up is not sent, renewed for or sent again', () async {
+      // Given up while the credentials are on their way, while the 401 is, and while renewing
+      for (final (step, expected) in [
+        ('authorization', ['authorization']),
+        ('send', ['authorization', 'send']),
+        ('renew', ['authorization', 'send', 'renew']),
+      ]) {
+        final steps = <String>[];
+        final abort = Completer<void>();
+        void at(String now) {
+          steps.add(now);
+          if (now == step) abort.complete();
+        }
+
+        final api = downloading((_) async {
+          at('send');
+          return answer(401);
+        }, credentials: _Renewing(at));
+
+        await expectLater(
+          api.thumbnail('f1', abort: abort.future),
+          failsWith(null),
+          reason: step,
+        );
+        expect(steps, expected, reason: step);
+      }
+    });
+
     test('that breaks off or stops arriving is a failure', () async {
       final broken = downloading(
         (_) async => http.StreamedResponse(
@@ -434,10 +462,20 @@ void main() {
 
 /// Credentials with one renewal in them.
 final class _Renewing implements Credentials {
-  @override
-  Future<String> authorization() async => 'Bearer 1';
+  _Renewing([this._onCall]);
+
+  /// Hears the name of each method as it is called.
+  final void Function(String method)? _onCall;
 
   @override
-  Future<String?> renew(String rejected) async =>
-      rejected == 'Bearer 1' ? 'Bearer 2' : null;
+  Future<String> authorization() async {
+    _onCall?.call('authorization');
+    return 'Bearer 1';
+  }
+
+  @override
+  Future<String?> renew(String rejected) async {
+    _onCall?.call('renew');
+    return rejected == 'Bearer 1' ? 'Bearer 2' : null;
+  }
 }

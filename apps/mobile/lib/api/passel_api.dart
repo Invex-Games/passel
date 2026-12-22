@@ -318,21 +318,31 @@ final class HttpPasselApi implements PasselApi {
       });
 
   /// Opens a response to read as it arrives, once more with renewed credentials after a 401. [abort]
-  /// gives the request up at any time, before its headers arrive too.
+  /// gives the request up at any time, before its headers arrive too: nothing is renewed or sent for
+  /// it after that.
   Future<Stream<List<int>>> _openRenewing(
     Uri uri,
     Map<String, String> headers, {
     Future<void>? abort,
   }) async {
+    var isGivenUp = false;
+    unawaited(abort?.then((_) => isGivenUp = true));
+    void expectWanted() {
+      if (isGivenUp) throw const ApiException.network('It was given up');
+    }
+
     final authorization = await _credentials.authorization();
+    expectWanted();
 
     try {
       return await _openOnce(uri, headers, authorization, abort);
     } on ApiException catch (e) {
       if (!e.isUnauthorized) rethrow;
+      expectWanted();
 
       final renewed = await _credentials.renew(authorization);
       if (renewed == null) rethrow;
+      expectWanted();
 
       return _openOnce(uri, headers, renewed, abort);
     }
