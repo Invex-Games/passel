@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../api/items.dart';
 import '../theme/motion.dart';
 import '../theme/passel_tokens.g.dart';
+import 'file_actions.dart';
+import 'file_looks.dart';
 
-/// One item in the feed: a note on the secondary container, a link on the tertiary one.
+/// One item in the feed: a note on the secondary container, a link on the tertiary one, and a file,
+/// which can be saved and opened, on the primary one.
 class ItemCard extends StatelessWidget {
   const ItemCard({super.key, required this.item});
 
@@ -32,6 +35,12 @@ class ItemCard extends StatelessWidget {
         scheme.onTertiaryContainer,
         Icons.link_rounded,
         'Link',
+      ),
+      FileItem() => (
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+        Icons.attach_file_rounded,
+        'File',
       ),
     };
 
@@ -75,6 +84,20 @@ class ItemCard extends StatelessWidget {
                     url,
                     style: text.bodyLarge?.copyWith(color: foreground),
                   ),
+                ],
+              ),
+              final FileItem file => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FileSummary(
+                    name: file.name,
+                    mediaType: file.mediaType,
+                    size: file.size,
+                    background: foreground.withValues(alpha: 0.12),
+                    foreground: foreground,
+                  ),
+                  const SizedBox(height: 16),
+                  FileActions(item: file),
                 ],
               ),
             },

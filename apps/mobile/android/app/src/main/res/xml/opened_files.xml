@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All that the app's file provider lends: the copies made for another app to open (PhoneFiles.kt) -->
+<paths>
+    <cache-path name="opened" path="opened/" />
+</paths>

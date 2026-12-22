@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'auth/auth_state.dart';
+import 'files/phone_files.dart';
 import 'providers.dart';
 import 'share/share_intents.dart';
 import 'theme/passel_theme.dart';
@@ -66,12 +67,21 @@ class _HomeState extends ConsumerState<_Home> {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onResume: () => ref.read(pushProvider.notifier).resumed(),
+      onShow: () => _shown(true),
+      onHide: () => _shown(false),
     );
 
     // A notification names something new in the feed: a tap goes back to it from any route over it
     _notificationTaps = ref.read(localNotificationsProvider).opened.listen((_) {
       if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     });
+  }
+
+  // Android cuts the app off from the network soon after it leaves the screen, which is then why a
+  // file on its way stopped
+  void _shown(bool isShown) {
+    ref.read(fileSendsProvider.notifier).appShown(isShown);
+    ref.read(fileDownloadsProvider.notifier).appShown(isShown);
   }
 
   @override
@@ -97,7 +107,14 @@ class _HomeState extends ConsumerState<_Home> {
       }
     });
 
-    return switch (ref.watch(authProvider)) {
+    // The screen turning itself off would stop a file on its way
+    ref.listen(
+      transferringProvider,
+      (_, transferring) =>
+          ref.read(phoneFilesProvider).keepScreenOn(transferring),
+    );
+
+    final screen = switch (ref.watch(authProvider)) {
       AuthStarting() => const StartingScreen(),
       AuthSignedOut() || AuthSigningIn() => const SignInScreen(),
       AuthFull(:final detail) => PasselFullScreen(detail: detail),
@@ -105,5 +122,15 @@ class _HomeState extends ConsumerState<_Home> {
       AuthNotConfigured() => const NotConfiguredScreen(),
       AuthSignedIn() => const FeedScreen(),
     };
+
+    // Back closes the app, and with it whatever is on its way: until that is done it only leaves
+    // it, so that a file nearly there can finish, and one that can't says so when the user returns
+    return PopScope(
+      canPop: !ref.watch(transferringProvider),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) ref.read(phoneFilesProvider).moveToBack();
+      },
+      child: screen,
+    );
   }
 }

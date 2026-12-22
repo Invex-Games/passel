@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show IOException;
 
 import 'package:http/http.dart' as http;
 
@@ -9,6 +10,8 @@ import 'devices.dart';
 import 'http_send.dart';
 import 'items.dart';
 import 'outgoing.dart';
+import 'upload_request.dart';
+import 'uploads.dart';
 
 /// The parts of the Passel API the app uses (docs/api/openapi.yaml). Every method throws an
 /// [ApiException] when the request fails.
@@ -16,8 +19,22 @@ abstract interface class PasselApi {
   /// One page of the feed, newest first: the first page when [cursor] is null.
   Future<ItemPage> listItems({String? cursor});
 
-  /// Sends a note or a link, and answers with the stored item.
+  /// Sends a note, a link or an uploaded file, and answers with the stored item.
   Future<Item> send(Outgoing outgoing);
+
+  /// Uploads the bytes of a file (`POST /api/uploads`), for a send to name, and answers with the
+  /// upload. Its name isn't part of it. [onProgress] hears how many bytes have gone, from 0 again
+  /// when the upload starts over with new credentials. [abort] gives it up. Also throws what
+  /// [postFile] does.
+  Future<Upload> upload(
+    UploadSource source, {
+    void Function(int sent)? onProgress,
+    Future<void>? abort,
+  });
+
+  /// Opens the bytes of the file item [id] (`GET /api/items/{id}/file`), and answers once the
+  /// response's headers arrive. Cancelling the subscription aborts the request.
+  Future<Stream<List<int>>> download(String id);
 
   /// Opens the live event stream and answers once the response's headers arrive, with its body. The
   /// stream ends when the server closes it; cancelling the subscription aborts the request.
@@ -58,12 +75,15 @@ final class HttpPasselApi implements PasselApi {
     required Credentials credentials,
     this.openTimeout = const Duration(seconds: 45),
     this.requestTimeout = const Duration(seconds: 30),
+    this.downloadStallLimit = const Duration(minutes: 1),
+    PostFile postFile = postFile,
   }) : _client = client,
+       _postFile = postFile,
        _baseUri = baseUri,
        _credentials = credentials;
 
-  /// How long the event stream may take to answer. The request is aborted after it, so a server
-  /// that accepts the connection but never answers doesn't leave it open.
+  /// How long the event stream or a download may take to answer. The request is aborted after it,
+  /// so a server that accepts the connection but never answers doesn't leave it open.
   final Duration openTimeout;
 
   /// How long a list, send or delete request may take, headers and body together. The request is
@@ -71,7 +91,12 @@ final class HttpPasselApi implements PasselApi {
   /// deletion may have gone through.
   final Duration requestTimeout;
 
+  /// How long a download may go without a byte. It then fails; how long the whole of it takes
+  /// doesn't matter.
+  final Duration downloadStallLimit;
+
   final http.Client _client;
+  final PostFile _postFile;
   final Uri _baseUri;
   final Credentials _credentials;
 
@@ -103,6 +128,51 @@ final class HttpPasselApi implements PasselApi {
       (json) =>
           Item.tryParse(json) ??
           (throw const FormatException('The sent item is not a known kind')),
+    );
+  }
+
+  @override
+  Future<Upload> upload(
+    UploadSource source, {
+    void Function(int sent)? onProgress,
+    Future<void>? abort,
+  }) async {
+    Future<http.Response> attempt(String authorization) {
+      onProgress?.call(0);
+      return _postFile(
+        _uri('/api/uploads'),
+        {..._headers, 'Authorization': authorization},
+        source,
+        onProgress: onProgress,
+        abort: abort,
+      );
+    }
+
+    final authorization = await _beforeSending(_credentials.authorization);
+    var response = await attempt(authorization);
+
+    if (response.statusCode == 401) {
+      final renewed = await _beforeSending(
+        () => _credentials.renew(authorization),
+      );
+      if (renewed != null) response = await attempt(renewed);
+    }
+
+    return _decode(response, Upload.fromJson);
+  }
+
+  @override
+  Future<Stream<List<int>>> download(String id) async {
+    final body = await _openRenewing(
+      _uri('/api/items/${Uri.encodeComponent(id)}/file'),
+      const {'Accept': '*/*'},
+    );
+
+    return body.timeout(
+      downloadStallLimit,
+      onTimeout: (sink) => sink
+        ..addError(const ApiException.network('The download stopped moving'))
+        ..close(),
     );
   }
 
@@ -191,39 +261,44 @@ final class HttpPasselApi implements PasselApi {
   }
 
   @override
-  Future<Stream<List<int>>> openEvents({String? lastEventId}) async {
+  Future<Stream<List<int>>> openEvents({String? lastEventId}) =>
+      _openRenewing(_uri('/api/events'), {
+        'Accept': 'text/event-stream',
+        'Cache-Control': 'no-store',
+        if (lastEventId != null && lastEventId.isNotEmpty)
+          'Last-Event-ID': lastEventId,
+      });
+
+  /// Opens a response to read as it arrives, once more with renewed credentials after a 401.
+  Future<Stream<List<int>>> _openRenewing(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
     final authorization = await _credentials.authorization();
 
     try {
-      return await _openOnce(authorization, lastEventId);
+      return await _openOnce(uri, headers, authorization);
     } on ApiException catch (e) {
       if (!e.isUnauthorized) rethrow;
 
       final renewed = await _credentials.renew(authorization);
       if (renewed == null) rethrow;
 
-      return _openOnce(renewed, lastEventId);
+      return _openOnce(uri, headers, renewed);
     }
   }
 
   Future<Stream<List<int>>> _openOnce(
+    Uri uri,
+    Map<String, String> headers,
     String authorization,
-    String? lastEventId,
   ) async {
     final abort = Completer<void>();
-    final request =
-        http.AbortableRequest(
-            'GET',
-            _uri('/api/events'),
-            abortTrigger: abort.future,
-          )
-          ..headers.addAll({
-            'Authorization': authorization,
-            'Accept': 'text/event-stream',
-            'Cache-Control': 'no-store',
-            if (lastEventId != null && lastEventId.isNotEmpty)
-              'Last-Event-ID': lastEventId,
-          });
+    final request = http.AbortableRequest(
+      'GET',
+      uri,
+      abortTrigger: abort.future,
+    )..headers.addAll({...headers, 'Authorization': authorization});
 
     void cancel() {
       if (!abort.isCompleted) abort.complete();
@@ -243,8 +318,12 @@ final class HttpPasselApi implements PasselApi {
       } on http.ClientException catch (e) {
         cancel();
         throw ApiException.network(
-          timedOut ? 'The event stream did not answer in time' : e.message,
+          timedOut ? 'Passel did not answer in time' : e.message,
         );
+      } on IOException {
+        // package:http lets a failed TLS handshake through as it is
+        cancel();
+        throw const ApiException.network('Passel could not be reached');
       }
 
       if (response.statusCode != 200) {
@@ -263,7 +342,7 @@ final class HttpPasselApi implements PasselApi {
     }
 
     // Cancelling the subscription aborts the request, so a stream the app gives up on (a dead one,
-    // or the app closing) doesn't hold its connection open.
+    // a cancelled download, or the app closing) doesn't hold its connection open.
     late final StreamController<List<int>> controller;
     StreamSubscription<List<int>>? subscription;
 
@@ -271,10 +350,15 @@ final class HttpPasselApi implements PasselApi {
       onListen: () {
         subscription = response.stream.listen(
           controller.add,
-          onError: (Object e, StackTrace s) => controller.addError(
-            e is http.ClientException ? ApiException.network(e.message) : e,
-            s,
-          ),
+          onError: (Object e, StackTrace s) => controller.addError(switch (e) {
+            http.ClientException(:final message) => ApiException.network(
+              message,
+            ),
+            IOException() => const ApiException.network(
+              'The connection to Passel broke',
+            ),
+            _ => e,
+          }, s),
           // The close waits for onCancel, which has nothing to cancel once the body has ended
           onDone: () {
             subscription = null;

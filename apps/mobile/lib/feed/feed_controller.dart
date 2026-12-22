@@ -29,7 +29,7 @@ import 'feed_state.dart';
 ///   never a sign-out. The stream's next attempt waits at least its `Retry-After`, even past the
 ///   60-second cap, with the jitter on top, and the first page is fetched again no sooner either.
 /// - It belongs to one session: signing out or in again builds a new feed, and the old one's stream
-///   is cancelled, since the server doesn't close it on sign-out.
+///   is cancelled. The server ends it too, once the sign-out reaches it.
 final class FeedController extends Notifier<FeedState> {
   /// A stream that sends no bytes for this long is dead.
   static const silenceLimit = Duration(seconds: 45);
@@ -182,10 +182,10 @@ final class FeedController extends Notifier<FeedState> {
     }
   }
 
-  /// Sends a note or a link. Never retried on its own: a failed send may still have been stored, so the
-  /// caller shows it as failed and lets the user send it again. A send refused with 429 wasn't
-  /// stored, and its [ApiException.retryAfter] says when it may be sent again. Throws an
-  /// [ApiException].
+  /// Sends a note, a link or an uploaded file. Never retried on its own: a failed send may still
+  /// have been stored, so the caller shows it as failed and lets the user send it again. A send
+  /// refused with 429 wasn't stored, and its [ApiException.retryAfter] says when it may be sent
+  /// again. Throws an [ApiException].
   Future<Item> send(Outgoing outgoing) async {
     final generation = _generation;
     final deleted = <String>{};
