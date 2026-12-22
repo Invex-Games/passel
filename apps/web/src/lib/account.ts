@@ -2,7 +2,10 @@
 
 import { saveFile, type ApiClient, type Downloader } from '@passel/core';
 
-/** Fetches the export and saves it as `passel-export-<date>.json`. Rejects with the `ApiError` that stopped it. */
+/**
+ * Fetches the export of the items and saves it as `passel-export-<date>.json`. Rejects with the `ApiError` that stopped
+ * it. The files are the other half, which core's `FileExporter` saves.
+ */
 export async function downloadExport(api: ApiClient, downloader?: Downloader): Promise<void> {
     saveFile(await api.exportAccount(), downloader);
 }

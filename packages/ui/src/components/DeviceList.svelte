@@ -18,13 +18,15 @@
         onsignoutdevice: (device: Device) => Promise<void>;
         /** Signs this device out, as the client's own Sign out does. Without it this device has no sign-out button. */
         onsignout?: () => void | Promise<void>;
+        /** Something else to know before signing this device out, such as what it stops. Shown when the dialog asks. */
+        signOutNote?: string | null;
         /** `compact` for the extension's popup, `large` for a page. */
         size?: 'compact' | 'large';
         /** The clock that "last seen" counts from, in ms since the epoch. */
         now?: () => number;
     }
 
-    let { load, onsignoutdevice, onsignout, size = 'large', now = Date.now }: Props = $props();
+    let { load, onsignoutdevice, onsignout, signOutNote = null, size = 'large', now = Date.now }: Props = $props();
 
     let status = $state<'loading' | 'ready' | 'failed'>('loading');
     let devices = $state<readonly Device[]>([]);
@@ -209,6 +211,9 @@
                 <AlertDialog.Description class="text-body-large text-on-surface-variant flex flex-col gap-2">
                     {#if device.current}
                         <span>This device signs out, as Sign out does. Your other devices stay signed in.</span>
+                        {#if signOutNote}
+                            <span class="text-on-surface font-semibold">{signOutNote}</span>
+                        {/if}
                     {:else}
                         <span>It stops getting your feed at once, and has to sign in again to use Passel.</span>
                         <span>Nothing you’ve sent is deleted.</span>

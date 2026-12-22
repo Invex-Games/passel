@@ -10,6 +10,7 @@ export { default as DeviceList } from './DeviceList.svelte';
 export { deviceTitle, kindLabel, lastSeenText } from './device-text.ts';
 export { default as FeedItemCard } from './FeedItemCard.svelte';
 export { default as FeedScreen } from './FeedScreen.svelte';
+export { default as FileExport } from './FileExport.svelte';
 export { default as FileIcon } from './FileIcon.svelte';
 export { default as FileSendList } from './FileSendList.svelte';
 export { fileType, fileTypeLabel, type FileType } from './file-type.ts';

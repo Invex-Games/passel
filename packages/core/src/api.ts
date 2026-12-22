@@ -252,6 +252,37 @@ export class ApiClient {
         return { body: new Blob([body], { type: 'application/json' }), fileName };
     }
 
+    /**
+     * Starts the export of the signed-in user's files: one zip of them all, up to a little over 1 GB, which the caller
+     * reads as it arrives. Asked once, and never repeated: an export that breaks off starts again from the beginning,
+     * when the user asks for it. The access token is checked, and refreshed when it is close to its end, before the
+     * export starts and not again.
+     */
+    async exportFiles(signal?: AbortSignal): Promise<FilesExportAnswer> {
+        let status = 0;
+        let response: Response;
+        try {
+            response = await this.#once('/api/me/export/files', { signal, onSent: (sent) => (status = sent) });
+        } catch (error) {
+            // The export's own 429, rather than one that a refresh of the access token got.
+            if (status === 429 && error instanceof ApiError) return { kind: 'running' };
+            throw error;
+        }
+        if (response.status === 204) return { kind: 'none' };
+        const size = /^\d+$/.exec(response.headers.get('Content-Length') ?? '');
+        if (!response.body || !size) {
+            // Without its length, nothing would tell a whole zip from part of one.
+            await response.body?.cancel().catch(() => {});
+            throw new ApiError(response.status, null, 'Passel sent a response that could not be read');
+        }
+        return {
+            kind: 'zip',
+            body: response.body,
+            size: Number(size[0]),
+            fileName: attachmentFileName(response.headers.get('Content-Disposition'), filesExportNamePattern) ?? defaultFilesExportName(new Date()),
+        };
+    }
+
     /** One page of the feed, newest first. Pass the previous page's `nextCursor` for the next, older one. */
     async listItems(options: { cursor?: string | null; limit?: number; signal?: AbortSignal } = {}): Promise<ItemPage> {
         const query = new URLSearchParams();
@@ -443,22 +474,37 @@ function byteCounter(onProgress: (bytes: number) => void): TransformStream<Uint8
 /** An account's export, ready to save as a file. Its body is the JSON document, exactly as the API sent it. */
 export type AccountExport = SavedFile;
 
+/** What the API answers to an export of the files. */
+export type FilesExportAnswer =
+    /** The zip has begun. It is whole only once `body` has ended without an error and was `size` bytes long. */
+    | { readonly kind: 'zip'; readonly body: ReadableStream<Uint8Array<ArrayBuffer>>; readonly size: number; readonly fileName: string }
+    /** The user has no files. */
+    | { readonly kind: 'none' }
+    /** Another export of this user's files is running, here or on another device. */
+    | { readonly kind: 'running' };
+
 const exportFileNamePattern = /^passel-export-[0-9A-Za-z_-]{1,64}\.json$/;
+const filesExportNamePattern = /^passel-files-[0-9A-Za-z_-]{1,64}\.zip$/;
 
 /** `passel-export-<date>.json`, the date in UTC, as the API names the export. */
 export function defaultExportFileName(now: Date): string {
     return `passel-export-${now.toISOString().slice(0, 10)}.json`;
 }
 
+/** `passel-files-<date>.zip`, the date in UTC, as the API names the export of the files. */
+export function defaultFilesExportName(now: Date): string {
+    return `passel-files-${now.toISOString().slice(0, 10)}.zip`;
+}
+
 /**
- * The `filename` of a `Content-Disposition: attachment` header, when it is a name the API would give an export.
- * Anything else, such as a name with a path in it, answers `null`.
+ * The `filename` of a `Content-Disposition: attachment` header, when it is a name the API would give an export: by
+ * default that of the items. Anything else, such as a name with a path in it, answers `null`.
  */
-export function attachmentFileName(header: string | null): string | null {
+export function attachmentFileName(header: string | null, pattern: RegExp = exportFileNamePattern): string | null {
     if (!header) return null;
     const match = /(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(header);
     const name = match?.[1] ?? match?.[2];
-    return name !== undefined && exportFileNamePattern.test(name) ? name : null;
+    return name !== undefined && pattern.test(name) ? name : null;
 }
 
 /** The `ApiError` for a response that isn't a success, with its problem and, for a 429, its `Retry-After`. */

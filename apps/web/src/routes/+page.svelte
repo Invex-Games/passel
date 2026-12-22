@@ -6,6 +6,7 @@
         defaultDevUser,
         describeThisDevice,
         FeedStore,
+        FileExporter,
         FileSaver,
         FileSender,
         loadDevices,
@@ -19,6 +20,7 @@
     import { fromStore } from 'svelte/store';
     import { deleteAccount, downloadExport } from '../lib/account.ts';
     import { authScheme, googleWebClientId } from '../lib/dev-config.ts';
+    import ExportNotice from '../lib/ExportNotice.svelte';
     import { loadGoogleIdentity, renderGoogleButton } from '../lib/google.ts';
 
     // The web app shares the API's origin, so it calls relative /api paths. A production build signs in with Google
@@ -54,6 +56,7 @@
         readonly store: FeedStore;
         readonly files: FileSender;
         readonly saver: FileSaver;
+        readonly exporter: FileExporter;
     }
 
     // One feed per signed-in user: signing in as someone else starts from an empty list.
@@ -63,7 +66,14 @@
         if (feed?.id !== id || feed.store.state.status === 'signed-out') {
             const api = new ApiClient(session ? { credentials: session } : { user: devUser });
             const store = new FeedStore({ api });
-            feed = { id, api, store, files: new FileSender({ api, feed: store }), saver: new FileSaver({ api, feed: store }) };
+            feed = {
+                id,
+                api,
+                store,
+                files: new FileSender({ api, feed: store }),
+                saver: new FileSaver({ api, feed: store }),
+                exporter: new FileExporter({ api }),
+            };
         }
         return feed;
     }
@@ -72,13 +82,15 @@
     const description = session ? browserDescription('web') : null;
 
     async function removeAccount(id: string): Promise<void> {
-        const { api, store, files, saver } = feedFor(id);
+        const { api, store, files, saver, exporter } = feedFor(id);
         // The feed, hidden under the account screen, pauses first: once the account is gone its stream would
         // reconnect, get a 401, refresh and sign out before the deletion's answer arrives.
         store.stop();
         // So do the files on their way, for the same reason.
         files.stop();
         saver.stop();
+        // The dialog has said that deleting stops the export: the API would break it off part-way.
+        exporter.stop();
         // Under the development scheme the page knows only the name, so the API is asked for the id.
         try {
             await deleteAccount({
@@ -136,6 +148,19 @@
         };
     }
 
+    /**
+     * Stops the export of the files once the signed-in user's screens go, by any way of signing out. It outlives the
+     * account screen, which the user can leave while it runs.
+     */
+    function endsExport(_: HTMLElement, exporter: FileExporter) {
+        return { destroy: () => exporter.stop() };
+    }
+
+    /** Leaving the page would stop the export, so the browser asks first. */
+    function onbeforeunload(event: BeforeUnloadEvent): void {
+        if (feed?.exporter.busy) event.preventDefault();
+    }
+
     async function signOut(): Promise<void> {
         view = 'feed';
         await session?.signOut();
@@ -146,12 +171,14 @@
     <LegalLinks />
 {/snippet}
 
+<svelte:window {onbeforeunload} />
+
 {#if deleted}
     <AccountDeletedScreen ondone={() => (deleted = false)} footer={legal} />
 {:else if current.status === 'signed-in'}
     {#key current.user.id}
         <!-- The feed stays mounted under the account screen, so a note being written is still there on the way back. -->
-        <div class={view === 'account' ? 'hidden' : 'contents'}>
+        <div class={view === 'account' ? 'hidden' : 'contents'} use:endsExport={feedFor(current.user.id).exporter}>
             <FeedScreen
                 store={feedFor(current.user.id).store}
                 files={feedFor(current.user.id).files}
@@ -168,19 +195,23 @@
                 user={current.user.name ?? 'your Google account'}
                 onback={() => (view = 'feed')}
                 onexport={() => downloadExport(feedFor(current.user.id).api)}
+                exporter={feedFor(current.user.id).exporter}
                 ondelete={() => removeAccount(current.user.id)}
                 onsignout={session ? signOut : undefined}
                 footer={legal}
             >
-                {#snippet devices()}
+                {#snippet devices(signOutNote)}
                     {@const api = feedFor(current.user.id).api}
                     <DeviceList
                         load={() => loadDevices(api, description)}
                         onsignoutdevice={(device) => api.signOutDevice(device.id)}
                         onsignout={session ? signOut : undefined}
+                        {signOutNote}
                     />
                 {/snippet}
             </AccountScreen>
+        {:else}
+            <ExportNotice exporter={feedFor(current.user.id).exporter} onopen={() => (view = 'account')} />
         {/if}
     {/key}
 {:else if current.status === 'signed-out'}

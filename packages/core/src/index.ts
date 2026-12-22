@@ -6,6 +6,7 @@ export {
     attachmentFileName,
     defaultDevUser,
     defaultExportFileName,
+    defaultFilesExportName,
     devCredentials,
     errorFrom,
     fileTooLargeProblemType,
@@ -18,6 +19,7 @@ export {
     type AccountExport,
     type ApiClientOptions,
     type Credentials,
+    type FilesExportAnswer,
     type TransferOptions,
 } from './api.ts';
 export {
@@ -85,6 +87,15 @@ export {
     type ItemDeletion,
     type SendResult,
 } from './feed.ts';
+export {
+    chooseExportTarget,
+    FileExporter,
+    type ExportTarget,
+    type FileExporterOptions,
+    type FilesExport,
+    type SaveFileHandle,
+    type SaveFilePicker,
+} from './file-exporter.ts';
 export { FileSaver, type FileSave, type FileSaverOptions, type FileSaverState } from './file-saver.ts';
 export {
     FileSender,

@@ -84,6 +84,43 @@ describe('the page with Google sign-in', () => {
         expect(fake.openStreams()).toBe(1);
     });
 
+    it('stops an export of the files when this browser signs out, here or in another tab', async () => {
+        const removed: string[] = [];
+        vi.stubGlobal('showSaveFilePicker', () =>
+            Promise.resolve({
+                name: 'my files.zip',
+                getFile: () => Promise.resolve({ size: 0 }),
+                // The disk never finishes a write.
+                createWritable: () => Promise.resolve({ write: () => new Promise(() => {}), close: () => {}, abort: () => Promise.resolve() }),
+                remove: () => Promise.resolve(void removed.push('removed')),
+            }),
+        );
+        for (const signOut of [
+            () => [...document.body.querySelectorAll('button')].filter((b) => b.textContent!.trim() === 'Sign out').at(-1)!.click(),
+            () => {
+                localStorage.clear();
+                window.dispatchEvent(new StorageEvent('storage', { key: null }));
+            },
+        ]) {
+            await signInElsewhere('ada');
+            fake.storeFile('google:ada', 'a.txt', 'soup');
+            component = mount(Page, { target: document.body.appendChild(document.createElement('div')) });
+            await settle();
+            button('Account').click();
+            await settle();
+            button('Download files').click();
+            await settle();
+            expect(fake.exportsFiles('google:ada')).toBe(true);
+
+            signOut();
+            await settle();
+            expect(fake.exportsFiles('google:ada')).toBe(false);
+            expect(document.body.textContent).not.toContain('Export your data');
+            await unmount(component);
+            component = undefined;
+        }
+    });
+
     it('lists the devices on the account screen, names this browser, and signs another device out', async () => {
         await signInElsewhere('ada');
         const phone = fake.addDevice('google:ada', { name: 'Pixel 8', kind: 'android', lastSeenAt: '2026-01-01T00:00:00.000Z' });

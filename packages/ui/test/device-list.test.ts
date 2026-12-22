@@ -48,6 +48,7 @@ type Props = {
     load: () => Promise<readonly Device[]>;
     onsignoutdevice: (device: Device) => Promise<void>;
     onsignout?: () => void | Promise<void>;
+    signOutNote?: string | null;
 };
 
 function render(props: Partial<Props> = {}) {
@@ -134,6 +135,20 @@ describe('DeviceList', () => {
         expect(rows()).toHaveLength(1);
         expect(document.body.textContent).toContain('Pixel 8 is signed out.');
         expect(load).toHaveBeenCalledTimes(2);
+    });
+
+    it('says what else signing this device out does, when the client has something to add', async () => {
+        render({ onsignout: () => {}, signOutNote: 'It also stops the export of your files.' });
+        await settle();
+        button('Sign out Chrome on Windows').click();
+        await settle();
+        expect(dialog()!.textContent).toContain('It also stops the export of your files.');
+        button('Cancel', dialog()!).click();
+        await settle();
+
+        button('Sign out Pixel 8').click();
+        await settle();
+        expect(dialog()!.textContent).not.toContain('export');
     });
 
     it('signs this device out with the client’s own sign-out, not the API’s device sign-out', async () => {

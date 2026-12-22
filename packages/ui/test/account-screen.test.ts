@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ApiError } from '@passel/core';
+import { ApiClient, ApiError, FileExporter } from '@passel/core';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AccountDeletedScreen from '../src/components/AccountDeletedScreen.svelte';
@@ -31,7 +31,9 @@ function render(props: Partial<Handlers> = {}) {
         ondelete: vi.fn<() => Promise<void>>(() => Promise.resolve()),
         ...props,
     };
-    component = mount(AccountScreen, { target, props: { user: 'Sam Example', ...handlers } });
+    // The files' half of the export has tests of its own.
+    const exporter = new FileExporter({ api: new ApiClient() });
+    component = mount(AccountScreen, { target, props: { user: 'Sam Example', exporter, ...handlers } });
     flushSync();
     return { target, ...handlers };
 }
@@ -61,19 +63,19 @@ afterEach(() => {
 });
 
 describe('AccountScreen', () => {
-    it('downloads the export, and says so', async () => {
+    it('downloads the items, and says so', async () => {
         const { onexport } = render();
-        button('Download export').click();
+        button('Download items').click();
         await settle();
         expect(onexport).toHaveBeenCalledOnce();
-        expect(document.body.textContent).toContain('Your export is downloading.');
+        expect(document.body.textContent).toContain('Your items are downloading.');
     });
 
-    it('says when the export failed', async () => {
+    it('says when downloading the items failed', async () => {
         render({ onexport: vi.fn(() => Promise.reject(new ApiError(0, null))) });
-        button('Download export').click();
+        button('Download items').click();
         await settle();
-        expect(document.body.textContent).toContain('Couldn’t download your export.');
+        expect(document.body.textContent).toContain('Couldn’t download your items.');
     });
 
     it('asks before deleting, and Cancel deletes nothing', async () => {

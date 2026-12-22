@@ -1,16 +1,20 @@
 <!--
-    The account screen, reached from the feed: download an export of everything sent, see the account's devices (the
-    client's `DeviceList`, in `devices`), sign out, or delete the account.
+    The account screen, reached from the feed: export everything sent, as the items and as the files, see the account's
+    devices (the client's `DeviceList`, in `devices`), sign out, or delete the account.
     Deleting asks first, in a dialog that says what goes and that it can't be undone. The client does the work in
     `onexport` and `ondelete`, which reject with the `ApiError` that stopped them; once `ondelete` resolves, the
     client shows `AccountDeletedScreen` in this screen's place.
+    The `exporter` is the client's, so an export of the files goes on when the user leaves this screen. Signing out and
+    deleting the account stop it, which the screen says while one is running.
 -->
 <script lang="ts">
-    import { ApiError } from '@passel/core';
+    import { ApiError, type FileExporter } from '@passel/core';
     import { AlertDialog } from 'bits-ui';
     import type { Snippet } from 'svelte';
+    import { fromStore } from 'svelte/store';
     import AppBar from './AppBar.svelte';
     import Button from './Button.svelte';
+    import FileExport from './FileExport.svelte';
     import Snackbar from './Snackbar.svelte';
 
     interface Props {
@@ -18,19 +22,29 @@
         user: string;
         /** Back to the feed. */
         onback: () => void;
-        /** Downloads the export as a file. */
+        /** Downloads the export of the items as a file. */
         onexport: () => Promise<void>;
+        /** Exports the files. */
+        exporter: FileExporter;
         /** Deletes the account, then signs this device out. */
         ondelete: () => Promise<void>;
         /** Signs out. Without it there is no sign-out button, as under the development scheme. */
         onsignout?: () => void;
-        /** Shown after the export, such as the device list. */
-        devices?: Snippet;
+        /**
+         * Shown after the export, such as the device list. It is given what to add where it asks about signing this device
+         * out, or `null` for nothing.
+         */
+        devices?: Snippet<[signOutNote: string | null]>;
         /** Shown at the bottom, such as the links to the privacy policy and the terms. */
         footer?: Snippet;
     }
 
-    let { user, onback, onexport, ondelete, onsignout, devices, footer }: Props = $props();
+    let { user, onback, onexport, exporter, ondelete, onsignout, devices, footer }: Props = $props();
+
+    // svelte-ignore state_referenced_locally
+    const files = fromStore(exporter);
+    /** Whether an export of the files is running that signing out or deleting the account would stop. */
+    const exportingFiles = $derived(files.current.phase === 'starting' || files.current.phase === 'receiving');
 
     let exporting = $state(false);
     let deleting = $state(false);
@@ -44,12 +58,12 @@
         message = null;
         try {
             await onexport();
-            message = 'Your export is downloading.';
+            message = 'Your items are downloading.';
         } catch (error) {
             message =
                 error instanceof ApiError && error.isUnauthorized
                     ? 'Passel refused your sign-in. Sign in again to export.'
-                    : 'Couldn’t download your export. Try again in a moment.';
+                    : 'Couldn’t download your items. Try again in a moment.';
         } finally {
             exporting = false;
         }
@@ -87,22 +101,34 @@
     </AppBar>
 
     <main class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 p-6">
-        <section class="bg-secondary-container text-on-secondary-container rounded-xl-increased flex flex-col gap-3 p-6" aria-labelledby="passel-export-title">
-            <h2 id="passel-export-title" class="text-headline-small font-semibold">Export your data</h2>
-            <p class="text-body-large">Download everything you’ve sent with Passel as one JSON file.</p>
-            <div class="mt-2">
-                <Button variant="filled" size="large" disabled={exporting} onclick={download}>
-                    {exporting ? 'Preparing…' : 'Download export'}
-                </Button>
+        <section class="bg-secondary-container text-on-secondary-container rounded-xl-increased flex flex-col gap-6 p-6" aria-labelledby="passel-export-title">
+            <div class="flex flex-col gap-3">
+                <h2 id="passel-export-title" class="text-headline-small font-semibold">Export your data</h2>
+                <p class="text-body-large">Download everything you’ve sent with Passel, in two parts.</p>
             </div>
+            <div class="flex flex-col gap-3">
+                <div>
+                    <h3 class="text-title-large font-semibold">Your items</h3>
+                    <p class="text-body-large">Every link and note, and a list of your files, as one JSON file.</p>
+                </div>
+                <div>
+                    <Button variant="filled" size="large" disabled={exporting} onclick={download}>
+                        {exporting ? 'Preparing…' : 'Download items'}
+                    </Button>
+                </div>
+            </div>
+            <FileExport {exporter} />
         </section>
 
-        {@render devices?.()}
+        {@render devices?.(exportingFiles ? 'It also stops the export of your files.' : null)}
 
         {#if onsignout}
             <section class="bg-surface-container-high rounded-xl-increased flex flex-col gap-3 p-6" aria-labelledby="passel-sign-out-title">
                 <h2 id="passel-sign-out-title" class="text-headline-small font-semibold">Sign out</h2>
                 <p class="text-body-large text-on-surface-variant">Signs this browser out. Your other devices stay signed in.</p>
+                {#if exportingFiles}
+                    <p class="text-body-large font-semibold">Signing out stops the export of your files.</p>
+                {/if}
                 <div class="mt-2">
                     <Button variant="tonal" onclick={onsignout}>Sign out</Button>
                 </div>
@@ -140,11 +166,16 @@
         >
             <AlertDialog.Title class="text-headline-medium font-semibold">Delete your account?</AlertDialog.Title>
             <AlertDialog.Description class="text-body-large text-on-surface-variant flex flex-col gap-2">
-                <span>This deletes your account, every note and link you’ve sent, and every device’s sign-in, at once.</span>
+                <span>This deletes your account, every link, note and file you’ve sent, and every device’s sign-in, at once.</span>
                 <span class="text-on-surface font-semibold">It can’t be undone.</span>
+                {#if exportingFiles}
+                    <span class="text-on-surface font-semibold">
+                        Your files are still being exported. Deleting your account stops that, and you can’t start it again.
+                    </span>
+                {/if}
                 <span>
-                    Passel’s backups keep a copy for up to 90 days, then that goes too. Download your export first if you want
-                    to keep a copy.
+                    Passel’s backups keep a copy for up to 90 days, then that goes too. Download your items and your files
+                    first if you want to keep a copy.
                 </span>
             </AlertDialog.Description>
             <div class="mt-2 flex flex-wrap justify-end gap-2">
