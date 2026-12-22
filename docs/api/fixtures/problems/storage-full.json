@@ -1,0 +1,7 @@
+{
+  "type": "https://passel.link/problems/storage-full",
+  "title": "Your storage is full",
+  "status": 409,
+  "detail": "Your files can add up to at most 1 GB. Delete some to make room for this one.",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+}

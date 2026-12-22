@@ -8,6 +8,7 @@ using Passel.Api.ClientErrors;
 using Passel.Api.Database;
 using Passel.Api.Devices;
 using Passel.Api.Events;
+using Passel.Api.Files;
 using Passel.Api.Health;
 using Passel.Api.Ids;
 using Passel.Api.Items;
@@ -76,9 +77,10 @@ if (!builder.Environment.IsDevelopment())
 builder.Services.Configure<ClientAddressOptions>(builder.Configuration.GetSection(ClientAddressOptions.SectionName));
 builder.Services.AddSingleton<ClientAddress>();
 
-// Sends per user (decision 0017), and sign-in and refresh per client address
+// Sends and uploads per user (decisions 0017 and 0019), and sign-in and refresh per client address
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 builder.Services.AddSingleton<SendLimiter>();
+builder.Services.AddSingleton<UploadLimiter>();
 builder.Services.AddSingleton<AuthLimiter>();
 
 // Client error reports (decision 0011): rate limited per client address and in all
@@ -91,6 +93,21 @@ builder.Services.AddSingleton<UserAccounts>();
 builder.Services.AddSingleton<AccountDeletion>();
 builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<ItemNotificationListener>();
+
+// Files (decision 0019): the bytes on the server's disk, their records in the database, and the sweep that deletes what
+// neither needs any more
+builder.Services.Configure<FileStoreOptions>(builder.Configuration.GetSection(FileStoreOptions.SectionName));
+builder.Services.AddSingleton<FileStorage>();
+builder.Services.AddSingleton<StoredFiles>();
+builder.Services.AddSingleton<UploadsInProgress>();
+builder.Services.AddSingleton<DiskSpace>();
+builder.Services.AddSingleton<FileUploads>();
+builder.Services.AddHostedService<FileSweeper>();
+
+// How long the API, when it is stopped, waits for the requests still running. A transfer over a slow connection can take
+// far longer, and nobody reaches the API meanwhile, so it is cut off well before Docker would kill the API (30 seconds
+// in deploy/server/compose.yaml). The client starts it again
+builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(10));
 
 // Devices and their push tokens, and push through FCM (decisions 0012 and 0018). Without a key push is off and the API
 // runs as before
@@ -159,6 +176,7 @@ app.MapHealthEndpoints();
 app.MapAuthEndpoints();
 app.MapMeEndpoints();
 app.MapItemEndpoints();
+app.MapFileEndpoints();
 app.MapEventEndpoints();
 app.MapDeviceEndpoints();
 app.MapClientErrorEndpoints();

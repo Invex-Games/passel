@@ -1,12 +1,16 @@
 using System.Text.Json;
 using Marten;
+using MartenSessionOptions = Marten.Services.SessionOptions;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using Npgsql;
 using Passel.Api.Auth;
 using Passel.Api.Events;
+using Passel.Api.Files;
 using Passel.Api.Ids;
 using Passel.Api.Limits;
 using Passel.Api.Push;
+using Passel.Api.Users;
 using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Passel.Api.Items;
@@ -66,7 +70,9 @@ public static class ItemEndpoints
 
     private static async Task<IResult> SendItem(
         HttpContext context,
-        IDocumentSession session,
+        IDocumentStore store,
+        NpgsqlDataSource dataSource,
+        UserAccounts users,
         IdGenerator idGenerator,
         PublicIds ids,
         SendLimiter limiter,
@@ -113,15 +119,36 @@ public static class ItemEndpoints
                 Url = link.Url,
                 Title = link.Title,
             },
+            // The rest comes from its upload, below
+            SendFileRequest file => new ItemDocument
+            {
+                Id = id,
+                UserId = userId,
+                Kind = ItemKinds.File,
+                CreatedAt = createdAt,
+                Name = file.Name,
+            },
             _ => throw new InvalidOperationException($"Unexpected request {request!.GetType()}"),
         };
 
-        session.Insert(item);
-        session.QueueNotification(new(ItemNotification.Created, userId, id));
-
         try
         {
-            await session.SaveChangesAsync(cancellationToken);
+            if (request is SendFileRequest { UploadId: var uploadId })
+            {
+                if (!ids.TryDecode(uploadId, out var fileId) ||
+                    !await StoreFileItem(item, fileId, store, dataSource, cancellationToken))
+                    // An account deleted meanwhile took its uploads with it, and its caller is signed out
+                    return await users.Find(userId, cancellationToken) is null
+                        ? TypedResults.Unauthorized()
+                        : NoSuchUpload();
+            }
+            else
+            {
+                await using var session = store.LightweightSession();
+                session.Insert(item);
+                session.QueueNotification(new(ItemNotification.Created, userId, id));
+                await session.SaveChangesAsync(cancellationToken);
+            }
         }
         // The account was deleted after this request was authenticated: the foreign key refuses the item, and the
         // caller is signed out
@@ -136,6 +163,36 @@ public static class ItemEndpoints
         push.Enqueue(new(userId, context.User.SessionId(), response.Id, item.Kind));
 
         return TypedResults.Created($"/api/items/{response.Id}", response);
+    }
+
+    /// <summary>
+    ///     Stores a file's item with what its upload says of it, and gives the upload to it, in one transaction: an upload
+    ///     is sent once, however many sends name it. False when there is no such upload of the user's waiting to be sent,
+    ///     whether it is another user's, was sent already, or is gone.
+    /// </summary>
+    private static async Task<bool> StoreFileItem(ItemDocument item, Guid fileId, IDocumentStore store,
+        NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        if (await StoredFiles.LockUnsent(fileId, item.UserId, transaction, cancellationToken) is not { } file)
+            return false;
+
+        item.FileId = file.Id;
+        item.Size = file.Size;
+        item.MediaType = file.MediaType;
+
+        await using var session = store.LightweightSession(
+            MartenSessionOptions.ForTransaction(transaction, shouldAutoCommit: false));
+
+        session.Insert(item);
+        session.QueueNotification(new(ItemNotification.Created, item.UserId, item.Id));
+        await session.SaveChangesAsync(cancellationToken);
+        await StoredFiles.SetItem(file.Id, item.Id, transaction, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return true;
     }
 
     private static async Task<IResult> GetItem(
@@ -153,6 +210,7 @@ public static class ItemEndpoints
         string id,
         HttpContext context,
         IDocumentSession session,
+        FileStorage storage,
         PublicIds ids,
         CancellationToken cancellationToken)
     {
@@ -164,11 +222,15 @@ public static class ItemEndpoints
         session.QueueNotification(new(ItemNotification.Deleted, item.UserId, item.Id));
         await session.SaveChangesAsync(cancellationToken);
 
+        // Its row went with the item (StoredFiles); the bytes go once that is certain
+        if (item.FileId is { } fileId)
+            storage.Delete(fileId);
+
         return TypedResults.NoContent();
     }
 
     /// <summary>The caller's item with this public id, or null when the id is malformed, missing or someone else's.</summary>
-    private static async Task<ItemDocument?> FindOwnItem(
+    internal static async Task<ItemDocument?> FindOwnItem(
         string publicId,
         HttpContext context,
         IQuerySession session,
@@ -185,7 +247,14 @@ public static class ItemEndpoints
             : null;
     }
 
-    private static IResult NotFound() => TypedResults.Problem(statusCode: StatusCodes.Status404NotFound);
+    internal static IResult NotFound() => TypedResults.Problem(statusCode: StatusCodes.Status404NotFound);
+
+    private static IResult NoSuchUpload() =>
+        TypedResults.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["uploadId"] =
+                ["There is no such upload waiting to be sent. If it wasn't sent already, upload the file again."],
+        });
 
     private static bool IsForeignKeyViolation(Exception? ex)
     {
@@ -259,5 +328,5 @@ public static class ItemEndpoints
 
     private static IResult Unreadable() =>
         TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest,
-            detail: "The request body isn't a note or a link in JSON.");
+            detail: "The request body isn't a note, a link or a file in JSON.");
 }

@@ -1,15 +1,15 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.4.0
+  version: 0.5.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
     built against. It covers milestone 2's thin slice (the current user, sending a note or a link,
     the feed, deleting an item and the live event stream), the anonymous health check that deploys
     use, milestone 3's anonymous client error reports, Google sign-in with Passel's own access
-    and refresh tokens, deleting and exporting the account, and the user's devices with the
-    Android app's push tokens. The development sign-in stays, in Development only.
+    and refresh tokens, deleting and exporting the account, the user's devices with the
+    Android app's push tokens, and files. The development sign-in stays, in Development only.
 
     Read [README.md](README.md) alongside this document. It covers what OpenAPI expresses badly:
     the event stream's frames and reconnection, authentication, the error format, ids, ordering
@@ -41,6 +41,8 @@ tags:
     description: The signed-in user, deleting their account, and exporting what they sent.
   - name: Items
     description: The things a user sends, and the feed of them.
+  - name: Files
+    description: Uploading a file's bytes, and downloading them.
   - name: Events
     description: The live stream of changes to the user's items.
   - name: Devices
@@ -345,8 +347,10 @@ paths:
       operationId: sendItem
       summary: Send an item
       description: |
-        Sends a note or a link. The API stores it, answers with the whole item, and announces it on
-        every open event stream of the caller, the sender's own included, as `item-created`.
+        Sends a note, a link or a file. The API stores it, answers with the whole item, and
+        announces it on every open event stream of the caller, the sender's own included, as
+        `item-created`. A file is uploaded first, with `POST /api/uploads`, and an upload is sent
+        once: naming one already sent, gone or another user's gets 400 with `uploadId` in `errors`.
 
         A user may send at most 60 items in any 60 seconds (decision 0017), counted before the body
         is read, so a send refused as invalid counts too; one refused with 429 doesn't.
@@ -375,6 +379,12 @@ paths:
                 value:
                   kind: link
                   url: https://example.com/
+              file:
+                summary: An uploaded file
+                value:
+                  kind: file
+                  uploadId: Tz6mW3xE9pL5kN8uA2vC7jSr
+                  name: Café menu.pdf
       responses:
         '201':
           description: The item was sent.
@@ -428,7 +438,7 @@ paths:
       operationId: deleteItem
       summary: Delete an item
       description: |
-        Erases the item; nothing of it is kept. The API announces it on every open event stream
+        Erases the item, and a file's bytes with it; nothing of it is kept. The API announces it on every open event stream
         of the caller as `item-deleted`. Deleting an item that is already gone answers 404, which
         clients treat as success.
       responses:
@@ -438,6 +448,167 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/items/{id}/file:
+    parameters:
+      - $ref: '#/components/parameters/ItemId'
+    get:
+      tags: [Files]
+      operationId: downloadFile
+      summary: Download a file
+      description: |
+        Answers with the bytes of a `file` item of the caller's, whole or, with `Range`, in part.
+        Always an attachment, with headers that keep a browser from running or keeping it. There
+        are no public or signed links: every download needs the caller's credentials.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          description: The part to send, as `bytes=100-`. Several parts at once get the whole file.
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          description: The `ETag` that `Range` refers to. Any other gets the whole file.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The whole file.
+          headers:
+            Content-Disposition:
+              $ref: '#/components/headers/FileDisposition'
+            Content-Security-Policy:
+              $ref: '#/components/headers/FilePolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Accept-Ranges:
+              description: Always `bytes`.
+              schema:
+                type: string
+            ETag:
+              description: A strong tag. The bytes of an item never change, so it doesn't either.
+              schema:
+                type: string
+          content:
+            '*/*':
+              schema:
+                description: The bytes. The `Content-Type` is the item's `mediaType`.
+                type: string
+                format: binary
+        '206':
+          description: The part asked for, with the same headers as the whole file.
+          headers:
+            Content-Range:
+              description: Which part it is, as `bytes 100-199/182044`.
+              schema:
+                type: string
+            Content-Disposition:
+              $ref: '#/components/headers/FileDisposition'
+            Content-Security-Policy:
+              $ref: '#/components/headers/FilePolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: The `If-None-Match` sent is the file's `ETag`.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NoFile'
+        '416':
+          description: The range starts past the end of the file. `Content-Range` gives the file's size.
+  /api/uploads:
+    post:
+      tags: [Files]
+      operationId: uploadFile
+      summary: Upload a file's bytes
+      description: |
+        Stores the request's body as a file that isn't sent yet. Name its `id` in a send of kind
+        `file` within an hour; the API deletes an upload that is never sent. An upload is one
+        request: one that breaks off leaves nothing, and starts again from the beginning.
+
+        The body is the bytes as they are, whatever the `Content-Type` says: the type in the answer
+        is told from the bytes. The limits hold on the bytes that arrive, so an upload can be
+        refused part-way through (see "Files" in the README).
+
+        A user may start at most 60 uploads in any 60 seconds, counted apart from sends.
+      requestBody:
+        required: true
+        description: The file's bytes, at most 104,857,600 (100 MB). It may be empty.
+        content:
+          '*/*':
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: The upload is whole, and waits to be sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Upload'
+        '400':
+          description: The upload ended early.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '408':
+          description: The upload stopped arriving. Upload the file again from the start.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: |
+            The caller's files would add up to more than 1 GB, the uploads that wait to be sent and
+            the ones still arriving included. Nothing was deleted to make room.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://passel.link/problems/storage-full
+                title: Your storage is full
+                status: 409
+                detail: Your files can add up to at most 1 GB. Delete some to make room for this one.
+        '413':
+          description: The file is over 100 MB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://passel.link/problems/file-too-large
+                title: The file is too large
+                status: 413
+                detail: A file can be at most 100 MB.
+        '429':
+          $ref: '#/components/responses/UploadTooManyRequests'
+        '507':
+          description: |
+            The server's disk is short of space. It is the same for every user, and nothing the
+            caller does helps. Notes and links still work.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://passel.link/problems/server-storage-full
+                title: Passel can't take files right now
+                status: 507
+                detail: Passel's server is short of space. Links and notes still work. Try the file again later.
   /api/events:
     get:
       tags: [Events]
@@ -705,6 +876,26 @@ components:
       description: The item's id. A malformed id answers 404, the same as a missing one.
       schema:
         $ref: '#/components/schemas/Id'
+  headers:
+    FileDisposition:
+      description: |
+        `attachment`, with the file's name twice: `filename`, in ASCII only, and `filename*`, the
+        exact name in UTF-8 (RFC 6266).
+      schema:
+        type: string
+        example: attachment; filename="Caf_ menu.pdf"; filename*=UTF-8''Caf%C3%A9%20menu.pdf
+    FilePolicy:
+      description: Always `sandbox`, so what someone sent never runs as a page of Passel's.
+      schema:
+        type: string
+    NoSniff:
+      description: Always `nosniff`.
+      schema:
+        type: string
+    NoStore:
+      description: Always `no-store`.
+      schema:
+        type: string
   responses:
     Unauthorized:
       description: |
@@ -726,6 +917,14 @@ components:
             type: https://tools.ietf.org/html/rfc9110#section-15.5.5
             title: Not Found
             status: 404
+    NoFile:
+      description: |
+        The id is malformed, the item doesn't exist, it belongs to another user, or it isn't a file.
+        All get the same answer.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     ValidationProblem:
       description: |
         The request was refused. When the body can be read but a field breaks a rule, `errors`
@@ -806,6 +1005,25 @@ components:
             title: Too Many Requests
             status: 429
             detail: At most 60 sends a minute. Try again after Retry-After seconds.
+    UploadTooManyRequests:
+      description: |
+        The caller started 60 uploads in the last 60 seconds. Nothing was stored. Upload it again
+        after `Retry-After`, when the oldest of those is a minute old.
+      headers:
+        Retry-After:
+          description: Seconds until an upload may succeed, at least 1.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://tools.ietf.org/html/rfc6585#section-4
+            title: Too Many Requests
+            status: 429
+            detail: At most 60 uploads a minute. Try again after Retry-After seconds.
     AuthTooManyRequests:
       description: |
         Too many requests to this endpoint from this client address this minute. Try again after
@@ -976,15 +1194,17 @@ components:
       description: |
         An item as the API returns it: a list entry, the send response, the single-item response
         and the `item-created` event's data. Clients skip an item whose `kind` they don't know,
-        because later kinds (files) will arrive without a new API version.
+        because later kinds can arrive without a new API version, as files did.
       oneOf:
         - $ref: '#/components/schemas/Note'
         - $ref: '#/components/schemas/Link'
+        - $ref: '#/components/schemas/File'
       discriminator:
         propertyName: kind
         mapping:
           note: '#/components/schemas/Note'
           link: '#/components/schemas/Link'
+          file: '#/components/schemas/File'
     Note:
       type: object
       description: A note.
@@ -1026,6 +1246,48 @@ components:
         createdAt: '2026-12-17T10:14:02.481Z'
         url: https://example.com/article?id=42
         title: An example article
+    File:
+      type: object
+      description: A file. Its bytes are at `/api/items/{id}/file`.
+      required: [kind, id, createdAt, name, size, mediaType]
+      properties:
+        kind:
+          type: string
+          const: file
+        id:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        name:
+          $ref: '#/components/schemas/FileName'
+        size:
+          $ref: '#/components/schemas/FileSize'
+        mediaType:
+          $ref: '#/components/schemas/MediaType'
+      example:
+        kind: file
+        id: Vc5hB2nK8sJ4dF7gR3tY9wQe
+        createdAt: '2026-12-22T08:05:44.017Z'
+        name: Café menu.pdf
+        size: 182044
+        mediaType: application/pdf
+    Upload:
+      type: object
+      description: |
+        A finished upload, to be named by a send of kind `file`. It isn't an item yet, and its
+        `id` isn't the item's.
+      required: [id, size, mediaType]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        size:
+          $ref: '#/components/schemas/FileSize'
+        mediaType:
+          $ref: '#/components/schemas/MediaType'
+      example:
+        id: Tz6mW3xE9pL5kN8uA2vC7jSr
+        size: 182044
+        mediaType: application/pdf
     ItemPage:
       type: object
       description: One page of items, newest first.
@@ -1059,11 +1321,13 @@ components:
       oneOf:
         - $ref: '#/components/schemas/SendNoteRequest'
         - $ref: '#/components/schemas/SendLinkRequest'
+        - $ref: '#/components/schemas/SendFileRequest'
       discriminator:
         propertyName: kind
         mapping:
           note: '#/components/schemas/SendNoteRequest'
           link: '#/components/schemas/SendLinkRequest'
+          file: '#/components/schemas/SendFileRequest'
     SendNoteRequest:
       type: object
       required: [kind, text]
@@ -1084,6 +1348,19 @@ components:
           $ref: '#/components/schemas/LinkUrl'
         title:
           $ref: '#/components/schemas/LinkTitle'
+    SendFileRequest:
+      type: object
+      required: [kind, uploadId, name]
+      properties:
+        kind:
+          type: string
+          const: file
+        uploadId:
+          allOf:
+            - $ref: '#/components/schemas/Id'
+          description: The `id` that `POST /api/uploads` answered with. Each upload is sent once.
+        name:
+          $ref: '#/components/schemas/FileName'
     NoteText:
       type: string
       description: |
@@ -1195,6 +1472,29 @@ components:
           pattern: '^[A-Za-z0-9_:.-]+$'
       example:
         token: EXAMPLE-fcm-registration-token:NOT-REAL_0123456789
+    FileName:
+      type: string
+      description: |
+        The file's name, stored and returned exactly as sent. A name, not a path: 1 to 255 UTF-16
+        code units, not whitespace only, with no `/`, `\` or control characters, and not `.` or
+        `..`.
+      minLength: 1
+      maxLength: 255
+      example: Café menu.pdf
+    FileSize:
+      type: integer
+      format: int64
+      description: The size in bytes. An empty file has 0.
+      minimum: 0
+      maximum: 104857600
+      example: 182044
+    MediaType:
+      type: string
+      description: |
+        The file's type, told from its first bytes, never from what the client said: one of a short
+        list, `text/plain` for anything that reads as UTF-8 text, HTML and SVG included, or
+        `application/octet-stream`.
+      example: application/pdf
     PushData:
       type: object
       description: |
@@ -1210,7 +1510,7 @@ components:
           $ref: '#/components/schemas/Id'
         kind:
           type: string
-          description: The item's `kind`, such as `note` or `link`.
+          description: The item's `kind`, such as `note`, `link` or `file`.
         deviceId:
           allOf:
             - $ref: '#/components/schemas/Id'
@@ -1281,8 +1581,9 @@ components:
       description: |
         An RFC 9457 problem, as ASP.NET Core writes it. Clients branch on the HTTP status and show
         `detail`, or `title` when there is no `detail`. They branch on `type` only for Passel's
-        own, under `https://passel.link/problems/`; the only one is `https://passel.link/problems/full`,
-        the signup cap's 403 on `POST /api/auth/google`.
+        own, under `https://passel.link/problems/`: `full`, the signup cap's 403 on
+        `POST /api/auth/google`, and an upload's `file-too-large` (413), `storage-full` (409) and
+        `server-storage-full` (507).
       properties:
         type:
           type: string
@@ -1312,8 +1613,8 @@ components:
             errors:
               type: object
               description: |
-                Messages keyed by the field's JSON name (`text`, `url`, `title`, `kind`, `cursor`,
-                `limit`, an error report's `client`, `appVersion`, `message` and `stack`, and a
+                Messages keyed by the field's JSON name (`text`, `url`, `title`, `uploadId`, `name`,
+                `kind`, `cursor`, `limit`, an error report's `client`, `appVersion`, `message` and `stack`, and a
                 deletion's `userId`). The messages are for people, not for matching.
               additionalProperties:
                 type: array

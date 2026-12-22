@@ -2,7 +2,7 @@
 
 [`openapi.yaml`](openapi.yaml) is the HTTP contract that the API, the web app, the extension and the Android app are built against. This page covers what OpenAPI expresses badly: authentication, the conventions every endpoint shares, ordering and paging, and the live event stream. Where the two disagree, fix whichever is wrong in the same pull request.
 
-**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, [deleting and exporting the account](#deleting-and-exporting-the-account), and [devices and push](#devices-and-push). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
+**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, [deleting and exporting the account](#deleting-and-exporting-the-account), [devices and push](#devices-and-push), and [files](#files). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
 
 ## Endpoints
 
@@ -16,9 +16,11 @@
 | `DELETE /api/me` | Deletes the signed-in user's account, at once |
 | `GET /api/me/export` | The signed-in user's items, as one JSON file |
 | `GET /api/items` | The feed: one page of items, newest first |
-| `POST /api/items` | Sends a note or a link |
+| `POST /api/items` | Sends a note, a link or an uploaded file |
 | `GET /api/items/{id}` | One item |
-| `DELETE /api/items/{id}` | Deletes an item |
+| `DELETE /api/items/{id}` | Deletes an item, and a file's bytes with it |
+| `POST /api/uploads` | Uploads a file's bytes, for a send to name |
+| `GET /api/items/{id}/file` | Downloads a file's bytes, whole or in part |
 | `GET /api/events` | The live event stream |
 | `GET /api/devices` | The signed-in user's devices |
 | `PUT /api/devices/current` | Names the caller's own device |
@@ -122,27 +124,29 @@ Authorization: Dev dev
 
 ### JSON
 
-- **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names.
+- **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names. The exceptions are a file's bytes: an [upload](#uploading)'s request and a [download](#downloading)'s response.
 - **Responses always include nullable properties,** as `null` when they have no value. In requests, an optional property may be left out or sent as `null`, to the same effect.
 - **Unknown properties are ignored,** by the API in requests and by the clients in responses. New properties can arrive without a new API version.
-- **Requests are at most 1 MB.** That holds the longest note even when every character is written as a `\uXXXX` escape. A larger body gets **413**, and a body that isn't `application/json` gets **415**.
+- **Requests are at most 1 MB.** That holds the longest note even when every character is written as a `\uXXXX` escape. A larger body gets **413**, and a body that isn't `application/json` gets **415**. An [upload](#uploading) has its own limit and takes any type.
 
 ### Items
 
-An item is a note or a link. The `kind` property says which, and the other properties depend on it:
+An item is a note, a link or a file. The `kind` property says which, and the other properties depend on it:
 
 | `kind` | Properties |
 |-|-|
 | `note` | `id`, `createdAt`, `text` |
 | `link` | `id`, `createdAt`, `url`, `title` (nullable) |
+| `file` | `id`, `createdAt`, `name`, `size`, `mediaType` |
 
 ```json
 { "kind": "note", "id": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "createdAt": "2026-12-17T10:15:30.123Z", "text": "Pick up milk" }
 { "kind": "link", "id": "Gm3xV9pQ2wK7rT4nB8cZ5hL", "createdAt": "2026-12-17T10:14:02.481Z", "url": "https://example.com/article?id=42", "title": null }
+{ "kind": "file", "id": "Vc5hB2nK8sJ4dF7gR3tY9wQe", "createdAt": "2026-12-22T08:05:44.017Z", "name": "Café menu.pdf", "size": 182044, "mediaType": "application/pdf" }
 ```
 
 - **`kind` may come anywhere among the properties** of a request, not only first. (In System.Text.Json this means `AllowOutOfOrderMetadataProperties`.)
-- **Clients skip an item whose `kind` they don't know,** in the list and in events. Files arrive later as another kind, and older app versions must keep working when they do.
+- **Clients skip an item whose `kind` they don't know,** in the list and in events. App versions from before files skip a `file` this way, and later kinds rely on it too.
 - **Text is stored exactly as sent.** Nothing is trimmed or normalised. Lengths are counted in UTF-16 code units, which is what .NET, Dart and JavaScript all count as a string's length.
 - **Clients choose the kind from what was typed.** When the text, trimmed, is a single absolute URL that starts with `http://` or `https://`, has a host whose ASCII characters are only letters, digits, `-`, `.` and `_` (or a bracketed IPv6 address) and which has no empty label (one trailing dot is fine), is at most 2,048 code units and has no whitespace or control characters inside, the client sends it, trimmed, as a link: with no title when it was typed, and with the page's title when it is a page shared from the Android share sheet or a tab sent from the extension. Anything else is sent as a note, exactly as typed. The test is stricter than the API's, so text it calls a link is never refused ([`compose.ts`](../../packages/core/src/compose.ts) in the web clients).
 - **"Whitespace only" is the API's test,** .NET's `string.IsNullOrWhiteSpace`. Dart's and JavaScript's `trim` treat a few characters differently (U+FEFF, for example). Clients may check first, to disable the Send button, but the API's answer decides.
@@ -152,12 +156,15 @@ An item is a note or a link. The `kind` property says which, and the other prope
 | `text` | 1 to 65,536 code units, and not whitespace only |
 | `url` | An absolute `http` or `https` URL, at most 2,048 code units |
 | `title` | `null`, or 1 to 256 code units and not whitespace only. Optional when sending |
+| `name` | A file's name: 1 to 255 code units, not whitespace only, with no `/`, `\` or control characters, and not `.` or `..` |
+| `size` | A file's size in bytes, at most 104,857,600 (100 MB). It may be 0 |
+| `mediaType` | A file's type, [told from its first bytes](#sending-a-file) |
 
 ### Ids
 
 - **Ids are opaque strings** of 1 to 32 characters from `0-9`, `A-Z` and `a-z`. Clients compare them for equality only, and never parse them or sort by them.
 - **On the server,** an id is a version 7 `Guid` encoded with Sqids, using an alphabet from the server's secrets ([poc-notes](../poc-notes.md)). Version 7 `Guid`s sort in creation order, but their Sqids encodings don't sort as strings.
-- **Item ids and user ids** are separate spaces.
+- **Item ids, upload ids and user ids** are separate spaces. A file's item doesn't have its upload's id.
 - **A malformed id** in a path answers **404**, the same as a missing item or another user's, so ids can't be probed.
 
 ### Timestamps
@@ -178,22 +185,35 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 }
 ```
 
-- **Clients branch on the HTTP status,** not on `type`, with one exception so far. They show `detail`, or `title` when there is no `detail`. Passel's own `type` URIs, under `https://passel.link/problems/`, mark the errors a client must tell apart from others of the same status; the only one is `https://passel.link/problems/full`, the [signup cap](#the-signup-cap)'s 403. The URIs are identifiers, and nothing is served at them.
+- **Clients branch on the HTTP status,** not on `type`, except for Passel's own `type` URIs, under `https://passel.link/problems/`. They show `detail`, or `title` when there is no `detail`. Passel's own mark the errors a client must recognise for certain. The URIs are identifiers, and nothing is served at them:
+
+  | `type` | Status | What it means |
+  |-|-|-|
+  | `https://passel.link/problems/full` | 403 | The [signup cap](#the-signup-cap): Passel has room for no more accounts |
+  | `https://passel.link/problems/file-too-large` | 413 | The file is over [100 MB](#the-limits) |
+  | `https://passel.link/problems/storage-full` | 409 | The user's files would add up to more than [1 GB](#the-limits). Deleting a file makes room |
+  | `https://passel.link/problems/server-storage-full` | 507 | [The server's disk](#the-limits) is short of space. Nothing the user does helps |
+
 - **A validation problem** (400) has `errors`, keyed by the field's JSON name, or by the query parameter's name for `cursor` and `limit`. The messages are for people. A body that can't be read at all (malformed JSON, a missing or unknown `kind`) gets a 400 that may have no `errors`.
 
 | Status | When |
 |-|-|
 | 200, 201, 204 | Success. A send answers **201** with the whole item and a `Location` of `/api/items/{id}`; a delete answers **204** with no body |
-| 400 | A request that breaks a rule, an invalid `cursor` or `limit`, or a deletion that doesn't name the caller's account |
+| 206, 304 | A [download](#downloading): the part asked for, or nothing new since the caller's copy |
+| 400 | A request that breaks a rule, an invalid `cursor` or `limit`, a deletion that doesn't name the caller's account, a send that names no upload waiting to be sent, or an upload that ended early |
 | 401 | No credentials, or credentials the API doesn't accept: refresh once, then sign in again. The body may be empty |
 | 403 | A sign-in that would create an account past the [signup cap](#the-signup-cap): show the "Passel is full" page |
-| 404 | A malformed id, a missing item, or another user's item |
-| 413 | A request body over 1 MB, or over 16 KB for an error report, an `/api/auth` request or a deletion |
-| 415 | A request body that isn't `application/json` |
+| 404 | A malformed id, a missing item, or another user's item. For a download, also an item that isn't a file |
+| 408 | An upload that stopped arriving |
+| 409 | An upload that doesn't fit in the user's 1 GB: show the problem, and let the user delete something |
+| 413 | A request body over 1 MB, or over 16 KB for an error report, an `/api/auth` request or a deletion. For an upload, over 100 MB |
+| 415 | A request body that isn't `application/json`. Never for an upload |
+| 416 | A download's range that starts past the end of the file |
 | 429 | Over a [rate limit](#rate-limits): wait the seconds in `Retry-After`, then try again |
-| 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
+| 507 | An upload that the server's disk has no room for. Clients don't retry it on their own |
+| Other 5xx | A server fault. Clients retry `GET` and `DELETE` with backoff, but not a send (see below) |
 
-**Retrying a send.** `POST /api/items` isn't idempotent yet ([Later](#later)): a send that fails with a 5xx, or with no response at all, may still have been stored. Clients don't retry it on their own. They show the send as failed and let the user send it again. If it was stored after all, it arrives as `item-created`, or with the next `resync`, and the user can delete the copy. A `DELETE` is safe to retry, because a 404 counts as success.
+**Retrying a send.** `POST /api/items` isn't idempotent yet ([Later](#later)): a send that fails with a 5xx, or with no response at all, may still have been stored. Clients don't retry it on their own. They show the send as failed and let the user send it again. If it was stored after all, it arrives as `item-created`, or with the next `resync`, and the user can delete the copy. A file is the exception: [its upload is sent only once](#sending-a-file), so sending it again never makes a copy. A `DELETE` is safe to retry, because a 404 counts as success.
 
 ### Rate limits
 
@@ -202,6 +222,7 @@ Past a limit the API answers **429** with `Retry-After`, a whole number of secon
 | What | Limit | Counted |
 |-|-|-|
 | `POST /api/items` | 60 sends in any 60 seconds, per user ([0017](../decisions/0017-tokens-and-limits.md)) | Every send let through, one refused as invalid too. A send refused with 429 isn't counted, so room comes back as each send turns a minute old, and `Retry-After` says when the oldest does |
+| `POST /api/uploads` | 60 uploads in any 60 seconds, per user, apart from the sends ([0019](../decisions/0019-files.md)) | Every upload let through, one refused or given up too |
 | `POST /api/auth/google` | 10 a minute per client address | Every request let through, a refused sign-in too |
 | `POST /api/auth/refresh` | 30 a minute per client address, apart from sign-in's | Every request let through, a refused refresh too |
 | `POST /api/client-errors` | 10 a minute per client address, and 60 a minute in all | [Below](#client-error-reports) |
@@ -211,6 +232,59 @@ Past a limit the API answers **429** with `Retry-After`, a whole number of secon
 - **Sign-out isn't limited,** so a device can always revoke its refresh token. An unknown token costs the API one lookup.
 - **The client address** is the connection's address, or behind Caddy the last `X-Forwarded-For` hop, which is the address Caddy saw: the hops before it are whatever the client sent. An IPv6 address counts as its /64. Addresses are keys in the API's memory only, forgotten once idle, and neither they nor any header is logged.
 - **Each API instance counts on its own,** in memory. Production runs one.
+
+## Files
+
+A file takes two requests: an upload of its bytes, and a send that names the upload and gives the file's name ([0019](../decisions/0019-files.md)). Until it is sent, an upload isn't an item: it is in no feed, event or export.
+
+### Uploading
+
+`POST /api/uploads`, with the file's bytes as the body, answers **201**:
+
+```json
+{ "id": "Tz6mW3xE9pL5kN8uA2vC7jSr", "size": 182044, "mediaType": "application/pdf" }
+```
+
+- **The body is the bytes as they are,** not a form. The request's `Content-Type` isn't used, and the file's name isn't part of this request.
+- **Send a `Content-Length` when the size is known,** as `fetch` does for a `File` or a `Blob`. Then an upload that can't fit is refused before it starts. A chunked body works too, but two of them that run at once and don't both fit can both be refused.
+- **Check the size first.** A client doesn't start an upload over 100 MB, and shows its own message. A refusal can come while the client is still sending, and some clients then report a network error instead of the answer.
+- **One request, from start to end.** An upload that breaks off leaves nothing behind, and the client starts it again from the beginning. One that sends no bytes for two minutes gets **408**. An upload whose connection was lost can count towards the user's 1 GB for those two minutes, so a retry right after it can get **409** although the file fits.
+- **It waits an hour to be sent.** After that the API deletes it, within 15 minutes, and the user uploads the file again.
+
+### Sending a file
+
+`POST /api/items` with the upload's `id` and the file's name answers **201** with the item, like every send:
+
+```json
+{ "kind": "file", "uploadId": "Tz6mW3xE9pL5kN8uA2vC7jSr", "name": "Café menu.pdf" }
+```
+
+- **`name`** is kept exactly as sent. It is a name, not a path: a client that has a path sends its last part. The [rules](#items) are the API's, and a file system may be stricter, so a client that saves a file replaces what its system doesn't allow.
+- **An upload is sent once.** A send that names an upload already sent, one that is gone, another user's or none at all gets **400**, with `uploadId` in `errors`. After a send whose response was lost, that 400 can mean the first one arrived. Any other refused send leaves the upload waiting, so it can be corrected and sent again.
+- **`mediaType`** is told from the file's first bytes, by the API. It is one of a short list of image, audio, video, archive and PDF types, `text/plain` for anything that reads as UTF-8 text, HTML and SVG included, or `application/octet-stream`. Office documents are `application/zip`. Clients use it for an icon, and don't rely on it to be exact.
+
+### Downloading
+
+`GET /api/items/{id}/file` answers **200** with the bytes, and the item's `mediaType` as the `Content-Type`.
+
+- **For the owner only, with the access token.** There are no public or signed links, so a client fetches the file with its `Authorization` header and saves what it gets. A plain link or an `<img>` can't send one.
+- **Another user's file** gets the same **404** as one that doesn't exist, and so does an item that isn't a file.
+- **Ranges.** `Range: bytes=...` gets **206** with that part, so a download that broke off can go on where it stopped. The `ETag` is strong and never changes; send it as `If-Range`. A range past the end gets **416**. Several ranges at once get the whole file.
+- **Never shown as a page.** Every download has `Content-Disposition: attachment` with the file's name in both of its forms (`filename` in ASCII and `filename*` in UTF-8), `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+
+### The limits
+
+| Limit | Refused with | What counts |
+|-|-|-|
+| A file is at most 100 MB (104,857,600 bytes) | **413**, `file-too-large` | The file's bytes |
+| A user's files add up to at most 1 GB (1,073,741,824 bytes) | **409**, `storage-full` | Every file, the uploads that wait to be sent, and the ones still arriving. Notes and links don't count. Nothing is ever deleted to make room |
+| The server's disk keeps some space free | **507**, `server-storage-full` | For every user alike. Notes and links still work |
+
+The first two are the owner's ([0017](../decisions/0017-tokens-and-limits.md)). All three hold while the bytes arrive, whatever `Content-Length` says, so an upload can be refused part-way through. The fixtures have [each](fixtures/problems/file-too-large.json) [of](fixtures/problems/storage-full.json) [them](fixtures/problems/server-storage-full.json).
+
+### Deleting a file
+
+Deleting the item deletes the bytes at once and gives the user their room back. [Deleting the account](#deleting) deletes every file of it, the uploads that wait to be sent too. Only the backups keep a copy, for up to 90 days. A download already running when the file is deleted goes on to its end.
 
 ## Client error reports
 
@@ -240,7 +314,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 ```
 
 - **The body names the account,** by the `id` that `GET /api/me` gives. A body that names another account, or no account, deletes nothing and gets a **400** whose `errors` has `userId`. That guards against a request meant for another account, such as one sent with a token kept from before the user switched accounts. Clients also ask the user to confirm before they send it.
-- **Everything goes:** the user, every item, and every installation with its refresh token and push token. Only the backups keep a copy, for up to 90 days ([0009](../decisions/0009-backups.md)). A send or a sign-in that was already under way when the account was deleted can't leave anything behind either: the database refuses what it would write, and the request gets **401**.
+- **Everything goes:** the user, every item, every [file](#files), sent or not, and every installation with its refresh token and push token. Only the backups keep a copy, for up to 90 days ([0009](../decisions/0009-backups.md)). A send, an upload or a sign-in that was already under way when the account was deleted can't leave anything behind either: the database refuses what it would write, and the request gets **401**.
 - **Every token stops working at once,** on every device, from the next request on: access tokens get **401**, and refreshing gets **401**. Deletion also ends every open [event stream](#live-events) of the account at once, on every instance of the API, as [signing out](#google-sign-in) ends one installation's. There is no `item-deleted` for each item: the stream ends, and reconnecting gets 401.
 - **Retrying.** A retry after a lost response gets 401, since the account and its tokens are gone. A client that was deleting treats that 401 as done, clears its tokens and shows the sign-in page.
 - **The place frees up.** The [signup cap](#the-signup-cap) counts the accounts that exist, so another account can be created once this answers. Signing in again with the same Google account creates a new, empty account, with a new `id`, if Passel has room for it.
@@ -257,7 +331,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 - **The caller's own items only,** each in the same shape as in the feed, and all of them, with no paging. A kind this version of the API doesn't know is left out, as the feed leaves it out.
 - **To save as a file:** the response has `Content-Disposition: attachment` with the file name `passel-export-<date>.json` (the date in UTC), and `Cache-Control: no-store`.
 - **Streamed.** The API writes the items as it reads them, in one query, so the export is one consistent snapshot, and a large one starts arriving at once.
-- **Files, when they arrive,** appear in `items` like any other kind, and their contents come as a zip from an endpoint of their own, each file named by its item's `id`. This document's shape stays as it is; new properties may be added, which clients ignore.
+- **Files** appear in `items` like any other kind, with their name, size and type. Their contents aren't in this document: they come [later](#later), as a zip from an endpoint of their own, each file named by its item's `id`. Until then a client downloads them [one by one](#downloading). This document's shape stays as it is; new properties may be added, which clients ignore.
 
 ## Devices and push
 
@@ -425,9 +499,10 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 
 | Part | One line |
 |-|-|
-| Files | A third item kind, `file`: an upload endpoint, then a send that names the upload, a download and a thumbnail. Files are served under `Content-Security-Policy: sandbox` ([poc-notes](../poc-notes.md)) |
+| Thumbnails | A small picture of an image file, made by the API ([poc-notes](../poc-notes.md)) |
+| Resumable uploads | An upload that goes on where it broke off, instead of starting again |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
 | Exporting files | The files of an [export](#exporting), as a zip, each named by its item's `id` ([0010](../decisions/0010-privacy-and-deletion.md)) |
-| Limits | Item and storage quotas (files at 100 MB each and 1 GB a user, [0017](../decisions/0017-tokens-and-limits.md)), and caps on open event streams. The [rate limits](#rate-limits) are built |
+| Limits | A quota on the number of items, and caps on open event streams. The [rate limits](#rate-limits) and the [files' limits](#the-limits) are built |
 | Event replay | Event ids and a server-side log, so a reconnect gets what it missed instead of a `resync` |
 | Idempotent sends | A client-generated key on a send, so a retry after a lost response doesn't send the item twice |

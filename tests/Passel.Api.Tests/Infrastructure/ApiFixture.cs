@@ -116,12 +116,31 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("RateLimits:SendsPerMinute", "1000000");
         builder.UseSetting("RateLimits:SignInsPerAddressPerMinute", "1000000");
         builder.UseSetting("RateLimits:RefreshesPerAddressPerMinute", "1000000");
+        builder.UseSetting("RateLimits:UploadsPerMinute", "1000000");
+
+        // Each API keeps its files apart from every other's, and the machine's free space doesn't matter unless a test
+        // says so
+        builder.UseSetting("Files:Root", FilesRoot);
+        builder.UseSetting("Files:MinFreeBytes", "0");
 
         for (var i = 0; i < FakeGoogle.ClientIds.Length; i++)
             builder.UseSetting($"Auth:Google:ClientIds:{i}", FakeGoogle.ClientIds[i]);
 
         foreach (var (key, value) in _settings ?? new Dictionary<string, string>())
             builder.UseSetting(key, value);
+    }
+
+    /// <summary>Where this API keeps its files, unless a setting names another directory. Deleted with it.</summary>
+    public string FilesRoot { get; } = Path.Combine(Path.GetTempPath(), $"passel-files-{Guid.NewGuid():N}");
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+
+        if (Directory.Exists(FilesRoot))
+            Directory.Delete(FilesRoot, recursive: true);
+
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>A client that sends this access token as <c>Authorization: Bearer</c>.</summary>

@@ -136,6 +136,8 @@ services:
       Signup__AllowList: ${PASSEL_SIGNUP_ALLOW_LIST:-}
       # The FCM service account's key, base64, for push to the Android app (decision 0018); unset, push is off
       Push__Fcm__ServiceAccountKey: ${PASSEL_FCM_SERVICE_ACCOUNT_KEY:-}
+      # The free space, in bytes, that an upload must leave on the disk the database shares (decision 0019); unset, 5 GB
+      Files__MinFreeBytes: ${PASSEL_FILES_MIN_FREE_BYTES:-5368709120}
       # localhost is the Host the health check sends
       AllowedHosts: ${PASSEL_HOST:-passel.link};localhost
     volumes:

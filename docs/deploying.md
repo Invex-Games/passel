@@ -159,6 +159,33 @@ Steps 3 and 4 can come in either order: the running API ignores `.env` until it 
 
 **Rotating the key**, yearly ([0012](decisions/0012-fcm-authentication.md)): create a new JSON key for `passel-fcm` in the Google Cloud console (IAM, Service accounts, `passel-fcm`, Keys), put it in the password manager, replace the value in `.env` as above, deploy, check the log says push is on, and then delete the old key in the console. To turn push off, empty the value and deploy.
 
+## Files
+
+The API keeps files ([0019](decisions/0019-files.md)) in the `files` volume, which `compose.yaml` has mounted since the first deploy, on the same disk as the database. Nothing has to be set for them to work.
+
+**The owner's step: the site block changed,** so do this before approving the first deploy with files. The API sends a downloaded file with `Content-Security-Policy: sandbox`, which keeps a browser from ever running it as a page of Passel's. The site block used to replace every response's policy with its own; it now leaves one that is already there.
+
+1. In the owner's Caddyfile, in the `passel.link` block, put a `?` before `Content-Security-Policy`, or paste [`deploy/caddy/passel.link.caddy`](https://github.com/Invex-Games/passel/blob/main/deploy/caddy/passel.link.caddy) again:
+
+   ```
+   ?Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+   ```
+
+2. Check it (`docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`), and restart the container (`docker compose restart caddy`).
+3. If the Caddyfile's global options, or anything in front of Caddy, set a limit on the size of a request's body or on how long one may take to arrive (`request_body`, or `read_body` under `servers` and `timeouts`), let an upload of 100 MB through on a slow connection. The site block sets neither, and Caddy has neither by default.
+
+Every other page keeps the policy it had. Until the block is changed, files work, and are still attachments with `nosniff`, but without the `sandbox`.
+
+**A deploy or a rollback cuts off** the uploads and downloads still running 10 seconds after the API is told to stop. The client starts an upload again from the beginning, and can go on with a download where it stopped.
+
+**The margin on the disk.** An upload that would leave less than 5 GB free on the disk is refused, so files can't fill the disk the database needs. To keep another margin, set it in `/opt/passel/.env`, in bytes, and deploy again:
+
+```
+PASSEL_FILES_MIN_FREE_BYTES=10737418240
+```
+
+`compose.yaml` hands it to the API as `Files__MinFreeBytes`. It is optional, and needs the server's files updated once ([Changing the server's files](#changing-the-servers-files)); until then the margin is 5 GB.
+
 ## Deploying
 
 Nothing to do but approve: every push to `main` (a merged pull request) runs the Build workflow, and its `Deploy` job waits for the owner's approval in the `production` environment, as does `PublishApk`, which publishes the Android APK ([Android releases](android-releases.md)). Pushes are queued one at a time, never cancelled, and a run waiting for approval holds the queue: approve or reject each one, or the next push waits behind it. GitHub keeps only the newest waiting run, so a push replaces an older one still queued. To deploy the same commit again, re-run the `Deploy` job; redeploying the running release changes nothing and keeps the previous release as it was.

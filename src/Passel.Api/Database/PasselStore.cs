@@ -53,6 +53,9 @@ public static class PasselStore
         // The Android devices' FCM tokens, one per installation, after the installations they refer to
         options.Storage.ExtendedSchemaObjects.Add(Devices.PushTokens.Definition());
 
+        // The files' records, after the items they refer to; their bytes are on disk (decision 0019)
+        options.Storage.ExtendedSchemaObjects.Add(Files.StoredFiles.Definition());
+
         options.AutoCreateSchemaObjects = isDevelopment ? AutoCreate.CreateOrUpdate : AutoCreate.None;
     }
 }

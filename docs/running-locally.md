@@ -90,6 +90,18 @@ The web app's **Account** button, in the feed's app bar, opens the account scree
 
 The extension's account screen has the devices and Sign out only: exporting and deleting are the web app's. [The API contract](api/README.md#deleting-and-exporting-the-account) has the details, such as the 400 for a deletion that names another account.
 
+## Files
+
+The API keeps the files sent to it in `src/Passel.Api/.files/`, which git ignores. No client sends files yet, so try it with curl, as the user `dev`:
+
+```bash
+curl -H 'Authorization: Dev dev' --data-binary @photo.jpg http://localhost:5080/api/uploads
+curl -H 'Authorization: Dev dev' --json '{"kind":"file","uploadId":"<the id it answered>","name":"photo.jpg"}' http://localhost:5080/api/items
+curl -H 'Authorization: Dev dev' -OJ http://localhost:5080/api/items/<the item's id>/file
+```
+
+An upload that isn't sent is deleted after an hour. If the database's volume is deleted, the API deletes the files left over from it when it next runs, once they are an hour old.
+
 ## Devices
 
 The web app's account screen, and the extension's (its **Account** button, in the popup's app bar), list the account's devices, as [0018](decisions/0018-devices-and-push.md) asks: each sign-in of each client, most recently seen first, with its name, which app it is, when it was last seen, and this device marked.
