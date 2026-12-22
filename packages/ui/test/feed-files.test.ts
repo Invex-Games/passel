@@ -37,7 +37,7 @@ async function render(props: Partial<ComponentProps<typeof FeedScreen>> = {}, pr
     const store = new FeedStore({ api, random: () => 0 });
     const files = new FileSender({ api, feed: store });
     const saved: SavedFile[] = [];
-    const saver = new FileSaver({ api, save: (file) => saved.push(file) });
+    const saver = new FileSaver({ api, feed: store, save: (file) => saved.push(file) });
     const target = document.body.appendChild(document.createElement('div'));
     component = mount(FeedScreen, { target, props: { store, user: 'dev', files, saver, ...props } });
     await settle();
@@ -316,7 +316,7 @@ describe('saving files from the feed screen', () => {
         fake.intercept = async (request) => (request.url.endsWith('/file') ? Response.json({ status: 404 }, { status: 404 }) : undefined);
         button('Save Report.pdf').click();
         await settle();
-        expect(document.querySelector('article [role=alert]')!.textContent).toBe('This file isn’t in Passel any more.');
+        expect(document.querySelector('article [role=alert]')!.textContent).toBe('“Report.pdf” was deleted before it was saved.');
         expect(button('Save Report.pdf')).toBeTruthy();
     });
 

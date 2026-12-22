@@ -1,4 +1,4 @@
-import { ApiError, toApiError, type ApiClient } from './api.ts';
+import { ApiError, sendLimitMessage, toApiError, type ApiClient } from './api.ts';
 import { EventStream, maxRetryMs, type ConnectionState, type FeedEvent } from './events.ts';
 import { globalTimers, isAbort, sleep, type Timers } from './timing.ts';
 import type { Item, SendItemRequest } from './types.ts';
@@ -9,6 +9,15 @@ import type { Item, SendItemRequest } from './types.ts';
  * - `signed-out`: the API refused the credentials; nothing retries.
  */
 export type FeedStatus = 'loading' | 'ready' | 'signed-out';
+
+/** How deleting an item is going. An item nobody deleted, or that is gone, has none. */
+export interface ItemDeletion {
+    /** `deleting`: the API was asked. `failed`: the item stays, and `message` says why. */
+    readonly phase: 'deleting' | 'failed';
+    readonly message: string | null;
+    /** After a 429, when trying again may work, in ms since the epoch by `now`; `null` otherwise. */
+    readonly retryAt: number | null;
+}
 
 export interface FeedState {
     /** Newest first, in the API's order. */
@@ -26,6 +35,13 @@ export interface FeedState {
      * has passed, or when no send was refused.
      */
     readonly sendsPausedUntil: number | null;
+    /** The deletions this client asked for that are under way or failed, by the item's id. */
+    readonly deletions: ReadonlyMap<string, ItemDeletion>;
+    /**
+     * The ids known to be deleted, by this client or another, since this store was made. An item can also leave
+     * `items` without being deleted, when a `resync` drops the older pages.
+     */
+    readonly deleted: ReadonlySet<string>;
 }
 
 export type SendResult =
@@ -45,18 +61,11 @@ export interface FeedStoreOptions {
 
 type Listener = (state: FeedState) => void;
 
-/** An operation whose response may arrive after events that change the same items: a send or an older page. */
-interface InFlight {
-    /** The resync generation it started in. A resync since then means its result is stale. */
-    readonly generation: number;
-    /** The ids `item-deleted` removed while it was in flight, which its result must leave out. */
-    readonly deleted: Set<string>;
-}
-
 /**
  * The feed: one list, newest first, kept in step with the server by the event stream as docs/api/README.md
  * ("Live events") describes. It never fetches the list on its own: it opens the stream and fetches the first page
- * when `resync` arrives, holding back the events that arrive meanwhile. Events win over older responses.
+ * when `resync` arrives, holding back the items that arrive meanwhile. Events win over older responses, and an item
+ * once deleted never comes back, whatever a late response still has.
  *
  * It follows Svelte's store contract: `subscribe` calls the listener at once and on every change, and answers the
  * function that unsubscribes.
@@ -69,7 +78,6 @@ export class FeedStore {
     readonly #now: () => number;
     readonly #stream: EventStream;
     readonly #listeners = new Set<Listener>();
-    readonly #inFlight = new Set<InFlight>();
 
     #state: FeedState = {
         items: [],
@@ -79,15 +87,19 @@ export class FeedStore {
         loadingOlder: false,
         error: null,
         sendsPausedUntil: null,
+        deletions: new Map(),
+        deleted: new Set(),
     };
 
-    /** Bumped by every `resync`. */
+    /** Bumped by every `resync`. A response to a request from an earlier generation is stale. */
     #generation = 0;
-    /** The events held back while a resync's fetch is in flight, or `null` when none is. */
-    #held: FeedEvent[] | null = null;
+    /** The items that arrived while a resync's fetch is in flight, held back until it returns; `null` when none is. */
+    #held: Item[] | null = null;
     #resyncController: AbortController | null = null;
     #olderController: AbortController | null = null;
     #pauseTimer: unknown = undefined;
+    /** Abandons the deletions under way. */
+    #deletionsController = new AbortController();
 
     constructor(options: FeedStoreOptions) {
         this.#api = options.api;
@@ -125,10 +137,14 @@ export class FeedStore {
         this.#stream.start();
     }
 
-    /** Closes the stream and abandons every fetch in flight. The list stays as it is. */
+    /**
+     * Closes the stream, and abandons every fetch in flight and every deletion under way, which may still have reached
+     * the API: the `resync` after the next `start` tells. The list stays as it is.
+     */
     stop(): void {
         this.#stream.stop();
         this.#abandonFetches();
+        this.#abandonDeletions();
         this.#held = null;
     }
 
@@ -145,10 +161,10 @@ export class FeedStore {
         const now = this.#now();
         if (until !== null && now < until) return { ok: false, error: new ApiError(429, null, undefined, until - now) };
 
-        const flight = this.#begin();
+        const generation = this.#generation;
         try {
             const item = await this.#api.sendItem(request);
-            if (item && this.#isCurrent(flight) && !flight.deleted.has(item.id)) this.#upsert([item], 'top');
+            if (item && this.#isCurrent(generation)) this.#upsert([item], 'top');
             return { ok: true, item };
         } catch (error) {
             const apiError = toApiError(error);
@@ -156,20 +172,35 @@ export class FeedStore {
             // The send limit's, or a refresh's on the way to the send: either way no send works until then.
             if (apiError.retryAfterMs !== null) this.#pauseSends(apiError.retryAfterMs);
             return { ok: false, error: apiError };
-        } finally {
-            this.#inFlight.delete(flight);
         }
     }
 
-    /** Deletes an item. It leaves the list when the stream announces it, so every client sees the same. */
-    async delete(id: string): Promise<SendResult> {
+    /**
+     * Deletes an item, for every device. It stays in the list, with its state in `deletions`, until the API confirms
+     * or the stream announces that it is gone, whichever is first, so it leaves while the stream is down too. When the
+     * deletion fails the item stays, and `deletions` says why; calling this again tries again. It does nothing for an
+     * item that is being deleted already, and never rejects.
+     */
+    async delete(id: string): Promise<void> {
+        if (this.#state.deleted.has(id) || this.#state.deletions.get(id)?.phase === 'deleting') return;
+        const { signal } = this.#deletionsController;
+        this.#setDeletion(id, { phase: 'deleting', message: null, retryAt: null });
         try {
-            await this.#api.deleteItem(id);
-            return { ok: true, item: undefined };
+            await this.#api.deleteItem(id, signal);
+            this.#gone(id);
         } catch (error) {
+            // Announced meanwhile: whatever happened to the answer, the item is gone. Or abandoned: `stop` cleared its
+            // state, which may be a newer deletion's by now.
+            if (this.#state.deleted.has(id) || signal.aborted) return;
             const apiError = toApiError(error);
-            if (apiError.isUnauthorized) this.#signOut();
-            return { ok: false, error: apiError };
+            if (apiError.isUnauthorized) {
+                this.#setDeletion(id, null);
+                this.#signOut();
+                return;
+            }
+            const { retryAfterMs } = apiError;
+            const retryAt = retryAfterMs === null ? null : this.#now() + retryAfterMs;
+            this.#setDeletion(id, { phase: 'failed', message: deleteFailure(apiError), retryAt });
         }
     }
 
@@ -180,20 +211,19 @@ export class FeedStore {
 
         const controller = new AbortController();
         this.#olderController = controller;
-        const flight = this.#begin();
+        const generation = this.#generation;
         this.#update({ loadingOlder: true });
         try {
             const page = await this.#api.listItems({ cursor, limit: this.#pageSize, signal: controller.signal });
-            if (!this.#isCurrent(flight)) return;
-            this.#upsert(page.items.filter((item) => !flight.deleted.has(item.id)), 'bottom');
+            if (!this.#isCurrent(generation)) return;
+            this.#upsert(page.items, 'bottom');
             this.#update({ nextCursor: page.nextCursor, error: null });
         } catch (error) {
-            if (isAbort(error) || !this.#isCurrent(flight)) return;
+            if (isAbort(error) || !this.#isCurrent(generation)) return;
             const apiError = toApiError(error);
             if (apiError.isUnauthorized) this.#signOut();
             else this.#update({ error: apiError });
         } finally {
-            this.#inFlight.delete(flight);
             if (this.#olderController === controller) {
                 this.#olderController = null;
                 this.#update({ loadingOlder: false });
@@ -202,23 +232,14 @@ export class FeedStore {
     }
 
     #onEvent(event: FeedEvent): void {
-        if (event.type === 'resync') {
-            this.#resync();
-            return;
-        }
-        if (event.type === 'item-deleted') {
-            for (const flight of this.#inFlight) flight.deleted.add(event.id);
-        }
-        if (this.#held) this.#held.push(event);
-        else this.#apply(event);
+        if (event.type === 'resync') this.#resync();
+        // Never held back: the page being fetched can't bring the item back, so it needn't wait for it.
+        else if (event.type === 'item-deleted') this.#gone(event.id);
+        else if (this.#held) this.#held.push(event.item);
+        else this.#upsert([event.item], 'top');
     }
 
-    #apply(event: FeedEvent): void {
-        if (event.type === 'item-created') this.#upsert([event.item], 'top');
-        else if (event.type === 'item-deleted') this.#remove(event.id);
-    }
-
-    /** Steps 1 to 5 of "Starting and resyncing": fetch the first page, holding events back, and start over on another resync. */
+    /** Steps 1 to 5 of "Starting and resyncing": fetch the first page, holding new items back, and start over on another resync. */
     #resync(): void {
         this.#generation++;
         this.#abandonFetches();
@@ -237,8 +258,9 @@ export class FeedStore {
                 const held = this.#held ?? [];
                 this.#held = null;
                 this.#resyncController = null;
-                this.#update({ items: dedupe(page.items), nextCursor: page.nextCursor, status: 'ready', error: null });
-                for (const event of held) this.#apply(event);
+                const items = dedupe(page.items).filter((item) => !this.#state.deleted.has(item.id));
+                this.#update({ items, nextCursor: page.nextCursor, status: 'ready', error: null });
+                for (const item of held) this.#upsert([item], 'top');
                 return;
             } catch (error) {
                 if (isAbort(error) || generation !== this.#generation) return;
@@ -269,15 +291,9 @@ export class FeedStore {
         this.#update({ sendsPausedUntil: until });
     }
 
-    #begin(): InFlight {
-        const flight: InFlight = { generation: this.#generation, deleted: new Set() };
-        this.#inFlight.add(flight);
-        return flight;
-    }
-
-    /** A response is current if no resync started since its request did, and none is in flight now. */
-    #isCurrent(flight: InFlight): boolean {
-        return flight.generation === this.#generation && this.#held === null;
+    /** A response is current if no resync started since the generation its request was made in, and none is in flight now. */
+    #isCurrent(generation: number): boolean {
+        return generation === this.#generation && this.#held === null;
     }
 
     /**
@@ -293,6 +309,15 @@ export class FeedStore {
         if (this.#state.loadingOlder) this.#update({ loadingOlder: false });
     }
 
+    /** An abandoned deletion can be asked for again. One that failed keeps its message. */
+    #abandonDeletions(): void {
+        this.#deletionsController.abort();
+        this.#deletionsController = new AbortController();
+        const { deletions } = this.#state;
+        const failed = new Map([...deletions].filter(([, { phase }]) => phase === 'failed'));
+        if (failed.size !== deletions.size) this.#update({ deletions: failed });
+    }
+
     #signOut(): void {
         this.#stream.stop();
         this.#abandonFetches();
@@ -300,8 +325,12 @@ export class FeedStore {
         this.#update({ status: 'signed-out', connection: 'signed-out' });
     }
 
-    /** Replaces items the list already has in place, and adds the rest at the top or the bottom, in order. */
-    #upsert(items: readonly Item[], where: 'top' | 'bottom'): void {
+    /**
+     * Replaces items the list already has in place, and adds the rest at the top or the bottom, in order. Leaves out
+     * the ones known to be deleted.
+     */
+    #upsert(arrived: readonly Item[], where: 'top' | 'bottom'): void {
+        const items = arrived.filter((item) => !this.#state.deleted.has(item.id));
         if (items.length === 0) return;
         const list = [...this.#state.items];
         const index = new Map(list.map((item, i) => [item.id, i]));
@@ -316,15 +345,39 @@ export class FeedStore {
         this.#update({ items: where === 'top' ? [...fresh.reverse(), ...list] : [...list, ...fresh] });
     }
 
-    #remove(id: string): void {
-        const items = this.#state.items.filter((item) => item.id !== id);
-        if (items.length !== this.#state.items.length) this.#update({ items });
+    /** An item is deleted, as the API confirmed or the stream announced: whichever comes second changes nothing. */
+    #gone(id: string): void {
+        const { items, deletions, deleted } = this.#state;
+        if (deleted.has(id)) return;
+        this.#update({
+            items: items.filter((item) => item.id !== id),
+            deletions: without(deletions, id),
+            deleted: new Set(deleted).add(id),
+        });
+    }
+
+    #setDeletion(id: string, deletion: ItemDeletion | null): void {
+        const { deletions } = this.#state;
+        this.#update({ deletions: deletion ? new Map(deletions).set(id, deletion) : without(deletions, id) });
     }
 
     #update(change: Partial<FeedState>): void {
         this.#state = { ...this.#state, ...change };
         for (const listener of this.#listeners) listener(this.#state);
     }
+}
+
+function deleteFailure(error: ApiError): string {
+    const what = 'Couldn’t delete it.';
+    if (error.retryAfterMs !== null) return `${what} ${sendLimitMessage(error.retryAfterMs)}`;
+    return `${what} ${error.isTransient ? 'Check your connection, then try again.' : 'Try again.'}`;
+}
+
+function without<V>(map: ReadonlyMap<string, V>, id: string): ReadonlyMap<string, V> {
+    if (!map.has(id)) return map;
+    const rest = new Map(map);
+    rest.delete(id);
+    return rest;
 }
 
 function dedupe(items: readonly Item[]): Item[] {

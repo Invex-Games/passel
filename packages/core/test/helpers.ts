@@ -49,4 +49,8 @@ export const isFirstPage = (request: Request) =>
 export const isOlderPage = (request: Request) =>
     request.method === 'GET' && new URL(request.url).pathname === '/api/items' && new URL(request.url).searchParams.has('cursor');
 
+export const isDelete = (request: Request) => request.method === 'DELETE';
+
+export const isStream = (request: Request) => new URL(request.url).pathname === '/api/events';
+
 export const isSend = (request: Request) => request.method === 'POST' && new URL(request.url).pathname === '/api/items';

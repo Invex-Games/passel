@@ -94,7 +94,7 @@
         if (feed?.id !== id || feed.store.state.status === 'signed-out') {
             const api = createApiClient(session);
             const store = new FeedStore({ api });
-            feed = { id, api, store, files: new FileSender({ api, feed: store }), saver: new FileSaver({ api }) };
+            feed = { id, api, store, files: new FileSender({ api, feed: store }), saver: new FileSaver({ api, feed: store }) };
         }
         return feed;
     }

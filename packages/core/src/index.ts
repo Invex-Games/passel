@@ -77,7 +77,14 @@ export {
     type EventStreamOptions,
     type FeedEvent,
 } from './events.ts';
-export { FeedStore, type FeedState, type FeedStatus, type FeedStoreOptions, type SendResult } from './feed.ts';
+export {
+    FeedStore,
+    type FeedState,
+    type FeedStatus,
+    type FeedStoreOptions,
+    type ItemDeletion,
+    type SendResult,
+} from './feed.ts';
 export { FileSaver, type FileSave, type FileSaverOptions, type FileSaverState } from './file-saver.ts';
 export {
     FileSender,

@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FeedStore } from '../src/feed.ts';
 import { FileSaver } from '../src/file-saver.ts';
 import type { SavedFile } from '../src/files.ts';
-import { hold, settle, setup } from './helpers.ts';
+import { hold, isDelete, settle, setup } from './helpers.ts';
 
 function saver() {
     const { fake, api } = setup();
     const saved: SavedFile[] = [];
-    const files = new FileSaver({ api, save: (file) => saved.push(file) });
-    return { fake, files, saved };
+    const feed = new FeedStore({ api, random: () => 0 });
+    const files = new FileSaver({ api, feed, save: (file) => saved.push(file) });
+    return { fake, feed, files, saved };
 }
 
 const isDownload = (request: Request) => new URL(request.url).pathname.endsWith('/file');
@@ -73,7 +75,78 @@ describe('FileSaver', () => {
 
         fake.remove('dev', item.id);
         await files.save(item);
-        expect(files.state.get(item.id)?.message).toContain('isn’t in Passel any more');
+        expect(files.state.get(item.id)).toEqual({ phase: 'deleted', received: 0, message: '“a.txt” was deleted before it was saved.' });
+    });
+
+    describe('when the file is deleted', () => {
+        /** A file that is being saved, in a feed on screen. */
+        async function saving() {
+            const all = saver();
+            const item = all.fake.storeFile('dev', 'a.txt', 'soup');
+            all.feed.start();
+            await settle();
+            const downloads = hold(all.fake, isDownload, 'after');
+            const save = all.files.save(item);
+            await settle();
+            expect(all.files.busy).toBe(true);
+            return { ...all, item, downloads, save };
+        }
+
+        const stopped = { phase: 'deleted', received: 0, message: '“a.txt” was deleted before it was saved.' };
+
+        it('stops saving it, and says so until that is dismissed', async () => {
+            const { fake, feed, files, saved, item, downloads, save } = await saving();
+            fake.remove('dev', item.id);
+            await settle();
+            expect(files.busy).toBe(false);
+            expect(files.state.get(item.id)).toEqual(stopped);
+
+            // The API lets the download go on to its end, and nothing is saved from it.
+            downloads.release();
+            await save;
+            expect(saved).toEqual([]);
+            expect(files.state.get(item.id)).toEqual(stopped);
+            files.dismiss(item.id);
+            expect(files.state.size).toBe(0);
+            feed.stop();
+        });
+
+        it('goes on saving it while this client’s deletion may still fail, and stops once it is confirmed', async () => {
+            const { fake, feed, files, saved, item, downloads, save } = await saving();
+            const inner = fake.intercept;
+            fake.intercept = (request, next) => (isDelete(request) ? new Response(null, { status: 403 }) : inner!(request, next));
+            await feed.delete(item.id);
+            expect(files.busy).toBe(true);
+
+            fake.intercept = inner;
+            await feed.delete(item.id);
+            expect(files.busy).toBe(false);
+            expect(files.state.get(item.id)).toEqual(stopped);
+            downloads.release();
+            await save;
+            expect(saved).toEqual([]);
+            feed.stop();
+        });
+
+        it('has nothing to say about a file that was saved before, or that a dropped page left out', async () => {
+            const { fake, feed, files, saved, item, downloads, save } = await saving();
+            // A resync whose page doesn't have the file says nothing about whether it is deleted.
+            const inner = fake.intercept;
+            fake.intercept = (request, next) =>
+                request.url.endsWith('/api/items') ? Response.json({ items: [], nextCursor: null }) : inner!(request, next);
+            fake.emit('dev', 'resync', {});
+            await settle();
+            expect(feed.state.items).toEqual([]);
+            expect(files.busy).toBe(true);
+            downloads.release();
+            await save;
+            expect(saved).toHaveLength(1);
+
+            fake.remove('dev', item.id);
+            await settle();
+            expect(files.state.size).toBe(0);
+            feed.stop();
+        });
     });
 
     it('stops every save', async () => {
@@ -92,7 +165,7 @@ describe('FileSaver', () => {
     it('fails quietly when the browser refuses the download', async () => {
         const { fake, api } = setup();
         const item = fake.storeFile('dev', 'a.txt', 'soup');
-        const files = new FileSaver({ api, save: vi.fn(() => { throw new Error('no'); }) });
+        const files = new FileSaver({ api, feed: new FeedStore({ api }), save: vi.fn(() => { throw new Error('no'); }) });
         await files.save(item);
         expect(files.state.get(item.id)).toMatchObject({ phase: 'failed' });
     });

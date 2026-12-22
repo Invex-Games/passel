@@ -5,6 +5,8 @@
 
     With a `files` sender it also sends files: chosen with the button, dropped anywhere on the page, or pasted. Leaving
     the page stops an upload, so the browser asks first. With a `saver`, the feed's files have a Save button.
+
+    Every item has a Delete button, which asks first. The keyboard focus stays by the card that was deleted.
 -->
 <script lang="ts">
     import {
@@ -17,15 +19,19 @@
         type FileSaver,
         type FileSaverState,
         type FileSender,
+        type Item,
     } from '@passel/core';
     import { onMount, type Snippet } from 'svelte';
     import { fromStore, readable } from 'svelte/store';
     import AppBar from './AppBar.svelte';
     import Button from './Button.svelte';
     import ComposeField from './ComposeField.svelte';
+    import DeleteItemDialog from './DeleteItemDialog.svelte';
     import FeedItemCard from './FeedItemCard.svelte';
     import { carriesFiles, droppedFiles, pastedFiles } from './file-input.ts';
     import FileSendList from './FileSendList.svelte';
+    import { focusRing } from './focus.ts';
+    import { keepListFocus } from './list-focus.svelte.ts';
     import Snackbar from './Snackbar.svelte';
     import StatusChip from './StatusChip.svelte';
 
@@ -53,9 +59,10 @@
         size?: 'compact' | 'large';
         /**
          * Shown first in the screen's content, under the app bar and above the send field, such as the extension's
-         * card that sends the current tab. Without it the screen starts with the send field.
+         * card that sends the current tab. Without it the screen starts with the send field. It is given what a
+         * Delete button on a card of its own calls: the item to ask about, and the button.
          */
-        top?: Snippet;
+        top?: Snippet<[ondelete: (item: Item, button: HTMLElement) => void]>;
         /** Shown under the feed, such as the links to the privacy policy and the terms. */
         footer?: Snippet;
     }
@@ -92,6 +99,53 @@
         for (const item of current.items) seen.add(item.id);
         if (current.status === 'ready') flags.primed = true;
     });
+
+    let list = $state<HTMLElement>();
+    let heading = $state<HTMLElement>();
+    const focusCard = keepListFocus({
+        list: () => list,
+        entries: () => current.items,
+        onlost: () => heading?.focus({ preventScroll: true }),
+        also: (focused) => focused.closest('article') !== null,
+    });
+
+    /** The item that the dialog asks about, or asked about last, with the button that opened it and its place in the feed. */
+    let asked = $state.raw<{ readonly item: Item; readonly button: HTMLElement; readonly index: number } | null>(null);
+    let asking = $state(false);
+    /** The items asked about whose deletion isn't settled, and the last one, for the screen reader. */
+    let watched = $state.raw<readonly Item[]>([]);
+
+    function askToDelete(item: Item, button: HTMLElement): void {
+        asked = { item, button, index: current.items.findIndex(({ id }) => id === item.id) };
+        asking = true;
+        watched = [...watched.filter(({ id }) => id !== item.id && current.deletions.has(id)), item];
+    }
+
+    function deleteAsked(): void {
+        asking = false;
+        if (asked) void store.delete(asked.item.id);
+    }
+
+    function returnFocus(): void {
+        if (asked?.button.isConnected) asked.button.focus({ preventScroll: true });
+        // The item went while the dialog was open, or before it had closed.
+        else if (asked) focusCard(asked.index);
+    }
+
+    function deletionStatus({ id, kind }: Item): string {
+        if (current.deleted.has(id)) return `The ${kind} is deleted.`;
+        return current.deletions.get(id)?.phase === 'deleting' ? `Deleting the ${kind}.` : '';
+    }
+
+    /** A file that was deleted while it was being saved. Its card is gone, so the message about it shows here. */
+    const lostSave = $derived([...saves.current].find(([id, save]) => save.phase === 'deleted' && current.deleted.has(id)));
+    /** Whether the snackbar says that, which stays until it is dismissed. Anything else it has to say goes first. */
+    const tellsLostSave = $derived(message === null && lostSave !== undefined);
+
+    function dismissLostSave(): void {
+        if (lostSave) saver?.dismiss(lostSave[0]);
+        heading?.focus({ preventScroll: true });
+    }
 
     onMount(() => {
         // The store it started, kept: by the time the screen goes, as after a sign-out, the prop's expression may no
@@ -198,7 +252,7 @@
     </AppBar>
 
     <main class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 {size === 'large' ? 'p-6' : 'p-4'}">
-        {@render top?.()}
+        {@render top?.(askToDelete)}
         <ComposeField
             onsend={send}
             disabled={current.status === 'signed-out'}
@@ -218,7 +272,13 @@
             />
         {/if}
 
-        <h2 class="text-title-large mt-2 px-1 font-semibold">Your feed</h2>
+        <h2 class="{focusRing} text-title-large mt-2 rounded-sm px-1 font-semibold" tabindex="-1" bind:this={heading}>Your feed</h2>
+        <!-- Not atomic, so that only the item whose status changed is read out. -->
+        <div class="sr-only" role="status" aria-atomic="false">
+            {#each watched as item (item.id)}
+                <p>{deletionStatus(item)}</p>
+            {/each}
+        </div>
 
         {#if current.status === 'signed-out'}
             <div class="bg-error-container text-on-error-container rounded-xl p-5" role="alert">
@@ -237,15 +297,18 @@
                 </p>
             </div>
         {:else}
-            <ol class="flex flex-col gap-3" aria-label="Your feed, newest first">
+            <ol class="flex flex-col gap-3" aria-label="Your feed, newest first" bind:this={list}>
                 {#each current.items as item, index (item.id)}
-                    <li>
+                    <li data-card={item.id} tabindex="-1" class="{focusRing} rounded-xl">
                         <FeedItemCard
                             {item}
                             arriving={flags.primed && index === 0 && !seen.has(item.id)}
                             save={saves.current.get(item.id)}
                             onsave={saver && item.kind === 'file' ? () => (onsave ? onsave(item) : void saver.save(item)) : undefined}
                             oncancelsave={() => saver?.cancel(item.id)}
+                            deletion={current.deletions.get(item.id)}
+                            ondelete={(button) => askToDelete(item, button)}
+                            onretrydelete={() => void store.delete(item.id)}
                         />
                     </li>
                 {/each}
@@ -273,8 +336,23 @@
         </div>
     {/if}
 
-    <Snackbar {message} onclose={() => (message = null)} />
+    <Snackbar
+        message={message ?? lostSave?.[1].message ?? null}
+        timeout={tellsLostSave ? null : undefined}
+        actionLabel={tellsLostSave ? 'Dismiss' : undefined}
+        onaction={dismissLostSave}
+        onclose={() => (message = null)}
+    />
 </div>
+
+<DeleteItemDialog
+    open={asking && asked !== null && !current.deleted.has(asked.item.id)}
+    kind={asked?.item.kind ?? 'note'}
+    {size}
+    onclose={() => (asking = false)}
+    onconfirm={deleteAsked}
+    onreturnfocus={returnFocus}
+/>
 
 {#snippet fileActions()}
     <div class="shrink-0" bind:this={fileButton}>

@@ -1,7 +1,8 @@
 <!--
     A Material 3 button: a full pill, at least 48 px tall. `filled` is the main action, `tonal` a secondary one,
     `text` the quietest, `plain` a text button in the text colour of the card it is on, `inverse` a text button on an
-    inverse surface, and `danger` an action that can't be undone, or the main action on a card about an error.
+    inverse surface, and `danger` an action that can't be undone, or the main action on a card about an error. The
+    `icon` size is a circle for an icon alone, which needs an `aria-label`.
 -->
 <script lang="ts">
     import { Button } from 'bits-ui';
@@ -11,8 +12,8 @@
 
     interface Props extends Omit<HTMLButtonAttributes, 'children'> {
         variant?: 'filled' | 'tonal' | 'text' | 'plain' | 'inverse' | 'danger';
-        /** A larger button for the screen's main action. */
-        size?: 'medium' | 'large';
+        /** `large` for the screen's main action, `icon` for an icon with no text. */
+        size?: 'medium' | 'large' | 'icon';
         children: Snippet;
     }
 
@@ -32,6 +33,7 @@
     const sizes = {
         medium: 'min-h-12 px-6 text-label-large',
         large: 'min-h-14 px-7 text-title-medium',
+        icon: 'size-12 shrink-0',
     };
 </script>
 

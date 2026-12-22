@@ -147,6 +147,26 @@ describe('FileSender', () => {
         expect(server.retry).toBe('upload');
     });
 
+    it('says to delete files when the storage is full, and has room for the file once one is deleted', async () => {
+        const { fake, feed, files, only } = await sender({ maxUserBytes: 10 });
+        const old = fake.create('dev', { kind: 'file', name: 'old.bin', size: 8, mediaType: 'application/octet-stream' });
+        await settle();
+        files.add([file('new.txt')]);
+        await settle();
+        expect(only()).toMatchObject({
+            phase: 'failed',
+            message: 'Your files fill your 1 GB of storage, so this one doesn’t fit. Delete files you don’t need, then try again.',
+            retry: 'upload',
+        });
+
+        await feed.delete(old.id);
+        files.retry(only().id);
+        await settle();
+        expect(files.state.sends).toEqual([]);
+        expect(feed.state.items).toEqual([expect.objectContaining({ name: 'new.txt' })]);
+        expect(fake.storedBytes('dev')).toBe(5);
+    });
+
     it('explains storage that an upload which broke off may still take', async () => {
         const { fake, files, only } = await sender({ maxUserBytes: 6 });
         fake.intercept = (request) => {

@@ -108,6 +108,15 @@ curl -H 'Authorization: Dev dev' --json '{"kind":"file","uploadId":"<the id it a
 curl -H 'Authorization: Dev dev' -OJ http://localhost:5080/api/items/<the item's id>/file
 ```
 
+### Deleting an item
+
+In the web app and the extension, every card in the feed has a **Delete** button (the bin), which asks first and then sends `DELETE /api/items/{id}`.
+
+- **The item leaves the feed** once the API confirms or the event stream announces it, whichever is first. Until then its card says that it is being deleted.
+- **A deletion that fails** leaves the item where it was, with the reason and **Try again** on its card.
+- **A file deleted while a client saves it,** from that client or another one, isn't saved, and the client says so.
+- **Deleting a file makes room at once:** after a full quota refused an upload, delete a file and press **Try again**. `PASSEL_STUB_STORAGE_MB` shows it on the stub API, and `Files__MaxUserBytes` lowers the real API's limit.
+
 An upload that isn't sent is deleted after an hour. If the database's volume is deleted, the API deletes the files left over from it when it next runs, once they are an hour old.
 
 ## Devices

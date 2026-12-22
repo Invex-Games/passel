@@ -11,6 +11,7 @@
     import { fileType } from './file-type.ts';
     import FileIcon from './FileIcon.svelte';
     import { focusRing } from './focus.ts';
+    import { keepListFocus } from './list-focus.svelte.ts';
     import ProgressBar from './ProgressBar.svelte';
 
     interface Props {
@@ -48,27 +49,9 @@
         return `${formatSize(send.uploaded)} of ${formatSize(send.size)}`;
     }
 
-    // A card's buttons come and go: Cancel goes when the file is sent, Try again when it is pressed. When the one
-    // with the keyboard focus goes, the focus moves to its card, or to the card that took its place, not back to the
-    // start of the page.
+    // A card's buttons come and go: Cancel goes when the file is sent, Try again when it is pressed.
     let list = $state<HTMLElement>();
-    let focused: { id: string; index: number } | null = null;
-    $effect.pre(() => {
-        void sends;
-        const cards = [...(list?.children ?? [])];
-        const index = cards.findIndex((card) => card.contains(document.activeElement));
-        focused = index < 0 ? null : { id: (cards[index] as HTMLElement).dataset.send!, index };
-    });
-    $effect(() => {
-        void sends;
-        if (!focused || (document.activeElement && document.activeElement !== document.body)) return;
-        // The list itself goes with its last card.
-        const cards = sends.length > 0 ? ([...(list?.children ?? [])] as HTMLElement[]) : [];
-        const next = cards.find((card) => card.dataset.send === focused!.id) ?? cards[Math.min(focused.index, cards.length - 1)];
-        focused = null;
-        if (next) next.focus();
-        else onfocuslost?.();
-    });
+    keepListFocus({ list: () => list, entries: () => sends, onlost: () => onfocuslost?.() });
 </script>
 
 <p class="sr-only" role="status">{announcement}</p>
@@ -78,7 +61,7 @@
         {#each sends as send (send.id)}
             {@const failed = send.phase === 'failed'}
             <li
-                data-send={send.id}
+                data-card={send.id}
                 tabindex="-1"
                 class="{focusRing} flex flex-col gap-3 rounded-xl p-4 {failed
                     ? 'bg-error-container text-on-error-container'
