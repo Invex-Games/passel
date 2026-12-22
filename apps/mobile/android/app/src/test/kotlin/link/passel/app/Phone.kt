@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.UriPermission
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
@@ -52,6 +53,7 @@ class Phone : ExternalResource() {
         documents = Documents.of(Documents.PHONE).also { folders += it.folder }
         // It remembers the app's folders for as long as the process runs, and each test has new ones
         ReflectionHelpers.getStaticField<MutableMap<*, *>>(FileProvider::class.java, "sCache").clear()
+        ShadowPermissions.forgetReleased()
     }
 
     override fun after() {
@@ -138,11 +140,14 @@ class Phone : ExternalResource() {
 
     /** The user chooses [uri] in the picker for a file to save to, or goes back when it is null. */
     @Suppress("DEPRECATION") // The newer one needs the app's run that opened the picker, which may be over
-    fun choose(uri: Uri?) = shadowOf(activity).callOnActivityResult(
-        savePicker,
-        if (uri == null) Activity.RESULT_CANCELED else Activity.RESULT_OK,
-        uri?.let { Intent().setData(it) },
-    )
+    fun choose(uri: Uri?) {
+        uri?.let(ShadowPermissions::lend)
+        shadowOf(activity).callOnActivityResult(
+            savePicker,
+            if (uri == null) Activity.RESULT_CANCELED else Activity.RESULT_OK,
+            uri?.let { Intent().setData(it) },
+        )
+    }
 
     /** Starts a save to [uri], through the picker, and answers with the handle to write with. */
     fun save(uri: Uri): Int {
@@ -201,7 +206,7 @@ class Phone : ExternalResource() {
             filesIn(folder).associateWith { File(folder, it).readBytes() }
         }
         private val changed = HashMap(documents.changed)
-        private val kept = context.contentResolver.persistedUriPermissions.map { it.uri }
+        private val kept = context.contentResolver.persistedUriPermissions.map { it.uri to modesOf(it) }
 
         fun putBack() {
             for ((folder, was) in files) {
@@ -212,10 +217,14 @@ class Phone : ExternalResource() {
             documents.changed.putAll(changed)
 
             val resolver = context.contentResolver
-            val write = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            resolver.persistedUriPermissions.map { it.uri }.forEach { resolver.releasePersistableUriPermission(it, write) }
-            kept.forEach { resolver.takePersistableUriPermission(it, write) }
+            resolver.persistedUriPermissions.forEach { resolver.releasePersistableUriPermission(it.uri, modesOf(it)) }
+            ShadowPermissions.forgetReleased()
+            kept.forEach { (uri, modes) -> resolver.takePersistableUriPermission(uri, modes) }
         }
+
+        private fun modesOf(permission: UriPermission) =
+            (if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                (if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
     }
 
     // There is no engine to load

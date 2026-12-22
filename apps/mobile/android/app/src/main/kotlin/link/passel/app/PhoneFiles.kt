@@ -60,11 +60,14 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     // The files that are to replace one the user has, until they are whole
     private val replacementsFolder = File(activity.cacheDir, "replacements")
 
-    /** Where each file being saved is, so that one cut short by the app's end is deleted at the next start. */
+    /** A note for each file being saved, so that one that isn't finished is deleted at the next start at the latest. */
     private val unfinishedFolder = File(activity.noBackupFilesDir, "unfinished-saves")
 
-    /** The files an earlier run didn't finish, until they are deleted, each with its note in [unfinishedFolder]. */
-    private val leftovers = ConcurrentHashMap<String, File>()
+    /**
+     * The files that are to be deleted, by their addresses: those an earlier run didn't finish, and those this run
+     * couldn't delete.
+     */
+    private val leftovers = ConcurrentHashMap<String, Unfinished>()
 
     // When the user was last asked where to save. Android can end the app while its picker is open, so on the disk
     private val saveAsked = File(activity.noBackupFilesDir, "save-asked")
@@ -75,17 +78,20 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         quietly { replacementsFolder.deleteRecursively() }
         quietly { openedFolder.deleteRecursively() }
         unfinishedFolder.listFiles().orEmpty().forEach { note ->
-            quietly { leftovers.put(note.readText(), note)?.delete() }
+            quietly {
+                val uri = note.readText()
+                leftovers.put(uri, Unfinished(Uri.parse(uri), note))?.deleteNote()
+            }
+        }
+        // A lasting permission without a note is for a save that ended with the app, but isn't to be deleted. Android
+        // allows an app only so many. Here and now, before a new save can take one
+        quietly {
+            resolver.persistedUriPermissions.map { it.uri }.filterNot { leftovers.containsKey(it.toString()) }.forEach(::release)
         }
         // Deleting a document can take a cloud drive's app seconds. Until it is done, claim waits for it
+        val left = leftovers.keys.toList()
         threads.execute {
-            leftovers.keys.forEach { left ->
-                leftovers.computeIfPresent(left) { uri, note ->
-                    quietly { deleteDocument(Uri.parse(uri)) }
-                    quietly { note.delete() }
-                    null
-                }
-            }
+            left.forEach { uri -> leftovers.computeIfPresent(uri) { _, unfinished -> unfinished.takeUnless { it.delete() } } }
         }
 
         channel.setMethodCallHandler(this)
@@ -319,9 +325,12 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         return Copy(folderOf(id), name)
     }
 
-    /** The user has chosen [uri] to save to: if an earlier run left it unfinished, it is no longer to be deleted. */
+    /**
+     * The user has chosen [uri] to save to: if an earlier save left it unfinished, it is no longer to be deleted. The
+     * permission stays, for the new save, which gives it up.
+     */
     private fun claim(uri: Uri) {
-        leftovers.remove(uri.toString())?.delete()
+        leftovers.remove(uri.toString())?.deleteNote()
     }
 
     /** Where a file's bytes go. Nothing is opened, so nothing overwritten, before the first of them. */
@@ -360,21 +369,111 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         }
     }
 
-    /** The note that the document [uri] isn't whole, so that the next start deletes it if this run never finishes. */
-    private inner class Unfinished(private val uri: Uri) {
-        private val record = File(unfinishedFolder, UUID.randomUUID().toString())
+    /**
+     * The document [uri], which isn't whole, and the [note] of it on the disk, so that the next start deletes it if this
+     * run can't.
+     *
+     * The note holds the address. Once the app has tried to delete the document, the note's name tells how often, and
+     * what the document was at the first try. That is in the name because a file gets a new one at once or not at all,
+     * even on a full disk: a note cut short could pass for one of a document that was never tried.
+     */
+    private inner class Unfinished(
+        private val uri: Uri,
+        private var note: File = File(unfinishedFolder, UUID.randomUUID().toString()),
+    ) {
+        fun remember() = quietly { write() }
 
-        fun remember() = quietly {
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        private fun write() {
+            resolver.takePersistableUriPermission(uri, LASTING)
             unfinishedFolder.mkdirs()
-            record.writeText(uri.toString())
+            note.writeText(uri.toString())
         }
 
+        fun deleteNote() {
+            quietly { note.delete() }
+        }
+
+        /** The document is no longer the app's concern. Before Android 11, a permission once released can't be taken again. */
         fun forget() {
-            quietly { record.delete() }
-            quietly { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            deleteNote()
+            release(uri)
+        }
+
+        /** Deletes the document now, or at a later start when that fails. */
+        fun drop() {
+            if (!delete()) leftovers[uri.toString()] = this
+        }
+
+        /**
+         * Tries to delete the document, and answers whether that is over. If not, the note and the permission stay for
+         * the next start to try again.
+         *
+         * By then the document may be the user's, who may have replaced or finished it. So only the first try, which is
+         * the end of the save or the start after it, takes the document as it is. A later one deletes it only while its
+         * size and the time of its last change are still the same, and leaves it alone when they aren't told: a part of
+         * a file that stays is better than a whole one that goes.
+         */
+        fun delete(): Boolean {
+            var isOver = true
+            try {
+                val (tries, before) = triesBefore()
+                // Asked first: a deletion can take a cloud drive so long to fail that the user has saved there again
+                val left = before ?: try { stateOf(uri) } catch (_: Exception) { null }
+                isOver = left == null || !keep(tries + 1, left) || tries + 1 >= MOST_TRIES
+                val isChanged = before != null && stateOf(uri) != before
+                if (isChanged || DocumentsContract.deleteDocument(resolver, uri)) isOver = true
+            } catch (_: SecurityException) {
+                // The permission is gone, and doesn't come back
+                isOver = true
+            } catch (_: Exception) {
+                // Whoever has the document can't be reached, or can't delete it now
+            }
+            if (isOver) forget()
+            return isOver
+        }
+
+        private fun triesBefore(): Pair<Int, State?> {
+            val name = note.name.split(',')
+            return if (name.size < 4) 0 to null else name[1].toInt() to State(name[2].toLong(), name[3].toLong())
+        }
+
+        /** Keeps the note for the next start. False when that can't be done. */
+        private fun keep(tries: Int, left: State): Boolean = try {
+            val old = note
+            note = File(unfinishedFolder, "${old.name.substringBefore(',')},$tries,${left.size},${left.changed}")
+            // There is none any more when the document couldn't be closed
+            if (!old.renameTo(note)) {
+                old.delete()
+                write()
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
+
+    /** What the app that has a document says it is. The same twice means that nothing has changed it in between. */
+    private data class State(val size: Long, val changed: Long)
+
+    /**
+     * What the document [uri] is, or null when there is none, or its size or the time of its last change isn't told.
+     * Throws when the app that has it can't be asked: [resolver] itself would answer that as it does for no document.
+     */
+    private fun stateOf(uri: Uri): State? {
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        (resolver.acquireUnstableContentProviderClient(uri) ?: throw IOException()).use { provider ->
+            provider.query(uri, columns, null, null, null).use { answer ->
+                if (answer == null || !answer.moveToFirst()) return null
+                val (size, changed) = columns.map { column ->
+                    answer.getColumnIndex(column).takeIf { it >= 0 && !answer.isNull(it) }?.let(answer::getLong)
+                }
+                // Some say 0 for a time they don't know
+                return if (size == null || changed == null || changed <= 0) null else State(size, changed)
+            }
+        }
+    }
+
+    private fun release(uri: Uri) = quietly { resolver.releasePersistableUriPermission(uri, LASTING) }
 
     private fun overwrite(uri: Uri): OutputStream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
 
@@ -385,14 +484,11 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         override fun open(): OutputStream = overwrite(uri)
 
         // Not once it is closed: if the app ended in between, the next start would delete a whole file
-        override fun written() = unfinished.forget()
+        override fun written() = unfinished.deleteNote()
 
-        override fun kept() {}
+        override fun kept() = unfinished.forget()
 
-        override fun dropped() {
-            quietly { deleteDocument(uri) }
-            unfinished.forget()
-        }
+        override fun dropped() = unfinished.drop()
     }
 
     /**
@@ -420,17 +516,17 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
                     unfinished.remember()
                     whole.copyTo(document, 256 * 1024)
                     // Before the document is closed, as in NewDocument
-                    unfinished.forget()
+                    unfinished.deleteNote()
                 }
             }
+            unfinished.forget()
             quietly { part.delete() }
         }
 
         override fun dropped() {
             quietly { part.delete() }
-            // It holds neither the old file nor the whole new one
-            if (isOverwriting) quietly { deleteDocument(uri) }
-            unfinished.forget()
+            // Once overwritten, it holds neither the old file nor the whole new one
+            if (isOverwriting) unfinished.drop() else unfinished.forget()
         }
     }
 
@@ -519,6 +615,14 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         // Any other plugin's request codes are its own: these only need to differ from them
         const val PICK = 0x5041
         const val SAVE = 0x5053
+
+        // To read as well: a permission to write isn't one to ask what the document is
+        const val LASTING = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+        // Enough for days without a connection, since each start of the app is one try. Not without end, because some
+        // documents can never be deleted, and Android keeps only so many permissions for an app: 128 before Android 11,
+        // and 512 since
+        const val MOST_TRIES = 50
 
         const val UNKNOWN_TYPE = "application/octet-stream"
         const val ANDROID_APP = "application/vnd.android.package-archive"

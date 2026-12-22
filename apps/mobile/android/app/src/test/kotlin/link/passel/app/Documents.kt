@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowContentResolver
 
 /**
  * Another app's documents, as Android's pickers and the share sheet lend them: the phone's own storage, or a cloud
@@ -36,8 +37,14 @@ class Documents : ContentProvider() {
     /** How each document was opened: its name and the mode. */
     val opened = CopyOnWriteArrayList<Pair<String, String>>()
 
-    /** Runs before a document is deleted, on the app's thread. */
+    /** Runs before a document is deleted, on the app's thread. To refuse the deletion, it throws. */
     var deleting: (Uri) -> Unit = {}
+
+    /** Runs before the provider says what a document is, on the app's thread. When it can't, it throws. */
+    var describing: (Uri) -> Unit = {}
+
+    /** Whether the provider says how large a document is. */
+    var tellsSize = true
 
     /** The new, empty document that Android's picker makes where the user chooses to save. */
     fun made(name: String): Uri = add(name, "", System.currentTimeMillis())
@@ -52,6 +59,14 @@ class Documents : ContentProvider() {
         return DocumentsContract.buildDocumentUri(authority, name).also { lent += it }
     }
 
+    /** The app that has the documents can't be reached at all, as while Android updates it. */
+    fun goAway() = ShadowContentResolver.registerProviderInternal(authority, null)
+
+    fun comeBack() = ShadowContentResolver.registerProviderInternal(authority, this)
+
+    /** The user deletes the document. */
+    fun removed(uri: Uri) = Files.delete(file(uri).toPath())
+
     /** Waits until the document is deleted. It isn't read meanwhile: Windows doesn't delete a file that is open. */
     fun waitUntilGone(uri: Uri) = waitFor("the document to go") { !file(uri).exists() }
 
@@ -60,8 +75,11 @@ class Documents : ContentProvider() {
 
     private fun file(uri: Uri) = File(folder, DocumentsContract.getDocumentId(uri))
 
-    private fun checkLent(uri: Uri) {
-        val isKept = context!!.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+    // A lasting permission to write is none to read, nor to ask what the document is
+    private fun checkLent(uri: Uri, toWrite: Boolean) {
+        val isKept = context!!.contentResolver.persistedUriPermissions.any {
+            it.uri == uri && if (toWrite) it.isWritePermission else it.isReadPermission
+        }
         if (uri !in lent && !isKept) throw SecurityException("Passel has no permission for the document")
     }
 
@@ -74,16 +92,18 @@ class Documents : ContentProvider() {
 
     override fun query(
         uri: Uri, projection: Array<String>?, selection: String?, selectionArgs: Array<String>?, sortOrder: String?,
-    ): Cursor {
-        checkLent(uri)
+    ): Cursor? {
+        checkLent(uri, toWrite = false)
+        describing(uri)
         val file = file(uri)
+        // As Android's DocumentsProvider answers for a document that isn't there
+        if (!file.exists()) return null
         val answer = MatrixCursor(projection!!)
-        if (!file.exists()) return answer
         answer.addRow(projection.map {
             when (it) {
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED -> changed[file.name]
                 OpenableColumns.DISPLAY_NAME -> file.name
-                OpenableColumns.SIZE -> file.length()
+                OpenableColumns.SIZE -> file.length().takeIf { tellsSize }
                 else -> null
             }
         })
@@ -94,7 +114,7 @@ class Documents : ContentProvider() {
         android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file(uri).extension)
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        checkLent(uri)
+        checkLent(uri, toWrite = mode != "r")
         val file = file(uri)
         opened += file.name to mode
         if (!file.exists()) throw FileNotFoundException()
@@ -107,7 +127,7 @@ class Documents : ContentProvider() {
         check(method == "android:deleteDocument") { "Unexpected call: $method" }
         @Suppress("DEPRECATION")
         val uri = extras!!.getParcelable<Uri>("uri")!!
-        checkLent(uri)
+        checkLent(uri, toWrite = true)
         deleting(uri)
         Files.delete(file(uri).toPath())
         return Bundle()
