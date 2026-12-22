@@ -301,6 +301,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     /** Where a file's bytes go. Nothing is opened, so nothing overwritten, before the first of them. */
     private abstract inner class Writer {
         private var out: OutputStream? = null
+        private var isWhole = false
 
         protected abstract fun open(): OutputStream
 
@@ -316,11 +317,13 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         fun finish() {
             (out ?: open().also { out = it }).close()
             kept()
+            isWhole = true
         }
 
-        /** The file won't be whole, so none of it stays. */
+        /** The file won't be whole, so none of it stays. One finished while this waited for its turn does. */
         @Synchronized
         fun discard() {
+            if (isWhole) return
             quietly { out?.close() }
             dropped(started = out != null)
         }
@@ -349,8 +352,11 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         }
 
         override fun open(): OutputStream {
+            val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+            // Not before the file is open, which empties it: if the app ended in between, the next start would delete a
+            // file of the user's that nothing had touched
             if (replaces) remember()
-            return resolver.openOutputStream(uri, "wt") ?: throw IOException()
+            return stream
         }
 
         override fun kept() = forget()
