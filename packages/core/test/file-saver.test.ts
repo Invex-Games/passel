@@ -72,10 +72,6 @@ describe('FileSaver', () => {
         await files.save(item);
         expect(files.state.get(item.id)).toMatchObject({ phase: 'saved', message: null });
         expect(saved).toHaveLength(1);
-
-        fake.remove('dev', item.id);
-        await files.save(item);
-        expect(files.state.get(item.id)).toEqual({ phase: 'deleted', received: 0, message: '“a.txt” was deleted before it was saved.' });
     });
 
     describe('when the file is deleted', () => {
@@ -142,6 +138,95 @@ describe('FileSaver', () => {
             await save;
             expect(saved).toHaveLength(1);
 
+            fake.remove('dev', item.id);
+            await settle();
+            expect(files.state.size).toBe(0);
+            feed.stop();
+        });
+    });
+
+    describe('when the API has no such file', () => {
+        const lost = { phase: 'failed', received: 0, message: 'Couldn’t save it. Passel no longer has this file.' };
+        const deleted = { phase: 'deleted', received: 0, message: '“a.txt” was deleted before it was saved.' };
+
+        /** A file on screen whose save ended with a 404: the server lost its bytes, or its deletion isn’t announced yet. */
+        async function missing() {
+            const all = saver();
+            const item = all.fake.storeFile('dev', 'a.txt', 'soup');
+            all.feed.start();
+            await settle();
+            all.fake.intercept = (request) => (isDownload(request) ? Response.json({ status: 404 }, { status: 404 }) : undefined);
+            await all.files.save(item);
+            return { ...all, item };
+        }
+
+        it('says that Passel no longer has it while its item is in the feed', async () => {
+            const { fake, feed, files, saved, item } = await missing();
+            expect(files.state.get(item.id)).toEqual(lost);
+            // News of another item changes nothing.
+            const other = fake.storeFile('dev', 'b.txt', 'bread');
+            fake.remove('dev', other.id);
+            await settle();
+            expect(feed.state.items.map(({ id }) => id)).toEqual([item.id]);
+            expect(files.state.get(item.id)).toEqual(lost);
+            expect(files.busy).toBe(false);
+            expect(saved).toEqual([]);
+            feed.stop();
+        });
+
+        it('says that it was deleted once the feed does, until that is dismissed', async () => {
+            const { fake, feed, files, item } = await missing();
+            fake.remove('dev', item.id);
+            await settle();
+            expect(files.state.get(item.id)).toEqual(deleted);
+            // The next news from the feed doesn't take the message away.
+            fake.storeFile('dev', 'b.txt', 'bread');
+            await settle();
+            expect(files.state.get(item.id)).toEqual(deleted);
+            files.dismiss(item.id);
+            expect(files.state.size).toBe(0);
+            feed.stop();
+        });
+
+        it('says that it was deleted when the feed said so before it was saved', async () => {
+            const { fake, feed, files, saved } = saver();
+            const item = fake.storeFile('dev', 'a.txt', 'soup');
+            feed.start();
+            await settle();
+            fake.remove('dev', item.id);
+            await settle();
+            await files.save(item);
+            expect(files.state.get(item.id)).toEqual(deleted);
+            expect(saved).toEqual([]);
+            feed.stop();
+        });
+
+        it.each([
+            ['failed for another reason', { phase: 'failed', message: expect.stringContaining('Check your connection') }, () => { throw new TypeError('Failed to fetch'); }],
+            ['worked', { phase: 'saved' }, null],
+        ])('goes by the last try: one that %s is forgotten when the file is deleted', async (_, last, intercept) => {
+            const { fake, feed, files, item } = await missing();
+            fake.intercept = intercept && ((request) => (isDownload(request) ? intercept() : undefined));
+            await files.save(item);
+            expect(files.state.get(item.id)).toMatchObject(last);
+            fake.remove('dev', item.id);
+            await settle();
+            expect(feed.state.deleted.has(item.id)).toBe(true);
+            expect(files.state.size).toBe(0);
+            feed.stop();
+        });
+
+        it('has nothing more to say once it is dismissed or cancelled', async () => {
+            const { fake, feed, files, item } = await missing();
+            files.dismiss(item.id);
+            expect(files.state.size).toBe(0);
+
+            await files.save(item);
+            expect(files.state.get(item.id)).toEqual(lost);
+            hold(fake, isDownload);
+            void files.save(item);
+            await settle();
+            files.cancel(item.id);
             fake.remove('dev', item.id);
             await settle();
             expect(files.state.size).toBe(0);
