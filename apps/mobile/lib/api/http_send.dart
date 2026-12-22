@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show IOException;
 
 import 'package:http/http.dart' as http;
 
@@ -31,6 +32,9 @@ Future<http.Response> sendRequest(
     throw ApiException.network(
       timedOut ? 'Passel did not answer in time' : e.message,
     );
+  } on IOException {
+    // package:http lets a failed TLS handshake through as it is
+    throw const ApiException.network('Passel could not be reached');
   } finally {
     deadline.cancel();
   }

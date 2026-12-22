@@ -116,8 +116,9 @@ class MainActivity : FlutterActivity() {
 
     /**
      * What an ACTION_SEND or ACTION_SEND_MULTIPLE carries, or null for any other intent, one from recents, or one with
-     * nothing in it. Files win over the text some apps send along with them, such as a caption. Text alone comes with
-     * its subject, such as the title of a page Chrome shares; Dart decides what that is worth (lib/api/outgoing.dart).
+     * nothing in it. Files win over the text some apps send along with them, such as a caption, but a share of plain
+     * text wins over the picture some apps send along with that, such as a preview of a link. Text comes with its
+     * subject, such as the title of a page Chrome shares; Dart decides what that is worth (lib/api/outgoing.dart).
      */
     private fun shared(intent: Intent?): Share? {
         if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
@@ -131,14 +132,23 @@ class MainActivity : FlutterActivity() {
                         .orEmpty().filterNotNull()
                 else -> return null
             }
-            if (files.isNotEmpty()) return Share(files, null, null)
 
             // Not always a String: some apps share styled text
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+            val isText = text != null && intent.type?.startsWith("text/plain") == true && files.none(::isMoreThanPicture)
+            if (files.isNotEmpty() && !isText) return Share(files, null, null)
+
             text?.let { Share(emptyList(), it, intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()) }
         } catch (_: RuntimeException) {
             // Any app can send an intent, with extras that can't be read
             null
         }
+    }
+
+    /** Whether [uri] is a file of another type than a picture. One Passel isn't told the type of, it mostly can't read. */
+    private fun isMoreThanPicture(uri: Uri): Boolean = try {
+        contentResolver.getType(uri)?.startsWith("image/") == false
+    } catch (_: RuntimeException) {
+        false
     }
 }

@@ -142,6 +142,7 @@ final class FakePhoneFiles implements PhoneFiles {
   @override
   Future<ViewResult> view(String id, String name, String mediaType) async {
     views.add((id, name, mediaType));
+    if (name.endsWith('.apk')) return ViewResult.androidApp;
     if (copies[id]?.isFinished != true) return ViewResult.missing;
     return hasViewer ? ViewResult.opened : ViewResult.noApp;
   }

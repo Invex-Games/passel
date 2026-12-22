@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:passel/share/share_intents.dart';
@@ -112,6 +114,40 @@ void main() {
     expect(share.isFiles, isTrue);
     expect(share.files, isEmpty);
     expect(share.unreadable, 2);
+  });
+
+  test('a share slow to be described never replaces a newer one', () async {
+    final slow = Completer<Object?>();
+    final answers = <Future<Object?>>[
+      slow.future,
+      Future.value({'text': 'Newer'}),
+      Future.value({'text': 'Newest'}),
+    ];
+    messenger.setMockMethodCallHandler(
+      shareChannel,
+      (_) => answers.removeAt(0),
+    );
+    final shares = <Share>[];
+    platformShares().listen(shares.add);
+    await platformSays('shared');
+    await pumpEventQueue();
+
+    slow.complete(
+      sharedFiles([
+        {
+          'uri': 'content://com.example/1',
+          'name': 'old.jpg',
+          'size': 12,
+          'type': 'image/jpeg',
+          'extension': 'jpg',
+        },
+      ]),
+    );
+    await pumpEventQueue();
+    await platformSays('shared');
+    await pumpEventQueue();
+
+    expect(shares, const [Share('Newer'), Share('Newest')]);
   });
 
   test('shares nothing where the platform has no channel', () async {

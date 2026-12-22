@@ -254,10 +254,13 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     /** Opens the copy of the item [id] in another app, which may only read it. Answers with how that went. */
     private fun view(id: String, name: String, mediaType: String, result: MethodChannel.Result) {
         try {
+            val type = typeOf(name) ?: mediaType
+            // Android's installer refuses an app that may not install others, and closes without a word
+            if (type == ANDROID_APP) return result.success("android-app")
+
             val copy = File(folderOf(id), name)
             if (!copy.isFile) return result.success("missing")
 
-            val type = typeOf(name) ?: mediaType
             val view = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(FileProvider.getUriForFile(activity, authorityOfOpened, copy), type)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -417,6 +420,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         const val SAVE = 0x5053
 
         const val UNKNOWN_TYPE = "application/octet-stream"
+        const val ANDROID_APP = "application/vnd.android.package-archive"
         val WALLET_PASSES =
             ComponentName("com.google.android.gms", "com.google.android.gms.pay.deeplink.AliasSavePkPassActivity")
     }

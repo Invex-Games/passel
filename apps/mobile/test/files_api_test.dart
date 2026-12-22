@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -229,6 +230,20 @@ void main() {
       await subscription.cancel();
       await pumpEventQueue();
       expect(aborted, isTrue);
+    });
+
+    test('a failed TLS handshake is an ApiException too', () async {
+      final api = downloading((_) async => throw const HandshakeException());
+
+      await expectLater(
+        api.download('f1'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', isNull)),
+      );
+      // As on every other request, a refresh of the sign-in before an upload included
+      await expectLater(
+        api.send(const OutgoingFile(uploadId: 'u1', name: 'a')),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', isNull)),
+      );
     });
 
     test('a file that is gone is a 404', () async {

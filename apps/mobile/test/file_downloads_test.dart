@@ -259,6 +259,14 @@ void main() {
       expect(failure(menu), startsWith('No app on this phone opens'));
     });
 
+    test('an Android app is not even fetched, and says why', () async {
+      final app = file('f1', name: 'game.apk');
+      await downloads().open(app);
+
+      expect(failure(app), startsWith("Passel can't install apps. Save it"));
+      expect(api.downloads, isEmpty);
+    });
+
     test('does not open once the user has left the app', () async {
       final opened = downloads().open(menu);
       await pumpEventQueue();

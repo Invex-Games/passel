@@ -320,6 +320,10 @@ final class HttpPasselApi implements PasselApi {
         throw ApiException.network(
           timedOut ? 'Passel did not answer in time' : e.message,
         );
+      } on IOException {
+        // package:http lets a failed TLS handshake through as it is
+        cancel();
+        throw const ApiException.network('Passel could not be reached');
       }
 
       if (response.statusCode != 200) {

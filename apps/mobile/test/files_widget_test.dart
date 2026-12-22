@@ -23,6 +23,7 @@ void main() {
   late FakePasselApi api;
   late FakePhoneFiles phone;
   late StreamController<Share> shares;
+  late DateTime now;
 
   // Lets what was just answered reach the screen, and the animations it starts run to their end.
   // pumpAndSettle would wait forever on the progress indicators.
@@ -40,6 +41,7 @@ void main() {
     api = FakePasselApi();
     phone = FakePhoneFiles();
     shares = StreamController<Share>();
+    now = DateTime.utc(2026, 12, 22, 12);
     addTearDown(shares.close);
     await tester.pumpWidget(
       ProviderScope(
@@ -48,6 +50,7 @@ void main() {
           phoneFilesProvider.overrideWithValue(phone),
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
+          wallClockProvider.overrideWithValue(() => now),
         ],
         child: const PasselApp(useDynamicColor: false),
       ),
@@ -384,12 +387,49 @@ void main() {
       api.uploads.single.fail(tooManyRequests(20));
       await settle(tester);
 
-      expect(find.text('2 files not sent'), findsOneWidget);
+      expect(find.text('2 files need another try'), findsOneWidget);
       await tester.tap(find.text('Try all again'));
       await settle(tester);
 
       expect(api.uploads, hasLength(2));
       expect(find.text('1 more file waits'), findsOneWidget);
+
+      await unmount(tester);
+    });
+
+    testWidgets('only the user can decide about is not tried with all', (
+      tester,
+    ) async {
+      // Room for every card at once
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await sendFiles(tester, [localFile('a.pdf'), localFile('b.pdf')]);
+      await uploaded(tester, 'u1');
+      api.sendRequests.last.fail(const ApiException.network('gone'));
+      await settle(tester);
+      await tester.tap(find.text('Start again'));
+      await settle(tester);
+      await uploaded(tester, 'u2');
+      api.sendRequests.last.fail(const ApiException.network('gone'));
+      await settle(tester);
+
+      // The API may have deleted the uploads by now, so its refusal no longer says that they arrived
+      now = now.add(const Duration(hours: 2));
+      await tester.tap(find.text('Try all again'));
+      await settle(tester);
+      for (var i = 0; i < 2; i++) {
+        api.sendRequests.last.fail(
+          ApiException.fromResponse(
+            400,
+            '{"title":"Invalid","errors":{"uploadId":["No such upload."]}}',
+          ),
+        );
+        await settle(tester);
+      }
+
+      expect(find.textContaining("can't tell whether"), findsNWidgets(2));
+      expect(find.text('Try all again'), findsNothing);
 
       await unmount(tester);
     });

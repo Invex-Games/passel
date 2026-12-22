@@ -64,12 +64,27 @@ final class SendFailed extends SendStatus {
 
 /// One file on its way.
 final class FileSend {
-  const FileSend({required this.id, required this.file, required this.status});
+  const FileSend({
+    required this.id,
+    required this.file,
+    required this.status,
+    this.isForTheUserToCheck = false,
+  });
 
   /// Tells it apart from any other, the same file sent again included.
   final int id;
   final LocalFile file;
   final SendStatus status;
+
+  /// It may be in the feed already, and trying again would send a second copy if it is: it is left
+  /// out when every failed file is tried again.
+  final bool isForTheUserToCheck;
+
+  /// Whether [FileSends.retryAll] tries it again.
+  bool get goesWithAll => switch (status) {
+    SendFailed(:final retry) => retry != SendRetry.none && !isForTheUserToCheck,
+    _ => false,
+  };
 }
 
 /// The files on their way, in the order they go, and how many have arrived since there last were
@@ -193,6 +208,8 @@ final class FileSends extends Notifier<FileSendsState> {
         ..remove(job)
         ..add(job);
       job.status = const SendWaiting();
+      // Uploading it again is the user's decision, so what an earlier send may have done is behind it
+      if (job.upload == null) job.inDoubt = false;
     }
     _publish();
     unawaited(_run());
@@ -211,7 +228,12 @@ final class FileSends extends Notifier<FileSendsState> {
   void _publish() => state = FileSendsState(
     files: [
       for (final job in _jobs)
-        FileSend(id: job.id, file: job.file, status: job.status),
+        FileSend(
+          id: job.id,
+          file: job.file,
+          status: job.status,
+          isForTheUserToCheck: job.mayHaveArrived,
+        ),
     ],
     sent: _sent,
   );
@@ -242,7 +264,10 @@ final class FileSends extends Notifier<FileSendsState> {
       if (others != null) {
         for (final job in _jobs) {
           if (job.status is SendWaiting) {
-            job.status = SendFailed(others, job.retryNow);
+            job.status = SendFailed(
+              job.inDoubt ? _mayHaveArrived() : others,
+              job.retryNow,
+            );
           }
         }
         _publish();
@@ -312,9 +337,29 @@ final class FileSends extends Notifier<FileSendsState> {
         }
 
         return _sendFailed(job, e);
+      } on Object {
+        // Nothing should get here, but one file must never hold up the others. A send of it may have
+        // gone out
+        if (!wanted()) return null;
+        if (job.upload != null) job.inDoubt = true;
+        _show(
+          job,
+          SendFailed(
+            job.inDoubt
+                ? _mayHaveArrived()
+                : 'Not sent: something went wrong. Start again.',
+            job.retryNow,
+          ),
+        );
+        return null;
       }
     }
   }
+
+  /// What is said of a file whose send may have arrived, while sending it again is safe.
+  static String _mayHaveArrived([Duration? wait]) =>
+      'This file may have arrived already. Try again'
+      "${wait == null ? '' : ' in ${describeWait(wait)}'}: it won't be sent twice.";
 
   /// How long ago the API finished receiving the job's upload, by whichever clock says it is
   /// longer: one stops while the phone sleeps, and the other can be changed.
@@ -328,10 +373,7 @@ final class FileSends extends Notifier<FileSendsState> {
   /// why. Throws the API's refusals.
   Future<Upload?> _upload(_Job job, bool Function() wanted) async {
     final abort = job.abortable();
-    // The user decided to start again, so what an earlier send may have done is behind it
-    job
-      ..inDoubt = false
-      ..wasHidden = !_isShown;
+    job.wasHidden = !_isShown;
     _show(job, SendUploading(0, job.file.size));
 
     try {
@@ -470,7 +512,20 @@ final class FileSends extends Notifier<FileSendsState> {
         'Not sent: Passel could not be reached. Try again.',
       _ => 'Not sent: ${e.message}',
     };
-    _show(job, SendFailed(message, SendRetry.sendAgain));
+    // Only this try certainly didn't arrive: an earlier one still may have, unless the API would
+    // have refused that one for its name too
+    final isUnsettled = job.inDoubt && e.status != 400;
+    _show(
+      job,
+      SendFailed(
+        isUnsettled
+            ? _mayHaveArrived(
+                e.isRateLimited ? e.retryAfter ?? minRetryAfter : null,
+              )
+            : message,
+        SendRetry.sendAgain,
+      ),
+    );
 
     // A 400 is about this one's name
     return e.status == 400 ? null : message;

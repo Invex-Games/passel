@@ -342,6 +342,27 @@ void main() {
     });
   });
 
+  test('an error nobody foresaw fails the file, and the next one goes', () {
+    run(() {
+      add([localFile('a'), localFile('b')]);
+      uploadFails(const FormatException('surprise'));
+
+      expect(failed().message, contains('something went wrong'));
+      expect(failed().retry, SendRetry.startAgain);
+      expect(status(1), isA<SendUploading>());
+
+      uploaded();
+      api.sendRequests.last.fail(const FormatException('surprise'));
+      flush();
+      expect(failed(1).message, contains('may have arrived'));
+      expect(failed(1).retry, SendRetry.sendAgain);
+      expect(state().isBusy, isFalse);
+
+      add([localFile('c')]);
+      expect(status(2), isA<SendUploading>());
+    });
+  });
+
   group('the files behind a failed one', () {
     test('go on when only that one is at fault', () {
       run(() {
@@ -428,6 +449,52 @@ void main() {
       }
     });
 
+    test('and never answered still may have arrived when a retry fails', () {
+      for (final (error, wait) in [
+        (const ApiException.network('gone').asUnsent(), ''),
+        (tooManyRequests(9), ' in 9 seconds'),
+        (tooManyRequests(9).asUnsent(), ' in 9 seconds'),
+      ]) {
+        run(() {
+          add([localFile('a')]);
+          uploaded();
+          sendFails(lost);
+          sends().retry(state().files.single.id);
+          flush();
+          sendFails(error);
+
+          expect(
+            failed().message,
+            'This file may have arrived already. Try again$wait: '
+            "it won't be sent twice.",
+          );
+          expect(failed().retry, SendRetry.sendAgain);
+        });
+      }
+    });
+
+    test('and never answered says so too when one before it fails', () {
+      run(() {
+        add([localFile('a'), localFile('b')]);
+        uploaded();
+        sendFails(lost);
+
+        // The one in doubt waits behind the other, which fails for both
+        sends().retry(state().files.last.id);
+        flush();
+        sends().retry(state().files.first.id);
+        flush();
+        uploadFails(lost);
+
+        final doubtful = state().files.firstWhere((f) => f.file.name == 'a');
+        expect(
+          (doubtful.status as SendFailed).message,
+          contains('may have arrived'),
+        );
+        expect(doubtful.goesWithAll, isTrue);
+      });
+    });
+
     test('and did arrive is done when the API says the upload is used', () {
       run(() {
         add([localFile('a')]);
@@ -476,6 +543,7 @@ void main() {
         final status = doubtful.status as SendFailed;
         expect(status.message, contains('Look for it in the feed'));
         expect(status.retry, SendRetry.startAgain);
+        expect(doubtful.goesWithAll, isFalse);
         expect(api.uploads, hasLength(1));
 
         // Trying all again leaves it out

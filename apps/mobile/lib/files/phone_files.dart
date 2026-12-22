@@ -95,6 +95,9 @@ enum ViewResult {
 
   /// No app on the phone opens such a file.
   noApp,
+
+  /// It is an Android app, which Passel may not install. Answered whether there is a copy or not.
+  androidApp,
 }
 
 /// Where a received file's bytes go. Ends with [finish] or [discard].
@@ -174,6 +177,7 @@ final class PlatformPhoneFiles implements PhoneFiles {
       })) {
         'opened' => ViewResult.opened,
         'missing' => ViewResult.missing,
+        'android-app' => ViewResult.androidApp,
         _ => ViewResult.noApp,
       };
 

@@ -183,6 +183,7 @@ void main() {
       ('opened', ViewResult.opened),
       ('missing', ViewResult.missing),
       ('no-app', ViewResult.noApp),
+      ('android-app', ViewResult.androidApp),
     ]) {
       platform((_) => answer);
       expect(await files.view('f1', 'a.pdf', 'application/pdf'), result);

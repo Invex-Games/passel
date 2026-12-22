@@ -24,6 +24,7 @@ class _FileSendsListState extends ConsumerState<FileSendsList> {
     final sends = ref.watch(fileSendsProvider);
 
     final failed = sends.files.where((f) => f.status is SendFailed).toList();
+    final again = failed.where((f) => f.goesWithAll).length;
     final waiting = sends.files.where((f) => f.status is SendWaiting).length;
 
     final cards = <(Object, Widget)>[
@@ -31,8 +32,7 @@ class _FileSendsListState extends ConsumerState<FileSendsList> {
         if (send.status is SendUploading || send.status is SendFinishing)
           (send.id, _GoingCard(send)),
       if (waiting > 0) ('waiting', _WaitingCard(waiting)),
-      if (failed.where(_canRetry).length > 1)
-        ('failed', _RetryAll(failed.length)),
+      if (again > 1) ('failed', _RetryAll(again)),
       for (final send in failed) ('failed-${send.id}', _FailedCard(send)),
     ];
 
@@ -55,10 +55,6 @@ class _FileSendsListState extends ConsumerState<FileSendsList> {
       ),
     );
   }
-
-  static bool _canRetry(FileSend send) =>
-      send.status is SendFailed &&
-      (send.status as SendFailed).retry != SendRetry.none;
 }
 
 /// The file going now.
@@ -167,7 +163,7 @@ class _WaitingCard extends ConsumerWidget {
   }
 }
 
-/// Tries every failed file again at once.
+/// Tries every failed file again at once, but for those only the user can decide about.
 class _RetryAll extends ConsumerWidget {
   const _RetryAll(this.count);
 
@@ -182,7 +178,7 @@ class _RetryAll extends ConsumerWidget {
       runSpacing: 8,
       children: [
         Text(
-          '$count files not sent',
+          '$count files need another try',
           style: Theme.of(context).textTheme.titleMedium,
         ),
         FilledButton(

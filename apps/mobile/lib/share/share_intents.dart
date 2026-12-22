@@ -52,8 +52,18 @@ final class Share {
 /// feed to be on screen.
 Stream<Share> platformShares({MethodChannel channel = shareChannel}) {
   final controller = StreamController<Share>();
+  var asked = 0;
+  var newest = 0;
 
   Future<void> take() async {
+    final turn = ++asked;
+    // An app may be slow to describe the files it shared: a newer share that came first stays
+    void add(Share share) {
+      if (turn < newest) return;
+      newest = turn;
+      controller.add(share);
+    }
+
     try {
       final share = await channel.invokeMapMethod<String, Object?>('takeShare');
 
@@ -62,10 +72,10 @@ Stream<Share> platformShares({MethodChannel channel = shareChannel}) {
           final shared = Share.files([
             for (final file in files) ?LocalFile.tryParse(file),
           ], unreadable: more);
-          if (shared.isFiles) controller.add(shared);
+          if (shared.isFiles) add(shared);
 
         case {'text': final String text} when text.isNotEmpty:
-          controller.add(Share(text, subject: share['subject'] as String?));
+          add(Share(text, subject: share['subject'] as String?));
       }
     } on MissingPluginException {
       // Not on Android, or in a test with no handler: nothing is ever shared

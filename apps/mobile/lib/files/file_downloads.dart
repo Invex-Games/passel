@@ -118,15 +118,15 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
       viewed = await _phone.view(item.id, name, item.mediaType);
     }
 
-    if (viewed == ViewResult.noApp && current()) {
-      _show(
-        item.id,
-        const DownloadFailed(
-          DownloadPurpose.open,
-          'No app on this phone opens this kind of file. You can still save '
-          'it.',
-        ),
-      );
+    final why = switch (viewed) {
+      ViewResult.noApp =>
+        'No app on this phone opens this kind of file. You can still save it.',
+      ViewResult.androidApp =>
+        "Passel can't install apps. Save it, and open it from the Files app.",
+      ViewResult.opened || ViewResult.missing => null,
+    };
+    if (why != null && current()) {
+      _show(item.id, DownloadFailed(DownloadPurpose.open, why));
     }
     return viewed == ViewResult.opened;
   });
