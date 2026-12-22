@@ -114,6 +114,8 @@ interface UserRecord {
 
 interface OpenStream {
     readonly user: string;
+    /** What opened it, held so that an abort still ends it (see `#answering`). */
+    readonly request: Request;
     /** The access token that opened it, which ends it when it expires; none under the development scheme. */
     readonly accessToken?: string;
     /** The installation it was opened by, whose remote sign-out ends it at once; none under the development scheme. */
@@ -264,6 +266,11 @@ function* storedZip(entries: readonly ZipEntry[]): Generator<Uint8Array<ArrayBuf
 export class FakePassel {
     readonly #users = new Map<string, UserRecord>();
     readonly #streams = new Set<OpenStream>();
+    /**
+     * The requests being answered. Node stops passing an abort on to a `Request`'s signal once the `Request` is
+     * collected, and listening to the signal doesn't keep it, so something must hold it for as long as an abort matters.
+     */
+    readonly #answering = new Set<Request>();
     readonly #options: FakePasselOptions;
     #seq = 0;
 
@@ -337,9 +344,14 @@ export class FakePassel {
         if (signal.aborted) throw abortError();
 
         const next = () => this.#handle(request, url);
-        const intercepted = await raceAbort(Promise.resolve(this.intercept?.(request, next)), signal);
-        const response = intercepted ?? (await next());
-        return this.#options.cors ? withCors(response) : response;
+        this.#answering.add(request);
+        try {
+            const intercepted = await raceAbort(Promise.resolve(this.intercept?.(request, next)), signal);
+            const response = intercepted ?? (await next());
+            return this.#options.cors ? withCors(response) : response;
+        } finally {
+            this.#answering.delete(request);
+        }
     };
 
     /**
@@ -510,7 +522,7 @@ export class FakePassel {
             return this.#limit(this.#sendWindow, this.#options.sendsPerMinute, 'sends', false, user.name) ?? this.#send(user, request);
         if (path === '/api/uploads' && request.method === 'POST')
             return this.#limit(this.#uploadWindow, this.#options.uploadsPerMinute, 'uploads', false, user.name) ?? this.#upload(user, request);
-        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken, installation);
+        if (path === '/api/events' && request.method === 'GET') return this.#events(user, request, accessToken, installation);
         if (path === '/api/devices' && request.method === 'GET') return json(200, { devices: this.#deviceList(user.name, installation) });
         if (path === '/api/devices/current' && request.method === 'PUT') return this.#describe(user, installation, request);
         if (path === '/api/devices/current/push' && (request.method === 'PUT' || request.method === 'DELETE'))
@@ -1086,12 +1098,13 @@ export class FakePassel {
         }
     }
 
-    #events(user: UserRecord, signal: AbortSignal, accessToken?: string, installation?: Installation): Response {
+    #events(user: UserRecord, request: Request, accessToken?: string, installation?: Installation): Response {
         let open: OpenStream | undefined;
         const body = new ReadableStream<Uint8Array>({
             start: (controller) => {
                 open = {
                     user: user.name,
+                    request,
                     controller,
                     ping: undefined,
                     ...(accessToken !== undefined && { accessToken }),
@@ -1106,7 +1119,7 @@ export class FakePassel {
                 if (open) this.#close(open);
             },
         });
-        signal.addEventListener(
+        request.signal.addEventListener(
             'abort',
             () => {
                 if (!open || !this.#streams.has(open)) return;
