@@ -100,6 +100,7 @@ builder.Services.Configure<FileStoreOptions>(builder.Configuration.GetSection(Fi
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddSingleton<StoredFiles>();
 builder.Services.AddSingleton<UploadsInProgress>();
+builder.Services.AddSingleton<DiskSpace>();
 builder.Services.AddSingleton<FileUploads>();
 builder.Services.AddHostedService<FileSweeper>();
 

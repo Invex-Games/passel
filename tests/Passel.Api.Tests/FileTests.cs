@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -616,12 +617,84 @@ public sealed class FileTests(ApiFixture fixture)
 
         Assert.Equal(HttpStatusCode.InsufficientStorage, refused.StatusCode);
         Fixtures.AssertMatches("problems/server-storage-full.json", await refused.ReadJson());
-        Assert.Contains(logs.All, e => e.Level == LogLevel.Warning && e.Category == typeof(FileUploads).FullName &&
+        Assert.Contains(logs.All, e => e.Level == LogLevel.Warning && e.Category == typeof(DiskSpace).FullName &&
                                        e.Rendered.Contains("Files:MinFreeBytes"));
         Assert.Empty(Kept(api));
         Assert.Equal(HttpStatusCode.Created,
             (await client.PostAsJsonAsync("/api/items", new { kind = "note", text = "still works" }, Ct)).StatusCode);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_upload_of_any_size_leaves_the_disk_its_margin(bool lengthDeclared)
+    {
+        // A disk with room for 5 MB above its margin
+        await using var api = Start(fixture.ConnectionString, []);
+        using var client = api.CreateClient(Users.New());
+        var uploads = OnADiskWith(api, 5 * MB);
+        var userId = await UserId(api, client);
+
+        var (_, failure) = await Receive(uploads, userId, 6 * MB, lengthDeclared);
+        Assert.Equal(UploadFailure.DiskLow, failure);
+        Assert.Empty(Kept(api));
+        Assert.Empty(Temps(api));
+
+        // The refused one holds on to nothing
+        var (file, _) = await Receive(uploads, userId, 4 * MB, lengthDeclared);
+        Assert.Equal(4 * MB, file?.Size);
+        Assert.Equal(UploadFailure.DiskLow, (await Receive(uploads, userId, 2 * MB, lengthDeclared)).Failure);
+    }
+
+    [Fact]
+    public async Task Uploads_at_once_share_what_the_disk_has_left()
+    {
+        await using var api = Start(fixture.ConnectionString, []);
+        using var client = api.CreateClient(Users.New());
+        using var otherClient = api.CreateClient(Users.New());
+        var uploads = OnADiskWith(api, 5 * MB);
+        var one = await UserId(api, client);
+        var other = await UserId(api, otherClient);
+
+        // The first has room for all of its 4 MB, though none of them has arrived
+        var body = new Pipe();
+        var first = uploads.Receive(one, body.Reader, 4 * MB, Ct);
+        Assert.Equal(UploadFailure.DiskLow, (await Receive(uploads, other, 4 * MB, true)).Failure);
+        Assert.Equal(UploadFailure.DiskLow, (await Receive(uploads, other, 4 * MB, false)).Failure);
+        Assert.NotNull((await Receive(uploads, other, MB / 2, false)).File);
+
+        await body.Writer.WriteAsync(new byte[4 * MB], Ct);
+        await body.Writer.CompleteAsync();
+        Assert.Equal(4 * MB, (await first).File?.Size);
+
+        // One that breaks off gives its room back
+        api.Services.GetRequiredService<FileStorage>().Delete((await first).File!.Id);
+        var broken = new Pipe();
+        var second = uploads.Receive(one, broken.Reader, 4 * MB, Ct);
+        await broken.Writer.WriteAsync(new byte[MB], Ct);
+        await broken.Writer.CompleteAsync(new IOException("The connection was reset"));
+        Assert.Equal(UploadFailure.Broken, (await second).Failure);
+        Assert.NotNull((await Receive(uploads, other, 4 * MB, true)).File);
+    }
+
+    /// <summary>
+    ///     This API's uploads, on a disk that has <paramref name="room" /> bytes above its margin before any is written:
+    ///     the machine's own free space changes while the tests run.
+    /// </summary>
+    private static FileUploads OnADiskWith(ApiFactory api, long room)
+    {
+        const long margin = 1000 * MB;
+
+        var disk = new DiskSpace(
+            () => margin + room - Kept(api).Concat(Temps(api)).Sum(f => new FileInfo(f).Length), margin,
+            api.Services.GetRequiredService<ILogger<DiskSpace>>());
+
+        return ActivatorUtilities.CreateInstance<FileUploads>(api.Services, disk);
+    }
+
+    private static Task<(StoredFile? File, UploadFailure? Failure)> Receive(FileUploads uploads, Guid userId, int size,
+        bool lengthDeclared) =>
+        uploads.Receive(userId, PipeReader.Create(new MemoryStream(new byte[size])), lengthDeclared ? size : null, Ct);
 
     [Fact]
     public async Task Uploads_have_a_rate_limit_of_their_own()

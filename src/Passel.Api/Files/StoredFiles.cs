@@ -78,6 +78,7 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
 
     /// <summary>Records a finished upload, if it fits in the user's quota.</summary>
     /// <remarks>
+    ///     The batch is one transaction, which holds the lock of its first statement until the insert commits.
     ///     Not cancellable: the caller deletes the bytes of an upload that wasn't recorded, so it must know. A user's
     ///     uploads queue on the user's row, so each sees what the ones before it took, and two can't both take the
     ///     last of the quota.

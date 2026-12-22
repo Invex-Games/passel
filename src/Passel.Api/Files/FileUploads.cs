@@ -35,17 +35,14 @@ public enum UploadFailure
 ///     The declared length, when there is one, only refuses an upload sooner: what counts is the bytes that arrive. The
 ///     whole file is never in memory.
 /// </remarks>
-public sealed partial class FileUploads(
+public sealed class FileUploads(
     FileStorage storage,
     StoredFiles files,
     UploadsInProgress inProgress,
+    DiskSpace diskSpace,
     IdGenerator idGenerator,
-    IOptions<FileStoreOptions> options,
-    ILogger<FileUploads> logger)
+    IOptions<FileStoreOptions> options)
 {
-    /// <summary>How many bytes arrive between two looks at the disk's free space.</summary>
-    private const long DiskCheckBytes = 8 * 1024 * 1024;
-
     private readonly FileStoreOptions _options = options.Value;
 
     /// <summary>Stores the body as a file of the user's, not sent yet, or says why not.</summary>
@@ -63,7 +60,9 @@ public sealed partial class FileUploads(
         if (!upload.TryReserve(declared ?? 0))
             return (null, UploadFailure.QuotaFull);
 
-        if (!HasDiskSpaceFor(declared ?? 0))
+        using var disk = diskSpace.Start();
+
+        if (!disk.TryTake(declared ?? 0))
             return (null, UploadFailure.DiskLow);
 
         var (id, _) = idGenerator.Next();
@@ -72,7 +71,7 @@ public sealed partial class FileUploads(
         try
         {
             await using var temp = storage.CreateTemp(id);
-            var (size, mediaType, failure) = await Write(body, temp, upload, declared ?? 0, cancellationToken);
+            var (size, mediaType, failure) = await Write(body, temp, upload, disk, declared is not null, cancellationToken);
 
             if (failure is not null)
                 return (null, failure);
@@ -104,7 +103,7 @@ public sealed partial class FileUploads(
     }
 
     private async Task<(long Size, string? MediaType, UploadFailure? Failure)> Write(PipeReader body, FileStream temp,
-        UploadsInProgress.Upload upload, long declared, CancellationToken cancellationToken)
+        UploadsInProgress.Upload upload, DiskSpace.Upload disk, bool declared, CancellationToken cancellationToken)
     {
         // Ends the read, and leaves the reader fit for the server to deal with the rest of the body. Cancelling the read
         // with a token doesn't, and the server logs an error
@@ -114,7 +113,6 @@ public sealed partial class FileUploads(
         var head = new byte[MediaTypes.HeadBytes];
         var headLength = 0;
         long size = 0;
-        long checkedAt = 0;
 
         while (true)
         {
@@ -146,7 +144,8 @@ public sealed partial class FileUploads(
                 if (read.IsCanceled)
                     return (0, null, UploadFailure.Stalled);
 
-                size += read.Buffer.Length;
+                var arrived = read.Buffer.Length;
+                size += arrived;
 
                 if (size > _options.MaxFileBytes)
                     return (0, null, UploadFailure.TooLarge);
@@ -154,13 +153,9 @@ public sealed partial class FileUploads(
                 if (!upload.TryReserve(size))
                     return (0, null, UploadFailure.QuotaFull);
 
-                if (size - checkedAt >= DiskCheckBytes)
-                {
-                    if (!HasDiskSpaceFor(Math.Max(declared - size, 0)))
-                        return (0, null, UploadFailure.DiskLow);
-
-                    checkedAt = size;
-                }
+                // A declared length was counted before the first byte
+                if (!disk.TryTake(declared ? 0 : arrived))
+                    return (0, null, UploadFailure.DiskLow);
 
                 if (headLength < head.Length)
                 {
@@ -172,6 +167,8 @@ public sealed partial class FileUploads(
                 foreach (var segment in read.Buffer)
                     await temp.WriteAsync(segment, cancellationToken);
 
+                disk.Written(arrived);
+
                 if (read.IsCompleted)
                     return (size, MediaTypes.Sniff(head.AsSpan(0, headLength)), null);
             }
@@ -181,21 +178,4 @@ public sealed partial class FileUploads(
             }
         }
     }
-
-    /// <summary>Whether the disk keeps its margin once this many more bytes are written to it.</summary>
-    private bool HasDiskSpaceFor(long bytes)
-    {
-        var free = storage.FreeBytes();
-
-        if (free - bytes >= _options.MinFreeBytes)
-            return true;
-
-        LogDiskLow(free, _options.MinFreeBytes);
-
-        return false;
-    }
-
-    [LoggerMessage(LogLevel.Warning,
-        "Refused an upload: the disk has {FreeBytes} bytes free, and an upload must leave {MinFreeBytes} (Files:MinFreeBytes)")]
-    private partial void LogDiskLow(long freeBytes, long minFreeBytes);
 }
