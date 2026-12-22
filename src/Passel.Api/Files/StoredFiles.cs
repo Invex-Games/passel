@@ -10,8 +10,8 @@ namespace Passel.Api.Files;
 /// <summary>A finished upload: its id, its size, and the type its bytes say it is.</summary>
 public sealed record StoredFile(Guid Id, long Size, string MediaType);
 
-/// <summary>A file that was sent: its id, its item's, its size, and when it was uploaded.</summary>
-public readonly record struct SentFile(Guid Id, Guid ItemId, long Size, DateTimeOffset CreatedAt);
+/// <summary>A file that was sent: its id, its item's, the name it was sent with, its size, and when it was uploaded.</summary>
+public readonly record struct SentFile(Guid Id, Guid ItemId, string Name, long Size, DateTimeOffset CreatedAt);
 
 /// <summary>What became of a finished upload.</summary>
 public enum AddOutcome
@@ -42,6 +42,8 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
 
     /// <summary>Marten's table for <see cref="Items.ItemDocument" />, whose alias is <c>item</c>.</summary>
     private const string ItemTableName = "mt_doc_item";
+
+    private const string ItemTable = $"{PasselStore.SchemaName}.{ItemTableName}";
 
     private const string UserTable = $"{PasselStore.SchemaName}.{Installations.UserTableName}";
 
@@ -82,8 +84,14 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
     /// <summary>The user's files that were sent, newest first, as the feed has them. Not the uploads that wait to be.</summary>
     public async Task<List<SentFile>> Sent(Guid userId, CancellationToken cancellationToken)
     {
+        // The name is in the item only, in Marten's JSON. An item is never without its row, nor a file item without a name
         await using var command = dataSource.CreateCommand(
-            $"select id, item_id, size, created_at from {Table} where user_id = $1 and item_id is not null order by item_id desc");
+            $"""
+             select f.id, f.item_id, i.data ->> '{nameof(Items.ItemDocument.Name)}', f.size, f.created_at
+             from {Table} f join {ItemTable} i on i.id = f.item_id
+             where f.user_id = $1
+             order by f.item_id desc
+             """);
 
         Installations.AddParameters(command.Parameters, userId);
 
@@ -92,8 +100,8 @@ public sealed class StoredFiles(NpgsqlDataSource dataSource, IOptions<FileStoreO
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
         while (await reader.ReadAsync(cancellationToken))
-            sent.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetInt64(2),
-                reader.GetFieldValue<DateTimeOffset>(3)));
+            sent.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt64(3),
+                reader.GetFieldValue<DateTimeOffset>(4)));
 
         return sent;
     }

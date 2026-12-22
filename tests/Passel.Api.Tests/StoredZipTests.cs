@@ -30,7 +30,7 @@ public sealed class StoredZipTests
 
         var bytes = await Zip(entries);
 
-        Assert.Equal(StoredZip.Length(entries.Select(e => (e.Name, (long)e.Bytes.Length))), bytes.Length);
+        Assert.Equal(StoredZip.Length(entries.Select(e => (e.Name, "", (long)e.Bytes.Length))), bytes.Length);
         using var zip = new ZipArchive(new MemoryStream(bytes));
         Assert.Equal(entries.Select(e => e.Name), zip.Entries.Select(e => e.FullName));
 
@@ -53,11 +53,47 @@ public sealed class StoredZipTests
     {
         var bytes = await Zip([("a", "123456789"u8.ToArray())]);
 
-        Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(6)));
+        // Bit 3 of the flags would say that they come after
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(6)) & 1 << 3);
         // The checksum that CRC-32 is known by
         Assert.Equal(0xCBF43926u, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(14)));
         Assert.Equal(9u, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(18)));
         Assert.Equal(9u, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(22)));
+    }
+
+    /// <summary>Both are counted in bytes: characters of one to four each, and more of them than the writer's buffer holds.</summary>
+    [Fact]
+    public async Task Names_and_comments_are_UTF_8()
+    {
+        var entries = Enumerable.Range(0, 1000).Select(i => ($"{i} aé日😀 {new string('日', 70)}.txt", $"№ {i}")).ToArray();
+        var output = new MemoryStream();
+        var writer = new StoredZip(bytes => output.WriteAsync(bytes, Ct));
+
+        foreach (var (name, comment) in entries)
+            await writer.Add(name, comment, At, new MemoryStream([1]), 1, Ct);
+
+        await writer.Finish();
+
+        Assert.Equal(StoredZip.Length(entries.Select(e => (e.Item1, e.Item2, 1L))), output.Length);
+        using var zip = new ZipArchive(output);
+        Assert.Equal(entries, zip.Entries.Select(e => (e.FullName, e.Comment)));
+    }
+
+    /// <summary>
+    ///     Without the flag, a reader takes the name for an old code page's. With it, Ubuntu's unzip still does when the
+    ///     entry comes from FAT, and from Unix an entry without a mode is a file that nobody may read.
+    /// </summary>
+    [Fact]
+    public async Task An_entry_says_that_its_name_is_UTF_8_and_that_its_file_can_be_read()
+    {
+        var bytes = await Zip([("é", [1])]);
+
+        var central = bytes.AsSpan().IndexOf("PK\u0001\u0002"u8);
+        Assert.Equal(1 << 11, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(6)));
+        Assert.Equal(1 << 11, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(central + 8)));
+        Assert.Equal(3, bytes[central + 5]);
+        using var zip = new ZipArchive(new MemoryStream(bytes));
+        Assert.Equal("100644", Convert.ToString(zip.Entries[0].ExternalAttributes >>> 16, 8));
     }
 
     /// <summary>The end's own count has 16 bits, and its largest value means that a zip64 one says how many.</summary>
@@ -73,7 +109,7 @@ public sealed class StoredZipTests
 
         var bytes = await Zip(entries);
 
-        Assert.Equal(StoredZip.Length(entries.Select(e => (e.Item1, 0L))), bytes.Length);
+        Assert.Equal(StoredZip.Length(entries.Select(e => (e.Item1, "", 0L))), bytes.Length);
         using var zip = new ZipArchive(new MemoryStream(bytes));
         Assert.Equal(count, zip.Entries.Count);
         Assert.Equal(count > 0 ? $"n{count - 1}" : null, zip.Entries.LastOrDefault()?.FullName);
@@ -84,10 +120,10 @@ public sealed class StoredZipTests
     {
         var output = new MemoryStream();
         var zip = new StoredZip(bytes => output.WriteAsync(bytes, Ct));
-        await zip.Add("a", At, new MemoryStream([1, 2, 3]), 3, Ct);
+        await zip.Add("a", "", At, new MemoryStream([1, 2, 3]), 3, Ct);
 
         // An entry whose content is cut short isn't written as if it were whole
-        await Assert.ThrowsAsync<EndOfStreamException>(() => zip.Add("b", At, new MemoryStream([1, 2, 3]), 4, Ct));
+        await Assert.ThrowsAsync<EndOfStreamException>(() => zip.Add("b", "", At, new MemoryStream([1, 2, 3]), 4, Ct));
 
         Assert.Throws<InvalidDataException>(() => new ZipArchive(new MemoryStream(output.ToArray())));
     }
@@ -96,8 +132,8 @@ public sealed class StoredZipTests
     public void One_of_4_GB_is_refused_before_it_is_begun()
     {
         const long overhead = 22 + 30 + 46 + 2;
-        Assert.Equal(uint.MaxValue - 1, StoredZip.Length([("a", uint.MaxValue - 1 - overhead)]));
-        Assert.Throws<NotSupportedException>(() => StoredZip.Length([("a", uint.MaxValue - overhead)]));
+        Assert.Equal(uint.MaxValue - 1, StoredZip.Length([("a", "", uint.MaxValue - 1 - overhead)]));
+        Assert.Throws<NotSupportedException>(() => StoredZip.Length([("a", "", uint.MaxValue - overhead)]));
     }
 
     private static async Task<byte[]> Zip((string Name, byte[] Bytes)[] entries)
@@ -106,7 +142,7 @@ public sealed class StoredZipTests
         var zip = new StoredZip(bytes => output.WriteAsync(bytes, Ct));
 
         foreach (var (name, bytes) in entries)
-            await zip.Add(name, At, new MemoryStream(bytes), bytes.Length, Ct);
+            await zip.Add(name, "", At, new MemoryStream(bytes), bytes.Length, Ct);
 
         await zip.Finish();
 

@@ -340,7 +340,14 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 
 `GET /api/me/export/files` answers **200** with the contents of every file the caller has sent, as one zip (`application/zip`).
 
-- **The caller's sent files only,** newest first, each named by its item's `id`, with no extension. The [export of the items](#exporting) says which name and type belong to an `id`. An upload that wasn't sent isn't in it.
+- **The caller's sent files only,** newest first. An upload that wasn't sent isn't in it.
+- **Each under its own name,** the item's `name`, in UTF-8. It is changed only where a file of that name might not extract on Windows, macOS, Linux or Android:
+  - Each `:`, `*`, `?`, `"`, `<`, `>` and `|` becomes `_`. So do the characters that turn the direction of text around (U+202A to U+202E and U+2066 to U+2069), U+FFFE and U+FFFF, and a last `;` that only digits follow, or nothing.
+  - Spaces of any kind around the name, and dots at its end, are left out. When that leaves nothing that can be seen, the name is `file`.
+  - A name that Windows keeps for a device, such as `CON` or `nul.txt`, gets a `_` before it.
+  - A name over 150 UTF-16 code units, or over 255 bytes, is cut before its extension.
+- **Files of the same name get a number,** before the extension: `photo.jpg`, `photo (2).jpg`, `photo (3).jpg`. The one sent first keeps the name, and no number makes a name that another file has of its own. Names are the same here when one of those systems takes them for the same, as `Photo.jpg` and `photo.jpg`, or `é` as one character and as two. The same files get the same names in every export. A file deleted or sent in between can change the numbers.
+- **Which item a file is:** the comment of its entry in the zip is the item's `id`, the one the [export of the items](#exporting) has. `unzip -l`, 7-Zip and Python's `zipfile` show it. It stays in the zip, so extracted files don't have it.
 - **The two halves are two requests,** so an item sent or deleted in between is in only one of them.
 - **No files:** a user who has none gets **204**, with no body. A client says so, rather than save an empty file.
 - **To save as a file:** the response has `Content-Disposition: attachment` with the file name `passel-files-<date>.zip` (the date in UTC), and is as [closed to a browser](#downloading) as a download of one file.
@@ -349,7 +356,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 - **After a break, start again from the beginning,** when the user asks for it: unlike other `GET`s, a client doesn't repeat this one on its own. It throws away what it has, and never offers that as an export. A `Range` is ignored, so an export can't go on where it stopped.
 - **What breaks it off:** the server stopping or failing, a client that takes no bytes, or hardly any, for two minutes, and a file that is deleted, by itself or with the account, before the zip has reached it. Started again, the zip holds the files there are by then. A file deleted after the zip has passed it stays in the zip.
 - **Before deleting the account,** a client lets a running export end, or tells the user that deleting stops it. There is nothing to start again from.
-- **Lost contents:** a file whose contents the server has lost can't be in the zip, and doesn't stop the others. The zip then also has `missing.txt`, a text for people that lists the `id` of each such item on a line of its own. No `id` has a dot, so a file never has that name.
+- **Lost contents:** a file whose contents the server has lost can't be in the zip, and doesn't stop the others. The zip then also has `missing.txt`, a text for people, in UTF-8. It has a line for each such item: its `id`, a space, and its `name` as it was sent. No file of the user's is ever called `missing.txt` in the zip: one with that name gets a number, whether or not any contents are lost.
 - **One at a time.** While an export of the same user runs, on any device, another gets **429** ([Rate limits](#rate-limits)). After a connection was lost without a word, the API can take two minutes to notice, and refuses a new export until then.
 - **The access token** is checked when the export starts, not while it runs, however long that takes. Refresh it first when it is close to its end.
 

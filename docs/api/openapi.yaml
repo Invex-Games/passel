@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.6.0
+  version: 0.7.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
@@ -311,8 +311,11 @@ paths:
       summary: Export the signed-in user's files
       description: |
         The contents of every file the caller has sent, newest first, as one zip to save as a file.
-        Each is named by its item's `id`, with no extension: `GET /api/me/export` has the names. It
-        holds the caller's own files only, and no upload that wasn't sent.
+        Each has its item's `name`, changed only where a file of that name might not extract on
+        Windows, macOS, Linux or Android, and with a number before the extension where two are the
+        same, as in `photo (2).jpg`. The comment of its entry in the zip is its item's `id`, as in
+        `GET /api/me/export`. The zip holds the caller's own files only, and no upload that wasn't
+        sent.
 
         The zip is made as it is sent, with the files stored uncompressed, so `Content-Length` is
         exact. Anything that goes wrong once it has begun breaks the connection off, a file deleted
@@ -320,8 +323,9 @@ paths:
         the client throws it away and starts again. Ranges aren't answered. "Exporting the files" in
         the README has the rest.
 
-        A file whose contents the server has lost is listed, by its item's `id`, in an entry named
-        `missing.txt`, which the zip has only then.
+        A file whose contents the server has lost is listed, by its item's `id` and its `name`, in an
+        entry called `missing.txt`, which the zip has only then. A file of the caller's never has that
+        name in the zip.
       responses:
         '200':
           description: The zip.
