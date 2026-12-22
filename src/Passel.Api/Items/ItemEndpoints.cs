@@ -10,7 +10,6 @@ using Passel.Api.Files;
 using Passel.Api.Ids;
 using Passel.Api.Limits;
 using Passel.Api.Push;
-using Passel.Api.Users;
 using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Passel.Api.Items;
@@ -72,10 +71,10 @@ public static class ItemEndpoints
         HttpContext context,
         IDocumentStore store,
         NpgsqlDataSource dataSource,
-        UserAccounts users,
         IdGenerator idGenerator,
         PublicIds ids,
         SendLimiter limiter,
+        ItemLimit itemLimit,
         PushQueue push,
         IOptions<JsonOptions> jsonOptions,
         CancellationToken cancellationToken)
@@ -97,6 +96,16 @@ public static class ItemEndpoints
 
         if (errors.Count > 0)
             return TypedResults.ValidationProblem(errors);
+
+        Guid? fileId = null;
+
+        if (request is SendFileRequest { UploadId: var uploadId })
+        {
+            if (!ids.TryDecode(uploadId, out var decoded))
+                return NoSuchUpload();
+
+            fileId = decoded;
+        }
 
         var (id, createdAt) = idGenerator.Next();
 
@@ -131,30 +140,17 @@ public static class ItemEndpoints
             _ => throw new InvalidOperationException($"Unexpected request {request!.GetType()}"),
         };
 
-        try
+        switch (await StoreItem(item, fileId, itemLimit, store, dataSource, cancellationToken))
         {
-            if (request is SendFileRequest { UploadId: var uploadId })
-            {
-                if (!ids.TryDecode(uploadId, out var fileId) ||
-                    !await StoreFileItem(item, fileId, store, dataSource, cancellationToken))
-                    // An account deleted meanwhile took its uploads with it, and its caller is signed out
-                    return await users.Find(userId, cancellationToken) is null
-                        ? TypedResults.Unauthorized()
-                        : NoSuchUpload();
-            }
-            else
-            {
-                await using var session = store.LightweightSession();
-                session.Insert(item);
-                session.QueueNotification(new(ItemNotification.Created, userId, id));
-                await session.SaveChangesAsync(cancellationToken);
-            }
-        }
-        // The account was deleted after this request was authenticated: the foreign key refuses the item, and the
-        // caller is signed out
-        catch (Exception ex) when (IsForeignKeyViolation(ex))
-        {
-            return TypedResults.Unauthorized();
+            case StoreOutcome.NoSuchUpload:
+                return NoSuchUpload();
+
+            case StoreOutcome.TooManyItems:
+                return itemLimit.Problem();
+
+            // Deleted after this request was authenticated, so the caller is signed out
+            case StoreOutcome.AccountGone:
+                return TypedResults.Unauthorized();
         }
 
         var response = item.ToResponse(ids)!;
@@ -165,23 +161,52 @@ public static class ItemEndpoints
         return TypedResults.Created($"/api/items/{response.Id}", response);
     }
 
+    /// <summary>What became of an item to be stored. Only <see cref="Stored" /> changed anything.</summary>
+    private enum StoreOutcome
+    {
+        Stored,
+
+        /// <summary>
+        ///     The user has no such upload waiting to be sent, whether it is another user's, was sent already, or is gone.
+        /// </summary>
+        NoSuchUpload,
+
+        /// <summary>The user is at the <see cref="ItemLimit" />. A file's upload still waits to be sent.</summary>
+        TooManyItems,
+
+        AccountGone,
+    }
+
     /// <summary>
-    ///     Stores a file's item with what its upload says of it, and gives the upload to it, in one transaction: an upload
-    ///     is sent once, however many sends name it. False when there is no such upload of the user's waiting to be sent,
-    ///     whether it is another user's, was sent already, or is gone.
+    ///     Stores an item if the user has room for it, in one transaction, so that sends at once can't pass the limit
+    ///     together. A file's item, whose upload is <paramref name="fileId" />, gets what the upload says of it and is given
+    ///     the upload in the same transaction: an upload is sent once, however many sends name it.
     /// </summary>
-    private static async Task<bool> StoreFileItem(ItemDocument item, Guid fileId, IDocumentStore store,
-        NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    private static async Task<StoreOutcome> StoreItem(ItemDocument item, Guid? fileId, ItemLimit limit,
+        IDocumentStore store, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        if (await StoredFiles.LockUnsent(fileId, item.UserId, transaction, cancellationToken) is not { } file)
-            return false;
+        var room = await limit.Lock(item.UserId, transaction, cancellationToken);
 
-        item.FileId = file.Id;
-        item.Size = file.Size;
-        item.MediaType = file.MediaType;
+        if (room == ItemRoom.AccountGone)
+            return StoreOutcome.AccountGone;
+
+        // The upload before the limit. A client that repeats a send whose answer was lost takes "no such upload" to mean
+        // that the first one arrived, and that one may have taken the user's last place
+        if (fileId is { } unsent)
+        {
+            if (await StoredFiles.LockUnsent(unsent, item.UserId, transaction, cancellationToken) is not { } file)
+                return StoreOutcome.NoSuchUpload;
+
+            item.FileId = file.Id;
+            item.Size = file.Size;
+            item.MediaType = file.MediaType;
+        }
+
+        if (room == ItemRoom.Full)
+            return StoreOutcome.TooManyItems;
 
         await using var session = store.LightweightSession(
             MartenSessionOptions.ForTransaction(transaction, shouldAutoCommit: false));
@@ -189,10 +214,13 @@ public static class ItemEndpoints
         session.Insert(item);
         session.QueueNotification(new(ItemNotification.Created, item.UserId, item.Id));
         await session.SaveChangesAsync(cancellationToken);
-        await StoredFiles.SetItem(file.Id, item.Id, transaction, cancellationToken);
+
+        if (item.FileId is { } sent)
+            await StoredFiles.SetItem(sent, item.Id, transaction, cancellationToken);
+
         await transaction.CommitAsync(cancellationToken);
 
-        return true;
+        return StoreOutcome.Stored;
     }
 
     private static async Task<IResult> GetItem(
@@ -255,15 +283,6 @@ public static class ItemEndpoints
             ["uploadId"] =
                 ["There is no such upload waiting to be sent. If it wasn't sent already, upload the file again."],
         });
-
-    private static bool IsForeignKeyViolation(Exception? ex)
-    {
-        for (; ex is not null; ex = ex.InnerException)
-            if (ex is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.ForeignKeyViolation })
-                return true;
-
-        return false;
-    }
 
     /// <summary>
     ///     Reads a send's body by hand, so each way it can be wrong gets the contract's status: 415 when it isn't

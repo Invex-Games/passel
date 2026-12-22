@@ -31,6 +31,7 @@ JSON examples of the payloads in [`openapi.yaml`](../openapi.yaml) and the [READ
 | `push/item-created.json` | Not an HTTP payload: the `data` of the FCM message the Android app gets for a new item ([Devices and push](../README.md#what-a-push-carries)). `itemId` and `deviceId` are compared by pattern |
 | `problems/full.json` | The 403 of a sign-in that would create an account past the signup cap: the "Passel is full" page |
 | `problems/file-too-large.json`, `problems/storage-full.json`, `problems/server-storage-full.json` | The refusals of an upload that a client tells apart by `type`: over 100 MB (413), past the user's 1 GB (409), and the server's disk short of space (507) |
+| `problems/too-many-items.json` | The 409 of a send, or of an upload, at the [item limit](../README.md#the-item-limit) |
 | `compose/link-or-note.json` | Not a payload: the clients' rule for whether typed text is sent as a link or a note. Each case has a `name` and the `text` typed; a link has the `url` it is sent with, the text trimmed, and a note is sent with the text exactly as typed. The web app's and the Android app's tests both read it, and the API's tests check its links ([below](#the-link-or-note-cases)) |
 
 ## How the API's tests compare

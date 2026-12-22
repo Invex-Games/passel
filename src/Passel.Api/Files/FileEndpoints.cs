@@ -49,6 +49,7 @@ public static partial class FileEndpoints
         HttpContext context,
         FileUploads uploads,
         UploadLimiter limiter,
+        ItemLimit itemLimit,
         PublicIds ids,
         IOptions<FileStoreOptions> options,
         CancellationToken cancellationToken)
@@ -59,6 +60,10 @@ public static partial class FileEndpoints
         if (!limiter.TryAcquire(userId, out var retryAfter))
             return TooManyRequests.Problem(context, retryAfter,
                 $"At most {limiter.Limit} uploads a minute. Try again after Retry-After seconds.");
+
+        // Its send would be refused, so nobody uploads 100 MB for nothing. The send still decides
+        if (await itemLimit.IsReached(userId, cancellationToken))
+            return itemLimit.Problem();
 
         // HTTP/2, which only a development client can speak to the API, has no rate to set for one request
         if (HttpProtocol.IsHttp11(context.Request.Protocol) &&

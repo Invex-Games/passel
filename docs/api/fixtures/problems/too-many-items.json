@@ -1,0 +1,7 @@
+{
+  "type": "https://passel.link/problems/too-many-items",
+  "title": "You have reached the item limit",
+  "status": 409,
+  "detail": "You can keep at most 10,000 items in Passel. Delete something to make room for this one.",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+}

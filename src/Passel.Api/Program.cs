@@ -87,6 +87,10 @@ builder.Services.AddSingleton<DatabaseMigrator>();
 if (!builder.Environment.IsDevelopment())
     builder.Services.AddHostedService<DatabaseSchemaCheck>();
 
+// How many items a user may keep (decision 0020)
+builder.Services.Configure<ItemOptions>(builder.Configuration.GetSection(ItemOptions.SectionName));
+builder.Services.AddSingleton<ItemLimit>();
+
 // The client's address, for the per-address limits: behind Caddy, the last X-Forwarded-For hop
 builder.Services.Configure<ClientAddressOptions>(builder.Configuration.GetSection(ClientAddressOptions.SectionName));
 builder.Services.AddSingleton<ClientAddress>();

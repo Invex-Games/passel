@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { failureMessage, isReportable, sendFromBackground, type SendFeedback } from '../src/background-send.ts';
 import { linkTarget, noteTarget } from '../src/send-targets.ts';
 
-function setup(options: { fetch?: typeof globalThis.fetch; feedbackFails?: boolean; sendsPerMinute?: number } = {}) {
-    const fake = new FakePassel({ sendsPerMinute: options.sendsPerMinute });
+function setup(options: { fetch?: typeof globalThis.fetch; feedbackFails?: boolean; sendsPerMinute?: number; maxItems?: number } = {}) {
+    const fake = new FakePassel({ sendsPerMinute: options.sendsPerMinute, maxItems: options.maxItems });
     const api = new ApiClient({ baseUrl: 'http://localhost:5080', fetch: options.fetch ?? fake.fetch, retryDelays: [] });
     const shown: string[] = [];
     const reported: unknown[] = [];
@@ -70,6 +70,20 @@ describe('sendFromBackground', () => {
         expect(fake.requests.filter((r) => r === 'POST /api/items')).toHaveLength(2);
         expect(fake.items('dev').map((item) => item.kind === 'note' && item.text)).toEqual(['first']);
         expect(reported).toEqual([]);
+    });
+
+    it('says why at the item limit, without reporting it, and sends again once something is deleted', async () => {
+        const { fake, shown, reported, options } = setup({ maxItems: 2 });
+        const { id } = fake.store('dev', { kind: 'note', text: 'old' });
+        await expect(sendFromBackground(noteTarget('last'), 7, options)).resolves.toBe(true);
+        await expect(sendFromBackground(linkTarget('https://example.com/'), 7, options)).resolves.toBe(false);
+        expect(shown.at(-1)).toBe(
+            "failed 7: Couldn't send: You can keep at most 2 items in Passel. Delete something to make room for this one.",
+        );
+        expect(reported).toEqual([]);
+
+        fake.remove('dev', id);
+        await expect(sendFromBackground(linkTarget('https://example.com/'), 7, options)).resolves.toBe(true);
     });
 
     it('still answers the outcome when the feedback fails, and reports that', async () => {

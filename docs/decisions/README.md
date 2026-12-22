@@ -23,5 +23,6 @@ Each record says what was decided, when and why. Up to 0015 they were made in th
 | [0017](0017-tokens-and-limits.md) | Token lifetimes, file quotas and the send limit |
 | [0018](0018-devices-and-push.md) | Devices and push notifications: data-only pushes, Android only, devices are installations |
 | [0019](0019-files.md) | Files: kept until deleted, a full quota refuses, one-request uploads, on the server's disk |
+| [0020](0020-item-limit.md) | The item limit: 10,000 a user, and at the limit a new item is refused |
 
 A new decision gets the next number, the date and its status, in the same shape.

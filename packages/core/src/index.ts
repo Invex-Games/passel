@@ -15,6 +15,7 @@ export {
     sendLimitMessage,
     serverStorageFullProblemType,
     storageFullProblemType,
+    tooManyItemsProblemType,
     waitSeconds,
     type AccountExport,
     type ApiClientOptions,

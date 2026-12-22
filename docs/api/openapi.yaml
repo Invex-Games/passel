@@ -406,6 +406,9 @@ paths:
 
         A user may send at most 60 items in any 60 seconds (decision 0017), counted before the body
         is read, so a send refused as invalid counts too; one refused with 429 doesn't.
+
+        A user keeps at most 10,000 items, links, notes and files together (decision 0020). At the
+        limit a send gets 409 until the user deletes something (see "The item limit" in the README).
       requestBody:
         required: true
         content:
@@ -461,6 +464,19 @@ paths:
           $ref: '#/components/responses/ValidationProblem'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: |
+            The caller has 10,000 items already. Nothing was stored, and nothing was deleted to make
+            room. A file's upload still waits, so the send can be repeated once something is deleted.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://passel.link/problems/too-many-items
+                title: You have reached the item limit
+                status: 409
+                detail: You can keep at most 10,000 items in Passel. Delete something to make room for this one.
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -626,7 +642,8 @@ paths:
         is told from the bytes. The limits hold on the bytes that arrive, so an upload can be
         refused part-way through (see "Files" in the README).
 
-        A user may start at most 60 uploads in any 60 seconds, counted apart from sends.
+        A user may start at most 60 uploads in any 60 seconds, counted apart from sends. A user who
+        has 10,000 items already is refused before the body is read, since the send would be too.
       requestBody:
         required: true
         description: The file's bytes, at most 104,857,600 (100 MB). It may be empty.
@@ -658,17 +675,30 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: |
-            The caller's files would add up to more than 1 GB, the uploads that wait to be sent and
-            the ones still arriving included. Nothing was deleted to make room.
+            There is no room for the file, and nothing was deleted to make any. The `type` says why:
+
+            - `storage-full`: the caller's files would add up to more than 1 GB, the uploads that wait
+              to be sent and the ones still arriving included.
+            - `too-many-items`: the caller has 10,000 items already.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-              example:
-                type: https://passel.link/problems/storage-full
-                title: Your storage is full
-                status: 409
-                detail: Your files can add up to at most 1 GB. Delete some to make room for this one.
+              examples:
+                storageFull:
+                  summary: The caller's 1 GB is full
+                  value:
+                    type: https://passel.link/problems/storage-full
+                    title: Your storage is full
+                    status: 409
+                    detail: Your files can add up to at most 1 GB. Delete some to make room for this one.
+                tooManyItems:
+                  summary: The caller has 10,000 items
+                  value:
+                    type: https://passel.link/problems/too-many-items
+                    title: You have reached the item limit
+                    status: 409
+                    detail: You can keep at most 10,000 items in Passel. Delete something to make room for this one.
         '413':
           description: The file is over 100 MB.
           content:
@@ -1717,8 +1747,8 @@ components:
         An RFC 9457 problem, as ASP.NET Core writes it. Clients branch on the HTTP status and show
         `detail`, or `title` when there is no `detail`. They branch on `type` only for Passel's
         own, under `https://passel.link/problems/`: `full`, the signup cap's 403 on
-        `POST /api/auth/google`, and an upload's `file-too-large` (413), `storage-full` (409) and
-        `server-storage-full` (507).
+        `POST /api/auth/google`; an upload's `file-too-large` (413), `storage-full` (409) and
+        `server-storage-full` (507); and `too-many-items` (409), of a send or an upload.
       properties:
         type:
           type: string
