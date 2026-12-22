@@ -59,6 +59,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     /** Where each file being saved is, so that one cut short by the app's end is deleted at the next start. */
     private val unfinishedFolder = File(activity.noBackupFilesDir, "unfinished-saves")
 
+    // When the user was last asked where to save. Android can end the app while its picker is open, so on the disk
+    private val saveAsked = File(activity.noBackupFilesDir, "save-asked")
+
     init {
         // What an earlier run left: it had no chance to tidy up if Android ended it
         val left = unfinishedFolder.listFiles().orEmpty()
@@ -144,7 +147,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
                 saving = null
                 when {
                     // Android ended the app while its picker was open: nothing is coming for the file it made
-                    result == null -> uri?.let { threads.execute { quietly { if (isEmpty(it)) deleteDocument(it) } } }
+                    result == null -> uri?.let { threads.execute { quietly { if (isJustMade(it)) deleteDocument(it) } } }
                     uri == null -> result.success(null)
                     else -> inBackground(result, "unwritable") { addWriter(Document(uri)) }
                 }
@@ -178,6 +181,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
             .setType(typeOf(name) ?: UNKNOWN_TYPE)
             .putExtra(Intent.EXTRA_TITLE, name)
         saving = result
+        quietly { saveAsked.writeText(System.currentTimeMillis().toString()) }
         if (!start(intent, SAVE)) {
             saving = null
             result.error("no-app", null, null)
@@ -325,7 +329,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     /** A file where the user chose to save it. */
     private inner class Document(private val uri: Uri) : Writer() {
         // One already there, which the user chose to replace. It is left alone until there is something to replace it
-        private val replaces = !isEmpty(uri)
+        private val replaces = !isJustMade(uri)
         private val record = File(unfinishedFolder, UUID.randomUUID().toString())
 
         init {
@@ -376,9 +380,17 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         }
     }
 
-    /** Whether [uri] is certainly an empty file, such as one a picker has just made. */
-    private fun isEmpty(uri: Uri): Boolean = try {
-        resolver.openFileDescriptor(uri, "r")?.use { it.statSize == 0L } == true
+    /**
+     * Whether [uri] is certainly the empty file that Android's picker made for this save, not one the user already had,
+     * which may be empty too. Where the time of its last change isn't told, it isn't certain.
+     */
+    private fun isJustMade(uri: Uri): Boolean = try {
+        val changed = resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+        // Some file systems keep the time to two seconds only
+        changed != null && changed >= saveAsked.readText().toLong() - 2000 &&
+            resolver.openFileDescriptor(uri, "r")?.use { it.statSize == 0L } == true
     } catch (_: Exception) {
         false
     }

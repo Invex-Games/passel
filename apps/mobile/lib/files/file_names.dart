@@ -56,6 +56,23 @@ String savedFileName(String name) {
   return _cut(clean, maxSavedNameBytes, (text) => utf8.encode(text).length);
 }
 
+// The extensions Android takes for HTML, XHTML, SVG, XML and XSLT, which a browser runs the scripts of
+const _runByBrowsers = {
+  'html', 'htm', 'shtml', 'xhtml', 'xht', 'svg', 'svgz', 'xml', 'xsd', 'xsl', //
+  'xslt',
+};
+
+/// The name of the copy of a received file that another app opens: its [savedFileName], with `.txt`
+/// after an extension whose files a browser would run. The API says such a file is text, so that
+/// none does (docs/decisions/0019-files.md), but Android and the app it opens in go by the extension.
+String openedFileName(String name) {
+  final saved = savedFileName(name);
+  final extension = saved.split('.').last.toLowerCase();
+  return saved.contains('.') && _runByBrowsers.contains(extension)
+      ? '$saved.txt'
+      : saved;
+}
+
 /// Cuts [name] to at most [most], as [measure] counts it, keeping its extension and whole
 /// characters.
 String _cut(String name, int most, int Function(String text) measure) {

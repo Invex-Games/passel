@@ -72,4 +72,23 @@ void main() {
       expect(saved, '${'é' * 118}.pdf');
     });
   });
+
+  group('the name another app opens a file under', () {
+    test('is the one it is saved under', () {
+      for (final name in ['menu.pdf', 'What?.docx', 'html', 'a.html.zip']) {
+        expect(openedFileName(name), savedFileName(name));
+      }
+    });
+
+    test('makes text of what a browser would run', () {
+      expect(openedFileName('page.html'), 'page.html.txt');
+      expect(openedFileName('Logo: new.SVG'), 'Logo_ new.SVG.txt');
+      expect(openedFileName('.htm'), '.htm.txt');
+      expect(openedFileName('feed.xml '), 'feed.xml.txt');
+
+      final long = openedFileName('${'é' * 255}.xhtml');
+      expect(long, endsWith('.xhtml.txt'));
+      expect(utf8.encode(long).length, lessThanOrEqualTo(255));
+    });
+  });
 }

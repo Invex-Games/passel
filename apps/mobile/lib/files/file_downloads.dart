@@ -107,7 +107,7 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
   Future<void> open(FileItem item) => _once(item, DownloadPurpose.open, (
     current,
   ) async {
-    final name = savedFileName(item.name);
+    final name = openedFileName(item.name);
     var viewed = await _phone.view(item.id, name, item.mediaType);
 
     if (viewed == ViewResult.missing && current()) {

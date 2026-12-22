@@ -259,6 +259,20 @@ void main() {
       expect(failure(menu), startsWith('No app on this phone opens'));
     });
 
+    test('a web page is opened as text, and saved as it is', () async {
+      final page = file('f1', name: 'page.html', size: 5);
+      final opened = downloads().open(page);
+      await pumpEventQueue();
+      final bytes = await body();
+      bytes.add([1, 2, 3, 4, 5]);
+      await bytes.close();
+      await opened;
+
+      expect(phone.views.map((v) => v.$2), everyElement('page.html.txt'));
+      unawaited(downloads().save(page));
+      expect(phone.saveNames, ['page.html']);
+    });
+
     test('an Android app is not even fetched, and says why', () async {
       final app = file('f1', name: 'game.apk');
       await downloads().open(app);
