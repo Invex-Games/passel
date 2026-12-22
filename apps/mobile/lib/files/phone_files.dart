@@ -121,7 +121,7 @@ abstract interface class PhoneFiles {
   UploadSource source(LocalFile file);
 
   /// Lets the user choose where to save a file, starting from [name], or answers null when they
-  /// don't.
+  /// don't. A file they already have there stays as it is until the new one is whole.
   Future<FileWriter?> save(String name);
 
   /// Makes the copy of the item [id] that [view] opens, named [name]. The copies of other items go.

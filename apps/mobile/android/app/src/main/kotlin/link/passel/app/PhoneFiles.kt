@@ -11,6 +11,7 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.ErrnoException
+import android.system.Os
 import android.system.OsConstants
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
@@ -56,6 +57,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     private val openedFolder = File(activity.cacheDir, "opened")
     private val authorityOfOpened = "${activity.packageName}.opened"
 
+    // The files that are to replace one the user has, until they are whole
+    private val replacementsFolder = File(activity.cacheDir, "replacements")
+
     /** Where each file being saved is, so that one cut short by the app's end is deleted at the next start. */
     private val unfinishedFolder = File(activity.noBackupFilesDir, "unfinished-saves")
 
@@ -65,11 +69,13 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     init {
         // What an earlier run left: it had no chance to tidy up if Android ended it
         val left = unfinishedFolder.listFiles().orEmpty()
+        val replacements = replacementsFolder.listFiles().orEmpty()
         threads.execute {
             left.forEach { record ->
                 quietly { deleteDocument(Uri.parse(record.readText())) }
                 quietly { record.delete() }
             }
+            quietly { replacements.forEach { it.delete() } }
             quietly { openedFolder.deleteRecursively() }
         }
 
@@ -149,7 +155,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
                     // Android ended the app while its picker was open: nothing is coming for the file it made
                     result == null -> uri?.let { threads.execute { quietly { if (isJustMade(it)) deleteDocument(it) } } }
                     uri == null -> result.success(null)
-                    else -> inBackground(result, "unwritable") { addWriter(Document(uri)) }
+                    else -> inBackground(result, "unwritable") {
+                        addWriter(if (isJustMade(uri)) NewDocument(uri) else Replacement(uri))
+                    }
                 }
             }
             else -> return false
@@ -307,7 +315,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
 
         protected abstract fun kept()
 
-        protected abstract fun dropped(started: Boolean)
+        protected abstract fun dropped()
 
         @Synchronized
         fun write(bytes: ByteArray) = (out ?: open().also { out = it }).write(bytes)
@@ -325,45 +333,77 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         fun discard() {
             if (isWhole) return
             quietly { out?.close() }
-            dropped(started = out != null)
+            dropped()
         }
     }
 
-    /** A file where the user chose to save it. */
-    private inner class Document(private val uri: Uri) : Writer() {
-        // One already there, which the user chose to replace. It is left alone until there is something to replace it
-        private val replaces = !isJustMade(uri)
+    /** The note that the document [uri] isn't whole, so that the next start deletes it if this run never finishes. */
+    private inner class Unfinished(private val uri: Uri) {
         private val record = File(unfinishedFolder, UUID.randomUUID().toString())
 
-        init {
-            if (!replaces) remember()
-        }
-
-        /** So that the next start can delete it, if this run never finishes it. */
-        private fun remember() = quietly {
+        fun remember() = quietly {
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             unfinishedFolder.mkdirs()
             record.writeText(uri.toString())
         }
 
-        private fun forget() {
+        fun forget() {
             quietly { record.delete() }
             quietly { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
         }
+    }
+
+    private fun overwrite(uri: Uri): OutputStream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+
+    /** The file that Android's picker made where the user chose to save. */
+    private inner class NewDocument(private val uri: Uri) : Writer() {
+        private val unfinished = Unfinished(uri).also { it.remember() }
+
+        override fun open(): OutputStream = overwrite(uri)
+
+        override fun kept() = unfinished.forget()
+
+        override fun dropped() {
+            quietly { deleteDocument(uri) }
+            unfinished.forget()
+        }
+    }
+
+    /**
+     * A file the user already had, and chose to replace. Android can't swap it for another, only empty it and write it
+     * again, so the new one is kept in the cache until it is whole and there is room for it. Until then the old one is
+     * left alone.
+     */
+    private inner class Replacement(private val uri: Uri) : Writer() {
+        private val unfinished = Unfinished(uri)
+        private val part = File(replacementsFolder, UUID.randomUUID().toString())
+        private var isOverwriting = false
 
         override fun open(): OutputStream {
-            val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
-            // Not before the file is open, which empties it: if the app ended in between, the next start would delete a
-            // file of the user's that nothing had touched
-            if (replaces) remember()
-            return stream
+            replacementsFolder.mkdirs()
+            return FileOutputStream(part)
         }
 
-        override fun kept() = forget()
+        override fun kept() {
+            part.inputStream().use { whole ->
+                if (lacksRoom(uri, part.length())) throw ErrnoException("write", OsConstants.ENOSPC)
+                overwrite(uri).use { document ->
+                    // Not before the document is open, which empties it: if the app ended in between, the next start
+                    // would delete a file of the user's that nothing had touched
+                    isOverwriting = true
+                    unfinished.remember()
+                    whole.copyTo(document, 256 * 1024)
+                }
+            }
+            unfinished.forget()
+            quietly { part.delete() }
+        }
 
-        override fun dropped(started: Boolean) {
-            if (started || !replaces) quietly { deleteDocument(uri) }
-            forget()
+        override fun dropped() {
+            quietly { part.delete() }
+            // It holds neither the old file nor the whole new one
+            if (isOverwriting) quietly { deleteDocument(uri) }
+            unfinished.forget()
         }
     }
 
@@ -381,7 +421,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
             if (!part.renameTo(File(folder, name))) throw IOException()
         }
 
-        override fun dropped(started: Boolean) {
+        override fun dropped() {
             part.delete()
         }
     }
@@ -397,6 +437,22 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         // Some file systems keep the time to two seconds only
         changed != null && changed >= saveAsked.readText().toLong() - 2000 &&
             resolver.openFileDescriptor(uri, "r")?.use { it.statSize == 0L } == true
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Whether it is certain that a file of [size] bytes doesn't fit where [uri] is, in the place of what is there. Only
+     * Android's own storage is asked: to answer, a cloud drive's app would fetch the file it has there.
+     */
+    private fun lacksRoom(uri: Uri, size: Long): Boolean = try {
+        uri.authority.orEmpty().substringAfterLast('@').startsWith("com.android.") &&
+            resolver.openFileDescriptor(uri, "r")?.use {
+                val disk = Os.fstatvfs(it.fileDescriptor)
+                // A file takes up whole blocks
+                fun blocks(bytes: Long) = (bytes + disk.f_frsize - 1) / disk.f_frsize
+                it.statSize >= 0 && blocks(size) > blocks(it.statSize) + disk.f_bavail
+            } == true
     } catch (_: Exception) {
         false
     }
