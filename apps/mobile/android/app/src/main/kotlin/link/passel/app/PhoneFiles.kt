@@ -2,6 +2,7 @@ package link.passel.app
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
@@ -174,7 +175,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         // extension to the name, and report.docx would be saved as report.docx.zip
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(typeOf(name) ?: "application/octet-stream")
+            .setType(typeOf(name) ?: UNKNOWN_TYPE)
             .putExtra(Intent.EXTRA_TITLE, name)
         saving = result
         if (!start(intent, SAVE)) {
@@ -256,13 +257,17 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
             val copy = File(folderOf(id), name)
             if (!copy.isFile) return result.success("missing")
 
+            val type = typeOf(name) ?: mediaType
+            val view = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(FileProvider.getUriForFile(activity, authorityOfOpened, copy), type)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Google Play services takes every file of no known type for a wallet pass, and closes again without a word
+            // when it isn't one. Alone, Android would start it at once, and Open would seem to do nothing. The chooser
+            // leaves it out, and says so itself when no other app is left
             activity.startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(
-                        FileProvider.getUriForFile(activity, authorityOfOpened, copy),
-                        typeOf(name) ?: mediaType,
-                    )
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (type != UNKNOWN_TYPE) view
+                else Intent.createChooser(view, null)
+                    .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(WALLET_PASSES))
             )
             result.success("opened")
         } catch (_: ActivityNotFoundException) {
@@ -410,5 +415,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         // Any other plugin's request codes are its own: these only need to differ from them
         const val PICK = 0x5041
         const val SAVE = 0x5053
+
+        const val UNKNOWN_TYPE = "application/octet-stream"
+        val WALLET_PASSES =
+            ComponentName("com.google.android.gms", "com.google.android.gms.pay.deeplink.AliasSavePkPassActivity")
     }
 }
