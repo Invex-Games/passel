@@ -17,8 +17,9 @@ passel.link {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "DENY"
-		# Not a full policy yet: SvelteKit's inline start-up script needs hashes first. This much holds for every page
-		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		# Not a full policy yet: SvelteKit's inline start-up script needs hashes first. This much holds for every page.
+		# The ? leaves a policy the response already has: the API serves files under its own, sandbox
+		?Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 		-Server
 	}

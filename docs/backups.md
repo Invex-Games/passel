@@ -43,6 +43,10 @@ A snapshot holds:
 | `/passel/db/backup.txt` | When, which release was running, and the PostgreSQL and restic versions |
 | `/passel/files/` | The API's files volume |
 
+**The files volume** holds one file per upload, named by an id, and `tmp/` for the uploads still arriving. Their names, owners and types are in the database, so the two are only of use together. When the API starts it deletes, after an hour's grace by the bytes' own age, every file that the database has no record of. So never start the API with the files of one database and another, empty one: `restore-production` replaces both before it starts the API.
+
+A file that is deleted at the moment restic reads it makes restic report an error, and the night count as failed, although the snapshot is saved. If the log's error is `no such file or directory` for a path under `/passel/files`, run the backup again.
+
 The counts and the file list are what a restore is compared against. They are taken a moment apart from the dump and the files, so a row or a file written during the backup can make a restore differ slightly: the checks say so, and name what differs.
 
 ## The owner's one-time setup

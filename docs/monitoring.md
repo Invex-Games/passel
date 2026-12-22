@@ -136,6 +136,21 @@ The API's FCM sender ([Deploying](deploying.md#push-notifications)) logs by what
 
 The lines name an installation only by the start of a hash, never by its id, and never hold a push token, an access token or FCM's answer: only its HTTP status and error code. Explore: `{job="docker", project="passel", service="api"} | json | Category=~"Passel.Api.Push.*|Passel.Api.Devices.*"`.
 
+## Files
+
+What the API logs about files ([0019](decisions/0019-files.md)) names one by its internal id at most, never by its name:
+
+| Level | Line | Means |
+|-|-|-|
+| Warning | `Refused an upload: the disk has ... bytes free` | The disk is down to the margin an upload must leave ([Deploying](deploying.md#files)). Each such upload also answers 507, so three in 10 minutes set off **Passel API 5xx responses**. Links and notes still work. Make room on the disk |
+| Warning | `Could not delete a file's bytes; the sweep will try again` | Its record is gone, so nobody can reach it, but its bytes are still on the disk |
+| Error | `Could not delete the bytes of ... files that nothing refers to` | The sweep failed to delete them too. Someone was told they are gone, so look at the `files` volume's owner and mode: it belongs to the API's user, 1654, with mode 700 |
+| Error | `The files' sweep failed; it runs again later` | Usually PostgreSQL was away. Look at it if it keeps coming, every 15 minutes |
+| Error | `The bytes of file ... are missing: its item is still there` | A download found a record without its bytes: the `files` volume was changed by hand, or restored apart from the database |
+| Information | `Deleted ... uploads that were never sent, and ... files that nothing refers to` | Routine |
+
+Explore: `{job="docker", project="passel", service="api"} | json | Category=~"Passel.Api.Files.*"`.
+
 ## Where to look
 
 **Reaching Grafana.** Grafana listens on the server's loopback address, `127.0.0.1:3300`, so nothing outside the server reaches it. Either:
