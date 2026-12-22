@@ -1,18 +1,26 @@
 package link.passel.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.content.IntentCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    // What another app shared that Dart hasn't taken yet (lib/share/share_intents.dart): the text and
-    // its subject together, so a share with no subject never keeps the last one's
-    private var pendingShare: Map<String, String?>? = null
+    /**
+     * What another app shared (lib/share/share_intents.dart): files, or else a text and its subject together, so a
+     * share with no subject never keeps the last one's.
+     */
+    private class Share(val files: List<Uri>, val text: String?, val subject: String?)
+
+    // The one Dart hasn't taken yet
+    private var pendingShare: Share? = null
     private var shareChannel: MethodChannel? = null
+    private var phoneFiles: PhoneFiles? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored activity, or one opened again from recents, still holds the share it started
@@ -27,6 +35,12 @@ class MainActivity : FlutterActivity() {
 
         pendingShare = shared(intent) ?: return
         shareChannel?.invokeMethod("shared", null)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (phoneFiles?.onActivityResult(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -60,13 +74,24 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // Picking, reading, saving and opening files (lib/files/phone_files.dart)
+        val files = PhoneFiles(this, messenger).also { phoneFiles = it }
+
         // A share to Passel: Dart takes it once, at start and each time "shared" says there's more
         shareChannel = MethodChannel(messenger, "link.passel.app/share").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "takeShare" -> {
-                        result.success(pendingShare)
+                        val share = pendingShare
                         pendingShare = null
+                        when {
+                            share == null -> result.success(null)
+                            share.files.isEmpty() ->
+                                result.success(mapOf("text" to share.text, "subject" to share.subject))
+                            else -> files.describeShared(share.files) { described, unreadable ->
+                                result.success(mapOf("files" to described, "unreadable" to unreadable))
+                            }
+                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -77,6 +102,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         shareChannel?.setMethodCallHandler(null)
         shareChannel = null
+        phoneFiles?.dispose()
+        phoneFiles = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -88,18 +115,30 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * The text of an ACTION_SEND of plain text and its subject, such as the title of a page Chrome shares, or null for
-     * any other intent or one from recents. Dart decides what the subject is worth (lib/api/outgoing.dart).
+     * What an ACTION_SEND or ACTION_SEND_MULTIPLE carries, or null for any other intent, one from recents, or one with
+     * nothing in it. Files win over the text some apps send along with them, such as a caption. Text alone comes with
+     * its subject, such as the title of a page Chrome shares; Dart decides what that is worth (lib/api/outgoing.dart).
      */
-    private fun shared(intent: Intent?): Map<String, String?>? {
-        if (intent == null ||
-            intent.action != Intent.ACTION_SEND ||
-            intent.type?.startsWith("text/plain") != true ||
-            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-        ) return null
+    private fun shared(intent: Intent?): Share? {
+        if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
 
-        // Not always a String: some apps share styled text
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() } ?: return null
-        return mapOf("text" to text, "subject" to intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString())
+        return try {
+            val files = when (intent.action) {
+                Intent.ACTION_SEND ->
+                    listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+                Intent.ACTION_SEND_MULTIPLE ->
+                    IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                        .orEmpty().filterNotNull()
+                else -> return null
+            }
+            if (files.isNotEmpty()) return Share(files, null, null)
+
+            // Not always a String: some apps share styled text
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+            text?.let { Share(emptyList(), it, intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()) }
+        } catch (_: RuntimeException) {
+            // Any app can send an intent, with extras that can't be read
+            null
+        }
     }
 }

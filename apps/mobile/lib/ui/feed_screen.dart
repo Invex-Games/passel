@@ -2,10 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../feed/feed_state.dart';
+import '../files/file_sends.dart';
+import '../files/phone_files.dart';
 import '../providers.dart';
 import '../share/share_intents.dart';
 import 'account_screen.dart';
 import 'devices_screen.dart';
+import 'file_sends_list.dart';
 import 'notification_prompt.dart';
 import 'item_card.dart';
 import 'send_sheet.dart';
@@ -59,7 +62,28 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
 
-    _openSendSheet(initialText: share.text, initialSubject: share.subject);
+    if (share.isFiles && share.files.isEmpty) {
+      _say("Passel can't read what was shared. Try the Files app.");
+      return;
+    }
+
+    _openSendSheet(
+      initialText: share.text,
+      initialSubject: share.subject,
+      files: share.files,
+      unreadable: share.unreadable,
+    );
+  }
+
+  void _say(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+
+  // Files go on their own once the sheet has closed: this says when the last of them has gone
+  void _filesMoved(FileSendsState? before, FileSendsState now) {
+    if ((before?.isBusy ?? false) && !now.isBusy && now.sent > 0) {
+      _say(now.sent == 1 ? 'Sent' : '${now.sent} files sent');
+    }
   }
 
   void _maybeLoadOlder() {
@@ -71,19 +95,20 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   Future<void> _openSendSheet({
     String initialText = '',
     String? initialSubject,
+    List<LocalFile> files = const [],
+    int unreadable = 0,
   }) async {
     _openSheets++;
     final sent = await showSendSheet(
       context,
       initialText: initialText,
       initialSubject: initialSubject,
+      files: files,
+      unreadable: unreadable,
     );
     _openSheets--;
 
-    if (sent && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Sent')));
-    }
+    if (sent && mounted) _say('Sent');
   }
 
   void _openAccount() {
@@ -108,6 +133,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     ref.listen(shareInboxProvider, (_, next) {
       if (next != null) _takeShare();
     });
+    ref.listen(fileSendsProvider, _filesMoved);
 
     // A page that doesn't fill the screen can't be scrolled to fetch the next one
     if (feed.firstPageLoaded &&
@@ -166,6 +192,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
             ],
           ),
           if (showPrompt) const SliverToBoxAdapter(child: NotificationPrompt()),
+          const FileSendsList(),
           if (feed.stream == StreamStatus.signedOut)
             SliverToBoxAdapter(
               child: _Banner(
@@ -297,7 +324,8 @@ class _EmptyFeed extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Send a note, and it appears on your other devices.',
+            'Send a note, a link or a file, and it appears on your other '
+            'devices.',
             style: theme.textTheme.bodyLarge?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

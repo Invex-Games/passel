@@ -7,6 +7,7 @@ import 'package:passel/api/devices.dart';
 import 'package:passel/api/items.dart';
 import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/passel_api.dart';
+import 'package:passel/api/uploads.dart';
 
 /// A fake of the API that follows the contract, driven step by step by a test: every request waits
 /// until the test answers it, and every event stream is a controller the test writes frames to.
@@ -45,6 +46,32 @@ final class FakePasselApi implements PasselApi {
   Future<Item> send(Outgoing outgoing) {
     final request = PendingRequest<Item>(outgoing);
     sendRequests.add(request);
+    return request.future;
+  }
+
+  /// The `POST /api/uploads` requests, in order.
+  final List<PendingUpload> uploads = [];
+
+  @override
+  Future<Upload> upload(
+    UploadSource source, {
+    void Function(int sent)? onProgress,
+    Future<void>? abort,
+  }) {
+    final upload = PendingUpload(source, onProgress);
+    abort?.then((_) => upload.isAborted = true);
+    uploads.add(upload);
+    return upload.future;
+  }
+
+  /// The `GET /api/items/{id}/file` requests, in order, each with the item's id. A test answers one
+  /// with a stream of the bytes.
+  final List<PendingRequest<Stream<List<int>>>> downloads = [];
+
+  @override
+  Future<Stream<List<int>>> download(String id) {
+    final request = PendingRequest<Stream<List<int>>>(id);
+    downloads.add(request);
     return request.future;
   }
 
@@ -124,7 +151,7 @@ final class FakePasselApi implements PasselApi {
 }
 
 /// One request the test answers with [succeed] or [fail].
-final class PendingRequest<T> {
+base class PendingRequest<T> {
   PendingRequest(this.argument);
 
   /// The cursor of a list request, or the [Outgoing] of a send.
@@ -140,10 +167,23 @@ final class PendingRequest<T> {
     _completer.complete(value);
   }
 
-  void fail(ApiException error) {
+  void fail(Exception error) {
     isAnswered = true;
     _completer.completeError(error);
   }
+}
+
+/// An upload on its way: the test says how far it is with [sent], and answers it.
+final class PendingUpload extends PendingRequest<Upload> {
+  PendingUpload(this.source, this._onProgress) : super(source);
+
+  final UploadSource source;
+  final void Function(int sent)? _onProgress;
+
+  /// Whether the app gave it up.
+  bool isAborted = false;
+
+  void sent(int bytes) => _onProgress?.call(bytes);
 }
 
 /// An open `text/event-stream` response.
@@ -197,6 +237,21 @@ Map<String, Object?> toJson(Item item) => switch (item) {
     'url': url,
     'title': title,
   },
+  FileItem(
+    :final id,
+    :final createdAt,
+    :final name,
+    :final size,
+    :final mediaType,
+  ) =>
+    {
+      'kind': 'file',
+      'id': id,
+      'createdAt': createdAt.toIso8601String(),
+      'name': name,
+      'size': size,
+      'mediaType': mediaType,
+    },
 };
 
 final _epoch = DateTime.utc(2026, 12, 17, 10);
@@ -207,6 +262,16 @@ NoteItem note(String id, [String? text]) => NoteItem(
   createdAt: _epoch.add(Duration(seconds: id.hashCode % 1000)),
   text: text ?? 'Note $id',
 );
+
+/// A file with a predictable time.
+FileItem file(String id, {String name = 'Café menu.pdf', int size = 182044}) =>
+    FileItem(
+      id: id,
+      createdAt: _epoch.add(Duration(seconds: id.hashCode % 1000)),
+      name: name,
+      size: size,
+      mediaType: 'application/pdf',
+    );
 
 ItemPage page(List<Item> items, [String? nextCursor]) =>
     ItemPage(items, nextCursor);

@@ -1,0 +1,295 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/api_exception.dart';
+import '../api/items.dart';
+import '../api/passel_api.dart';
+import '../providers.dart';
+import 'file_names.dart';
+import 'phone_files.dart';
+
+/// What a received file is fetched for.
+enum DownloadPurpose { save, open }
+
+/// Where fetching a received file stands. A file that isn't being fetched, and didn't fail, has
+/// none.
+sealed class DownloadStatus {
+  const DownloadStatus(this.purpose);
+
+  final DownloadPurpose purpose;
+}
+
+/// Its bytes are arriving.
+final class Downloading extends DownloadStatus {
+  const Downloading(super.purpose, this.received, this.total);
+
+  final int received;
+  final int total;
+
+  /// How far it is, from 0 to 1.
+  double get progress => total > 0 ? (received / total).clamp(0.0, 1.0) : 0;
+}
+
+/// It wasn't saved or opened, and nothing of it was kept.
+final class DownloadFailed extends DownloadStatus {
+  const DownloadFailed(super.purpose, this.message);
+
+  final String message;
+}
+
+/// Saves received files where the user chooses, and opens them in other apps.
+///
+/// A file is written as it arrives, never held in memory whole, and one that doesn't arrive whole
+/// is deleted. Opening keeps a copy in the app's cache, which another app may only read, until
+/// another file is opened, the session ends or the app starts again.
+///
+/// Android cuts an app off from the network seconds after the user leaves it, so a download doesn't
+/// survive that; trying again starts from the beginning.
+final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
+  /// How much is gathered before it is written: the network brings it in much smaller parts.
+  static const _part = 256 * 1024;
+
+  late PasselApi _api;
+  late PhoneFiles _phone;
+
+  int _epoch = 0;
+  bool _isShown = true;
+
+  // The items the user has asked for that aren't done, each with a token for the asking, and the
+  // downloads among them that can be stopped
+  final Map<String, Object> _asked = {};
+  final Map<String, _Download> _running = {};
+
+  @override
+  Map<String, DownloadStatus> build() {
+    ref.watch(sessionProvider);
+    _api = ref.read(passelApiProvider);
+    _phone = ref.read(phoneFilesProvider);
+    ref.onDispose(_endSession);
+    return const {};
+  }
+
+  void _endSession() {
+    _epoch++;
+    for (final download in _running.values) {
+      download.cancel();
+    }
+    _running.clear();
+    _asked.clear();
+    // Nothing one account received stays for the next
+    unawaited(_phone.forgetOpened());
+  }
+
+  /// Whether the app is on the screen, with the screen on.
+  void appShown(bool isShown) {
+    _isShown = isShown;
+    if (isShown) return;
+    for (final download in _running.values) {
+      download.wasHidden = true;
+    }
+  }
+
+  /// Saves [item] where the user chooses, and answers whether it was saved.
+  Future<bool> save(FileItem item) =>
+      _once(item, DownloadPurpose.save, (current) async {
+        final writer = await _phone.save(savedFileName(item.name));
+        if (writer == null) return false;
+        if (!current()) {
+          await writer.discard();
+          return false;
+        }
+        return _fetch(item, DownloadPurpose.save, writer, current);
+      });
+
+  /// Opens [item] in another app, fetching it first unless its copy is still here.
+  Future<void> open(FileItem item) => _once(item, DownloadPurpose.open, (
+    current,
+  ) async {
+    final name = savedFileName(item.name);
+    var viewed = await _phone.view(item.id, name, item.mediaType);
+
+    if (viewed == ViewResult.missing && current()) {
+      final writer = await _phone.copyToOpen(item.id, name);
+      final whole = await _fetch(item, DownloadPurpose.open, writer, current);
+      // Android doesn't let an app in the background open another: the next tap finds the copy here
+      if (!whole || !current() || !_isShown) return false;
+      viewed = await _phone.view(item.id, name, item.mediaType);
+    }
+
+    if (viewed == ViewResult.noApp && current()) {
+      _show(
+        item.id,
+        const DownloadFailed(
+          DownloadPurpose.open,
+          'No app on this phone opens this kind of file. You can still save '
+          'it.',
+        ),
+      );
+    }
+    return viewed == ViewResult.opened;
+  });
+
+  /// Stops fetching the file of the item [id].
+  void cancel(String id) {
+    final download = _running.remove(id);
+    if (download == null) return;
+    download.cancel();
+    _asked.remove(id);
+    _show(id, null);
+  }
+
+  /// Runs [work] unless something is being done with [item] already.
+  Future<bool> _once(
+    FileItem item,
+    DownloadPurpose purpose,
+    Future<bool> Function(bool Function() current) work,
+  ) async {
+    if (_asked.containsKey(item.id)) return false;
+    final token = _asked[item.id] = Object();
+    final epoch = _epoch;
+    bool current() => epoch == _epoch;
+    _show(item.id, null);
+
+    try {
+      return await work(current);
+    } on PhoneFileException catch (e) {
+      if (current()) {
+        _show(item.id, DownloadFailed(purpose, _phoneMessage(e, purpose)));
+      }
+      return false;
+    } finally {
+      // Cancelled, it may have been asked for again since
+      if (identical(_asked[item.id], token)) _asked.remove(item.id);
+    }
+  }
+
+  /// Fetches [item] into [writer], which it finishes or discards, and answers whether it is whole.
+  Future<bool> _fetch(
+    FileItem item,
+    DownloadPurpose purpose,
+    FileWriter writer,
+    bool Function() current,
+  ) async {
+    final download = _Download();
+    _running[item.id] = download;
+    _show(item.id, Downloading(purpose, 0, item.size));
+
+    // Whether it is still wanted: neither cancelled nor from an earlier session
+    bool wanted() => current() && identical(_running[item.id], download);
+
+    var whole = false;
+    String? failure;
+
+    try {
+      final bytes = await _api.download(item.id);
+      if (!wanted()) {
+        // The request is only given up by cancelling a stream something listens to
+        unawaited(bytes.listen((_) {}).cancel());
+        return false;
+      }
+      final chunks = download.chunks = StreamIterator(bytes);
+
+      final gathered = BytesBuilder(copy: false);
+      var received = 0;
+
+      Future<void> write() async {
+        received += gathered.length;
+        await writer.write(gathered.takeBytes());
+        if (wanted()) {
+          if (_isShown) download.wasHidden = false;
+          _show(item.id, Downloading(purpose, received, item.size));
+        }
+      }
+
+      while (await chunks.moveNext()) {
+        if (!wanted()) return false;
+        gathered.add(chunks.current);
+        if (gathered.length >= _part) await write();
+      }
+      if (!wanted()) return false;
+      if (gathered.isNotEmpty) await write();
+      if (!wanted()) return false;
+
+      if (received != item.size) {
+        throw const ApiException.network('The download ended early');
+      }
+
+      await writer.finish();
+      whole = true;
+      return wanted();
+    } on ApiException catch (e) {
+      failure = _apiMessage(e, purpose, wasHidden: download.wasHidden);
+      return false;
+    } on PhoneFileException catch (e) {
+      failure = _phoneMessage(e, purpose);
+      return false;
+    } finally {
+      download.cancel();
+      if (!whole) await writer.discard();
+      if (wanted()) {
+        _running.remove(item.id);
+        _show(
+          item.id,
+          failure == null ? null : DownloadFailed(purpose, failure),
+        );
+      }
+    }
+  }
+
+  void _show(String id, DownloadStatus? status) {
+    if (status == null && !state.containsKey(id)) return;
+    state = {
+      for (final MapEntry(:key, :value) in state.entries)
+        if (key != id) key: value,
+      id: ?status,
+    };
+  }
+
+  static String _failed(DownloadPurpose purpose) => switch (purpose) {
+    DownloadPurpose.save => 'Not saved',
+    DownloadPurpose.open => 'Not opened',
+  };
+
+  static String _apiMessage(
+    ApiException e,
+    DownloadPurpose purpose, {
+    required bool wasHidden,
+  }) {
+    final why = switch (e) {
+      ApiException(status: null) when wasHidden =>
+        'Android stops a download when you leave Passel or the screen locks. '
+            'Try again, and keep Passel open.',
+      ApiException(status: null) =>
+        'the connection to Passel broke. Try again.',
+      ApiException(status: 404) => 'this file was deleted.',
+      _ => e.message,
+    };
+    return '${_failed(purpose)}: $why';
+  }
+
+  static String _phoneMessage(PhoneFileException e, DownloadPurpose purpose) =>
+      switch ((e.problem, purpose)) {
+        (PhoneFileProblem.noSpace, DownloadPurpose.open) =>
+          'Not opened: this phone is short of space.',
+        (PhoneFileProblem.noSpace, _) => 'Not saved: there is no space for it.',
+        (PhoneFileProblem.busy, _) =>
+          '${_failed(purpose)}: another file is being saved.',
+        (PhoneFileProblem.noApp, _) =>
+          '${_failed(purpose)}: this phone has no app to choose a place with.',
+        (_, DownloadPurpose.save) =>
+          'Not saved: Android could not write it there. Try another place.',
+        _ => 'Not opened: Android could not keep a copy to open.',
+      };
+}
+
+final class _Download {
+  StreamIterator<List<int>>? chunks;
+  bool wasHidden = false;
+
+  void cancel() {
+    unawaited(chunks?.cancel());
+    chunks = null;
+  }
+}

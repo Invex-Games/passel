@@ -1,7 +1,7 @@
 /// The items of the API contract (docs/api/README.md, "Items").
 library;
 
-/// A note or a link. Clients compare ids for equality only, and never sort by them or by
+/// A note, a link or a file. Clients compare ids for equality only, and never sort by them or by
 /// [createdAt].
 sealed class Item {
   const Item({required this.id, required this.createdAt});
@@ -46,6 +46,25 @@ sealed class Item {
           url: url,
           title: title as String?,
         );
+
+      case 'file':
+        final name = json['name'];
+        final size = json['size'];
+        final mediaType = json['mediaType'];
+
+        return name is String &&
+                name.isNotEmpty &&
+                size is int &&
+                size >= 0 &&
+                mediaType is String
+            ? FileItem(
+                id: id,
+                createdAt: when,
+                name: name,
+                size: size,
+                mediaType: mediaType,
+              )
+            : null;
 
       default:
         return null;
@@ -102,6 +121,43 @@ final class LinkItem extends Item {
 
   @override
   String toString() => 'LinkItem($id, $url)';
+}
+
+/// A file: its name, size and type. Its bytes are fetched apart (`GET /api/items/{id}/file`).
+final class FileItem extends Item {
+  const FileItem({
+    required super.id,
+    required super.createdAt,
+    required this.name,
+    required this.size,
+    required this.mediaType,
+  });
+
+  /// The name as it was sent. This phone's file system may be stricter (`savedFileName`).
+  final String name;
+
+  /// How many bytes the file has. It may be 0.
+  final int size;
+
+  /// The type the API told from the first bytes. For an icon only: it isn't exact, and Office
+  /// documents are `application/zip`.
+  final String mediaType;
+
+  @override
+  bool operator ==(Object other) =>
+      other is FileItem &&
+      other.id == id &&
+      other.createdAt == createdAt &&
+      other.name == name &&
+      other.size == size &&
+      other.mediaType == mediaType;
+
+  @override
+  int get hashCode => Object.hash(id, createdAt, name, size, mediaType);
+
+  // Without the name, which is never logged
+  @override
+  String toString() => 'FileItem($id)';
 }
 
 /// One page of the feed, newest first. [nextCursor] is null on the last page.

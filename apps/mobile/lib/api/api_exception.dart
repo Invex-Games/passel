@@ -8,6 +8,7 @@ final class ApiException implements Exception {
     this.status,
     required this.message,
     this.type,
+    this.fields = const {},
     this.unsent = false,
     this.retryAfter,
   });
@@ -36,6 +37,7 @@ final class ApiException implements Exception {
 
     String? message;
     String? type;
+    var fields = const <String>{};
 
     try {
       final json = jsonDecode(body);
@@ -44,6 +46,7 @@ final class ApiException implements Exception {
         if (json['type'] case final String t) type = t;
 
         final errors = json['errors'];
+        if (errors is Map) fields = errors.keys.whereType<String>().toSet();
         final first = errors is Map
             ? errors.values
                   .expand((v) => v is List ? v : const [])
@@ -65,6 +68,7 @@ final class ApiException implements Exception {
       status: status,
       message: message ?? _fallback(status),
       type: type,
+      fields: fields,
     );
   }
 
@@ -76,6 +80,10 @@ final class ApiException implements Exception {
 
   /// The problem's `type` URI, when the response had one.
   final String? type;
+
+  /// The fields a validation problem names in `errors`, such as `uploadId` for a send that names no
+  /// upload waiting to be sent. Empty for any other failure.
+  final Set<String> fields;
 
   /// True when no request that could have taken effect reached the API: getting or renewing the
   /// credentials failed first. A deletion that failed so certainly didn't happen.
@@ -90,6 +98,7 @@ final class ApiException implements Exception {
     status: status,
     message: message,
     type: type,
+    fields: fields,
     unsent: true,
     retryAfter: retryAfter,
   );
@@ -97,12 +106,36 @@ final class ApiException implements Exception {
   /// The `type` of the signup cap's 403: Passel has room for no more accounts.
   static const fullProblemType = 'https://passel.link/problems/full';
 
+  /// The `type`s of an upload's refusals (docs/api/README.md, "The limits"): the file is over
+  /// 100 MB, the user's files would be over 1 GB, and the server's disk is short of space.
+  static const fileTooLargeProblemType =
+      'https://passel.link/problems/file-too-large';
+  static const storageFullProblemType =
+      'https://passel.link/problems/storage-full';
+  static const serverStorageFullProblemType =
+      'https://passel.link/problems/server-storage-full';
+
   /// The credentials were refused: the client stops retrying and shows that it is signed out.
   bool get isUnauthorized => status == 401;
 
   /// A sign-in that would create an account past the signup cap: the client shows "Passel is full".
   /// Recognised by its `type`, the one 403 a client tells apart (docs/api/README.md, "Errors").
   bool get isFull => status == 403 && type == fullProblemType;
+
+  /// An upload over the API's 100 MB.
+  bool get isFileTooLarge => status == 413 && type == fileTooLargeProblemType;
+
+  /// An upload that doesn't fit in the user's 1 GB. Deleting files makes room.
+  bool get isStorageFull => status == 409 && type == storageFullProblemType;
+
+  /// An upload the server's disk has no room for. Nothing the user does helps, and the app doesn't
+  /// send it again on its own.
+  bool get isServerStorageFull =>
+      status == 507 && type == serverStorageFullProblemType;
+
+  /// A send that names an upload the API doesn't have waiting: sent already, over an hour old, or
+  /// never there.
+  bool get isUploadGone => status == 400 && fields.contains('uploadId');
 
   /// Past one of the API's rate limits (docs/api/README.md, "Rate limits"): nothing was read or
   /// changed, and the same request may be sent again after [retryAfter]. Never a sign-out.
@@ -114,6 +147,7 @@ final class ApiException implements Exception {
   static String _fallback(int status) => switch (status) {
     401 => 'Signed out',
     404 => 'Not found',
+    408 => 'Passel stopped waiting for the rest',
     413 => 'Too large to send',
     >= 500 => 'Passel had a problem ($status)',
     _ => 'The request failed ($status)',

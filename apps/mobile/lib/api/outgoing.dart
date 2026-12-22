@@ -1,4 +1,5 @@
-/// What the send sheet sends: a link when the text is one URL the API takes, a note otherwise.
+/// What the app sends: a link when the text is one URL the API takes, a note otherwise, and an
+/// uploaded file.
 library;
 
 /// A send, as the body of `POST /api/items` (docs/api/openapi.yaml, `SendItemRequest`).
@@ -80,6 +81,33 @@ final class OutgoingLink extends Outgoing {
   String toString() => title == null
       ? 'OutgoingLink($url)'
       : 'OutgoingLink($url, title: $title)';
+}
+
+/// An uploaded file: the upload's id, and the name to send it under, already within the API's rules
+/// (`sendableFileName`). The API sends an upload once, however many sends name it.
+final class OutgoingFile extends Outgoing {
+  const OutgoingFile({required this.uploadId, required this.name});
+
+  final String uploadId;
+  final String name;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'file',
+    'uploadId': uploadId,
+    'name': name,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is OutgoingFile && other.uploadId == uploadId && other.name == name;
+
+  @override
+  int get hashCode => Object.hash('file', uploadId, name);
+
+  // Without the name, which is never logged
+  @override
+  String toString() => 'OutgoingFile($uploadId)';
 }
 
 /// The API's longest title (`SendItemValidation.MaxTitleLength`), in UTF-16 code units.

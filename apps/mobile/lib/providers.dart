@@ -12,6 +12,8 @@ import 'auth/google_id_tokens.dart';
 import 'auth/token_store.dart';
 import 'feed/feed_controller.dart';
 import 'feed/feed_state.dart';
+import 'files/file_downloads.dart';
+import 'files/file_sends.dart';
 import 'push/messaging.dart';
 import 'push/notifications.dart';
 import 'push/push_registration.dart';
@@ -90,6 +92,10 @@ final monotonicClockProvider = Provider<Duration Function()>(
       () => _appClock.elapsed,
 );
 
+/// The date and time. Unlike [monotonicClockProvider] it moves on while the phone sleeps, but the
+/// user or the network can change it. Tests replace it.
+final wallClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
 /// The randomness for sign-in nonces.
 final secureRandomProvider = Provider<Random>((ref) => Random.secure());
 
@@ -127,6 +133,28 @@ final randomProvider = Provider<Random>((ref) => Random());
 
 final feedProvider = NotifierProvider<FeedController, FeedState>(
   FeedController.new,
+);
+
+/// The files on their way from this phone.
+final fileSendsProvider = NotifierProvider<FileSends, FileSendsState>(
+  FileSends.new,
+);
+
+/// The received files being saved or opened, by their item's id.
+final fileDownloadsProvider =
+    NotifierProvider<FileDownloads, Map<String, DownloadStatus>>(
+      FileDownloads.new,
+    );
+
+/// Whether a file is on its way, either way: the screen stays on, and Back doesn't close the app.
+final transferringProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(fileSendsProvider.select((sends) => sends.isBusy)) ||
+      ref.watch(
+        fileDownloadsProvider.select(
+          (downloads) => downloads.values.any((d) => d is Downloading),
+        ),
+      ),
 );
 
 /// FCM, when the build has the Firebase options and Firebase started: `main` puts it in place. No

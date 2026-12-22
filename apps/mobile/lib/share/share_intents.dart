@@ -1,30 +1,50 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// The channel to `MainActivity`, which holds the text and subject of the last `ACTION_SEND` of
-/// `text/plain` until Dart takes them.
+import '../files/phone_files.dart';
+
+/// The channel to `MainActivity`, which holds what the last `ACTION_SEND` or `ACTION_SEND_MULTIPLE`
+/// carried until Dart takes it.
 const shareChannel = MethodChannel('link.passel.app/share');
 
-/// What another app shared: its text, and the subject it sent with it, if any, such as the title of
-/// a page Chrome shares. The subject is as the app sent it: `Outgoing.fromText` decides whether it
-/// becomes a link's title.
+/// What another app shared: files, or its text, and the subject it sent with that, if any, such as
+/// the title of a page Chrome shares. The subject is as the app sent it: `Outgoing.fromText`
+/// decides whether it becomes a link's title.
 final class Share {
-  const Share(this.text, {this.subject});
+  const Share(this.text, {this.subject}) : files = const [], unreadable = 0;
+
+  /// Files, and how many more were shared that Passel can't read.
+  const Share.files(this.files, {this.unreadable = 0})
+    : text = '',
+      subject = null;
 
   final String text;
   final String? subject;
+  final List<LocalFile> files;
+  final int unreadable;
+
+  /// Whether files were shared, rather than text.
+  bool get isFiles => files.isNotEmpty || unreadable > 0;
 
   @override
   bool operator ==(Object other) =>
-      other is Share && other.text == text && other.subject == subject;
+      other is Share &&
+      other.text == text &&
+      other.subject == subject &&
+      other.unreadable == unreadable &&
+      listEquals(other.files, files);
 
   @override
-  int get hashCode => Object.hash(text, subject);
+  int get hashCode =>
+      Object.hash(text, subject, unreadable, Object.hashAll(files));
 
   @override
-  String toString() => 'Share($text, subject: $subject)';
+  String toString() => isFiles
+      ? 'Share.files(${files.length}, unreadable: $unreadable)'
+      : 'Share($text, subject: $subject)';
 }
 
 /// What other apps share to Passel, in order: what the app was started with, then each share while
@@ -35,10 +55,17 @@ Stream<Share> platformShares({MethodChannel channel = shareChannel}) {
 
   Future<void> take() async {
     try {
-      final share = await channel.invokeMapMethod<String, String?>('takeShare');
-      final text = share?['text'];
-      if (text != null && text.isNotEmpty) {
-        controller.add(Share(text, subject: share?['subject']));
+      final share = await channel.invokeMapMethod<String, Object?>('takeShare');
+
+      switch (share) {
+        case {'files': final List<Object?> files, 'unreadable': final int more}:
+          final shared = Share.files([
+            for (final file in files) ?LocalFile.tryParse(file),
+          ], unreadable: more);
+          if (shared.isFiles) controller.add(shared);
+
+        case {'text': final String text} when text.isNotEmpty:
+          controller.add(Share(text, subject: share['subject'] as String?));
       }
     } on MissingPluginException {
       // Not on Android, or in a test with no handler: nothing is ever shared
