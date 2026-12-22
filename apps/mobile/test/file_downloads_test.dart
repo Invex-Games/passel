@@ -453,6 +453,32 @@ void main() {
       expect(status(menu), isNull);
     });
 
+    test('goes on being saved when a resync only leaves it for an older '
+        'page', () async {
+      // Sent just before the note, and arrived just after it
+      final late = file('f3', size: 5);
+      api.stream
+        ..created(note('a'))
+        ..created(late);
+      await pumpEventQueue();
+      final saved = downloads().save(late);
+      await pumpEventQueue();
+      final bytes = await body();
+      bytes.add([1, 2]);
+
+      api.stream.resync();
+      await pumpEventQueue();
+      api.pendingLists.single.succeed(page([note('b'), note('a')], 'c1'));
+      await pumpEventQueue();
+      expect(container.read(feedProvider).items.map((i) => i.id), ['b', 'a']);
+
+      bytes.add([3, 4, 5]);
+      await bytes.close();
+      expect(await saved, isTrue);
+      expect(phone.writers.single.isFinished, isTrue);
+      expect(status(late), isNull);
+    });
+
     test('keeps its card when only the API knew it was gone, as the server may '
         'have lost the bytes alone', () async {
       final saved = downloads().save(menu);

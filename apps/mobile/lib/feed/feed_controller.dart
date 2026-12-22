@@ -78,6 +78,10 @@ final class FeedController extends Notifier<FeedState> {
   List<Item> _held = []; // the items that arrived meanwhile, in order
   Timer? _resyncRetryTimer;
 
+  // The items put on top as they arrived, since the last first page. Two of them may be the other way
+  // round than in the API's order, which a page's items are in
+  Set<String> _arrived = {};
+
   // The ids among the deleted ones that only a first page without them told of
   final Set<String> _presumed = {};
 
@@ -94,6 +98,7 @@ final class FeedController extends Notifier<FeedState> {
     _generation++;
     _resyncing = false;
     _held = [];
+    _arrived = {};
     _presumed.clear();
 
     _api = ref.read(passelApiProvider);
@@ -488,6 +493,9 @@ final class FeedController extends Notifier<FeedState> {
     for (final item in _held) {
       items = _withItem(items, item);
     }
+    _arrived = {
+      for (final item in items.take(items.length - page.items.length)) item.id,
+    };
 
     _held = [];
     _resyncing = false;
@@ -509,13 +517,18 @@ final class FeedController extends Notifier<FeedState> {
   /// It has no gaps, so an item it lacks is gone when the list has it above one that the page still
   /// has. One further down may only be on an older page, unless this page is the last.
   ///
-  /// The list may differ from the API's order where two devices sent at once, so this can be wrong
-  /// about one at the page's very end: [_deletedBeside] puts it right.
+  /// The one it is above must have come from a page itself: between two that arrived on their own,
+  /// sent from two devices at once, the list's order says nothing. That leaves an item the API was
+  /// still storing when it answered with that page, which [_deletedBeside] puts right.
   Set<String> _missedDeletions(ItemPage page) {
     final onPage = {for (final item in page.items) item.id};
     final reach = page.nextCursor == null
         ? state.items.length
-        : state.items.lastIndexWhere((item) => onPage.contains(item.id)) + 1;
+        : state.items.lastIndexWhere(
+                (item) =>
+                    onPage.contains(item.id) && !_arrived.contains(item.id),
+              ) +
+              1;
 
     return state.items
         .take(reach)
@@ -538,7 +551,9 @@ final class FeedController extends Notifier<FeedState> {
     if (_resyncing) {
       _held.add(item);
     } else if (!state.deletedIds.contains(item.id)) {
-      state = state.copyWith(items: _withItem(state.items, item));
+      final items = _withItem(state.items, item);
+      if (items.length > state.items.length) _arrived.add(item.id);
+      state = state.copyWith(items: items);
     }
   }
 

@@ -831,10 +831,58 @@ void main() {
       });
     });
 
+    test('is not told from the order in which two items arrived', () {
+      run(() {
+        // Sent from two devices at once: b is the older one, and arrived last
+        resyncWith([note('z')], 'c1');
+        api.stream
+          ..created(note('a'))
+          ..created(note('b'));
+        async.flushMicrotasks();
+        expect(ids(), ['b', 'a', 'z']);
+
+        resyncWith([note('c'), note('a')], 'c2');
+        expect(ids(), ['c', 'a']);
+        expect(feed().deletedIds, isEmpty);
+
+        controller().loadOlder();
+        async.flushMicrotasks();
+        api.pendingLists.single.succeed(page([note('b'), note('z')]));
+        async.flushMicrotasks();
+        expect(ids(), ['c', 'a', 'b', 'z']);
+      });
+    });
+
+    test('is not told from two that arrived during a resync either', () {
+      run(() {
+        api.stream.resync();
+        async.flushMicrotasks();
+        api.stream
+          ..created(note('z'))
+          ..created(note('a'))
+          ..created(note('b'));
+        async.flushMicrotasks();
+        answerFirstPage([note('z')], 'c1');
+        expect(ids(), ['b', 'a', 'z']);
+
+        resyncWith([note('c'), note('a')], 'c2');
+        expect(feed().deletedIds, isEmpty);
+
+        // z came from a page, so what the feed has above it is newer
+        resyncWith([note('c'), note('a'), note('z')], 'c3');
+        api.stream.created(note('d'));
+        async.flushMicrotasks();
+        resyncWith([note('c'), note('z')], 'c4');
+        expect(feed().deletedIds, {'d', 'a'});
+      });
+    });
+
     test('comes back when an older page has it after all', () {
       run(() {
-        // Sent from two devices at once, and here the other way round
-        resyncWith([note('b'), note('a')], 'c1');
+        // The API was still storing b, sent just before a, when it answered with a's page
+        resyncWith([note('a')], 'c1');
+        api.stream.created(note('b'));
+        async.flushMicrotasks();
         resyncWith([note('c'), note('a')], 'c2');
         expect(feed().deletedIds, {'b'});
 
