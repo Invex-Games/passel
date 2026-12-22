@@ -74,6 +74,7 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
             .DependsOn("BuildWeb")
             .DependsOn("TestWeb")
             .DependsOn("TestMobile")
+            // Its job in CI also runs TestMobileKotlin, which isn't named here: Atom would give it a job of its own
             .DependsOn("BuildMobile")
             .DependsOn("TestDeploy")
             .UsesParam(nameof(ImageRegistry))
