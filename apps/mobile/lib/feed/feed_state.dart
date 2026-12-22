@@ -44,8 +44,9 @@ final class FeedState {
 
   final StreamStatus stream;
 
-  /// The ids of the items known to be deleted, from here or another device, since the session began.
-  /// An item can leave [items] without being deleted: a resync drops the older pages.
+  /// The ids of the items deleted, from here or another device, since the session began, as an event,
+  /// the API's answer or a new first page without them tells. One that a later page still has leaves
+  /// it again. An item can leave [items] without being deleted: a resync drops the older pages.
   final Set<String> deletedIds;
 
   bool get hasOlder => nextCursor != null;
