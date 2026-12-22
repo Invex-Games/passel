@@ -20,6 +20,12 @@ public sealed partial class PushQueue(bool enabled, ILogger<PushQueue> logger, s
     /// <summary>How many jobs may wait. Far more than 100 users send and delete in the time FCM takes to answer.</summary>
     private const int Capacity = 1024;
 
+    /// <summary>
+    ///     How many jobs may wait before a deletion's is dropped. All users share the queue and deletions have no rate
+    ///     limit, so a script that deletes thousands of items would otherwise leave no room for anyone's new items.
+    /// </summary>
+    private const int DeletionCapacity = Capacity / 2;
+
     private readonly Channel<PushJob> _jobs = Channel.CreateBounded<PushJob>(new BoundedChannelOptions(Capacity)
     {
         SingleReader = true,
@@ -39,6 +45,13 @@ public sealed partial class PushQueue(bool enabled, ILogger<PushQueue> logger, s
         if (!enabled)
             return;
 
+        if (job is ItemDeletedPush && _jobs.Reader.Count >= DeletionCapacity)
+        {
+            LogNoRoomForDeletion();
+
+            return;
+        }
+
         if (!_jobs.Writer.TryWrite(job))
             LogFull();
     }
@@ -48,6 +61,9 @@ public sealed partial class PushQueue(bool enabled, ILogger<PushQueue> logger, s
 
     [LoggerMessage(LogLevel.Warning, "Dropped a push: the push queue is full")]
     private partial void LogFull();
+
+    [LoggerMessage(LogLevel.Warning, "Dropped the push of a deletion: the push queue is half full")]
+    private partial void LogNoRoomForDeletion();
 }
 
 /// <summary>

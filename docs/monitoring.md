@@ -132,6 +132,7 @@ The API's FCM sender ([Deploying](deploying.md#push-notifications)) logs by what
 | Warning | `Push notifications are off: PASSEL_FCM_SERVICE_ACCOUNT_KEY ... is not set` | Once at startup, when the key is unset. Push is off by choice; nothing else is wrong |
 | Warning | `Gave up a push to installation ... after 4 tries` (or fewer) | FCM was busy or unreachable for about 7 seconds, or asked for a wait of more than a minute; that one push is lost, and the feed is right either way. Many at once mean FCM or the server's outbound network is down |
 | Warning | `Dropped a push: the push queue is full` | Pushes are arriving faster than FCM answers; look for the lines above |
+| Warning | `Dropped the push of a deletion: the push queue is half full` | The same, or someone is deleting thousands of items. New items are still pushed, but a phone may keep the notification of a deleted one |
 | Information | `Removed the push token of installation ...` | FCM said a device's token is gone, such as an uninstalled app. Routine |
 
 The lines name an installation only by the start of a hash, never by its id, and never hold a push token, an access token or FCM's answer: only its HTTP status and error code. Explore: `{job="docker", project="passel", service="api"} | json | Category=~"Passel.Api.Push.*|Passel.Api.Devices.*"`.

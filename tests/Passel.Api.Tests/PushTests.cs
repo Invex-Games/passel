@@ -472,6 +472,30 @@ public sealed class PushTests(ApiFixture fixture)
     }
 
     [Fact]
+    public void Deletions_leave_half_of_the_queue_to_new_items()
+    {
+        using var logs = new CapturedLogs();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+        var queue = new PushQueue(true, factory.CreateLogger<PushQueue>());
+
+        // Nothing reads it, so the 513th deletion finds it half full
+        for (var i = 0; i <= 512; i++)
+            queue.Enqueue(new ItemDeletedPush(Guid.NewGuid(), null, "x7Kp2mQ9vR4tL8wN3bZ6cHf"));
+
+        Assert.Equal(512, queue.Reader.Count);
+        var line = Assert.Single(logs.All);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Contains("push queue is half full", line.Rendered);
+
+        // New items still have the other half
+        for (var i = 0; i < 512; i++)
+            queue.Enqueue(new ItemCreatedPush(Guid.NewGuid(), null, "x7Kp2mQ9vR4tL8wN3bZ6cHf", "note"));
+
+        Assert.Equal(1024, queue.Reader.Count);
+        Assert.Single(logs.All);
+    }
+
+    [Fact]
     public async Task A_send_does_not_wait_for_FCM()
     {
         await using var fcm = await FakeFcm.Start();
