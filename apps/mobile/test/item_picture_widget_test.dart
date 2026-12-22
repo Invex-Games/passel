@@ -250,6 +250,125 @@ void main() {
     );
   });
 
+  group('the height of a picture', () {
+    /// Expects the picture of [id] across its whole card, [height] high.
+    void expectHeight(WidgetTester tester, String id, double height) {
+      final box = tester.getRect(picture(id));
+      final around = tester.getRect(
+        find.descendant(of: card(id), matching: find.byType(Card)),
+      );
+      final name = tester.getRect(find.text('$id.jpg'));
+      expect(box.left, closeTo(around.left + 20, 0.001));
+      expect(box.right, closeTo(around.right - 20, 0.001));
+      expect(box.height, closeTo(height, 0.001));
+      expect(name.top, closeTo(box.bottom + 16, 0.001));
+    }
+
+    double threeQuartersOfWidth(WidgetTester tester, String id) =>
+        tester.getSize(picture(id)).width * 3 / 4;
+
+    // A picture of each shape, and none: the size is the window's and the card's alone
+    for (final (name, size, isLimited) in [
+      ('on a phone held upright', const Size(400, 800), false),
+      ('on a phone held sideways', const Size(800, 400), true),
+      ('on a tablet held upright', const Size(800, 1280), false),
+      ('on a tablet held sideways', const Size(1280, 800), true),
+      ('in the upper half of a split screen', const Size(400, 420), true),
+      ('beside another app on a tablet', const Size(640, 800), true),
+      ('beside another app, in a narrow window', const Size(420, 800), false),
+    ]) {
+      testWidgets('$name is ${isLimited ? 'half the window' : '4:3'}, '
+          'before and after it arrives', (tester) async {
+        final images = [
+          await imageOf(tester, 1024, 768),
+          await imageOf(tester, 100, 1000),
+          await imageOf(tester, 1000, 100),
+        ];
+
+        for (final image in [...images, null]) {
+          await pumpFeed(tester, [photo('a')], size: size);
+          final height = isLimited
+              ? size.height / 2
+              : threeQuartersOfWidth(tester, 'a');
+          expect(height, lessThanOrEqualTo(size.height / 2));
+          expectHeight(tester, 'a', height);
+          final before = tester.getRect(card('a'));
+          final box = tester.getRect(picture('a'));
+          expect(tester.getCenter(icon('a')), box.center);
+
+          if (image == null) {
+            request('a').fail(const ApiException(status: 404, message: 'None'));
+          } else {
+            await arrive(tester, 'a', image);
+            expect(tester.getRect(pixels('a')), box);
+          }
+          await settle(tester);
+          expect(tester.getRect(card('a')), before);
+          expect(tester.getRect(picture('a')), box);
+
+          await unmount(tester);
+        }
+      });
+    }
+
+    testWidgets('follows the phone as it is turned, and the picture with it', (
+      tester,
+    ) async {
+      final photograph = await imageOf(tester, 1024, 768);
+      await pumpFeed(tester, [photo('a')]);
+      await arrive(tester, 'a', photograph);
+      await settle(tester);
+      final upright = tester.getSize(card('a'));
+
+      Size decoded() {
+        final image = tester.widget<RawImage>(pixels('a')).image!;
+        return Size(image.width.toDouble(), image.height.toDouble());
+      }
+
+      expectHeight(tester, 'a', threeQuartersOfWidth(tester, 'a'));
+
+      // Sideways, it is there from the first frame, and then decoded for its new width
+      tester.view.physicalSize = const Size(800, 400);
+      await tester.pump();
+      expectHeight(tester, 'a', 200);
+      expect(tester.getRect(pixels('a')), tester.getRect(picture('a')));
+      expect(opacity(tester, 'a'), 1);
+      await decode(tester);
+      final width = tester.getSize(picture('a')).width;
+      expect(decoded(), Size(width, width * 3 / 4));
+      expect(opacity(tester, 'a'), 1);
+
+      tester.view.physicalSize = const Size(400, 800);
+      await tester.pump();
+      await decode(tester);
+      expect(tester.getSize(card('a')), upright);
+      expect(decoded(), tester.getSize(picture('a')));
+      expect(asked(), 'a');
+
+      await unmount(tester);
+    });
+
+    testWidgets('is the same with the keyboard open', (tester) async {
+      await pumpFeed(tester, [photo('a')], size: const Size(1280, 800));
+      expectHeight(tester, 'a', 400);
+      final before = tester.getSize(card('a'));
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 350);
+      await tester.pump();
+      // The feed did make room for it
+      expect(tester.getSize(find.byType(CustomScrollView)).height, 450);
+      expectHeight(tester, 'a', 400);
+      expect(tester.getSize(card('a')), before);
+
+      // One that arrives meanwhile is no smaller
+      api.stream.created(photo('b'));
+      await settle(tester);
+      expectHeight(tester, 'b', 400);
+
+      await unmount(tester);
+    });
+  });
+
   testWidgets('any other file has its icon beside its name, and no picture', (
     tester,
   ) async {
