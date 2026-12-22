@@ -16,9 +16,11 @@
         onback: () => void;
         /** Signs out, when the popup signed in with Google. Under the development scheme there is no device. */
         onsignout?: () => Promise<void>;
+        /** `compact` in the popup, `large` in a tab. */
+        size?: 'compact' | 'large';
     }
 
-    let { api, user, onback, onsignout }: Props = $props();
+    let { api, user, onback, onsignout, size = 'compact' }: Props = $props();
 
     // The development scheme has no device to describe.
     // svelte-ignore state_referenced_locally
@@ -26,15 +28,15 @@
 </script>
 
 <div class="bg-surface text-on-surface flex min-h-full flex-col font-sans">
-    <AppBar title="Account" subtitle="Signed in as {user}" size="compact">
+    <AppBar title="Account" subtitle="Signed in as {user}" {size}>
         {#snippet trailing()}
             <Button variant="tonal" onclick={onback}>Back</Button>
         {/snippet}
     </AppBar>
 
-    <main class="flex w-full flex-1 flex-col gap-4 p-4">
+    <main class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 {size === 'large' ? 'p-6' : 'p-4'}">
         <DeviceList
-            size="compact"
+            {size}
             load={() => loadDevices(api, description)}
             onsignoutdevice={(device) => api.signOutDevice(device.id)}
             {onsignout}
