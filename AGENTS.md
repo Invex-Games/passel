@@ -34,6 +34,7 @@ The bootstrap prints the line that puts installed tools on your `PATH`. The list
 | Atom's packages, and the API's, AppHost's and tests' NuGet packages (Aspire's match the Aspire CLI) | `Directory.Packages.props` |
 | Node | `.node-version` |
 | npm, Flutter | `_atom/appsettings.json` (`npm-version`, `flutter-version`); npm also in `packageManager` in `package.json` |
+| The Kotlin tests' libraries and the Android they run on | `apps/mobile/android/app/build.gradle.kts`; the Android also in `src/test/resources/robolectric.properties` beside it |
 | npm packages | `package.json` in the root and in each workspace package, locked in `package-lock.json` |
 | Claude Code in the dev container | `.devcontainer/devcontainer.json` |
 | The images' bases (.NET SDK and chiselled ASP.NET, Node, Caddy) | `deploy/images/*/Dockerfile`; PostgreSQL in `deploy/server/compose.yaml` |
@@ -56,17 +57,18 @@ dotnet atom --help
 | `TestApi` | Runs the tests in `Passel.slnx`: the build's unit tests, and the API's integration tests, which start PostgreSQL 18 in Docker with Testcontainers, or use the connection string in `PASSEL_TEST_POSTGRES`, which must be a superuser's: the schema tests create databases and roles |
 | `TestMobile` | Checks the Flutter app's formatting, analyzes it and runs its unit and widget tests |
 | `BuildMobile` | Builds the Flutter app's debug APK. Needs a JDK and the Android SDK, which the bootstrap doesn't install |
+| `TestMobileKotlin` | Runs the unit tests of the Flutter app's Kotlin code (`apps/mobile/android/app/src/test/`) on the JVM, with Robolectric in Android's place and no emulator. Needs JDK 21 or later, in `JAVA_HOME` or on the `PATH`, and the Android SDK |
 | `BuildMobileRelease` | Builds the release APK, signed with the release key from .NET user secrets on `_atom`, and checks it with `apksigner verify` ([docs/android-releases.md](docs/android-releases.md)) |
 | `TestDeploy` | Tests the deploy gate (`deploy/test/gate-tests.sh`), lints the deploy scripts and `eng/*.sh` with shellcheck when it is installed (always in CI), validates both compose files and both Caddyfiles, runs the monitoring stack and its alert rules on Docker (`deploy/test/monitoring-tests.sh`, about a minute), tests the log trim on made-up logs and on Docker (`deploy/test/log-trim-tests.sh`), and tests the backup against a throwaway PostgreSQL and a local restic repository (`deploy/test/backup-tests.sh`). Needs bash, Docker, curl and jq |
 | `BuildImages` | Builds the API and web images from `deploy/images/`, without pushing. Needs Docker; the version is GitVersion's, so run it from a normal clone or give `--image-version` |
-| `PublishImages` | Builds the images and, with `--push-images true`, pushes them to `ghcr.io/invex-games` and hands their digests to `Deploy`. CI runs it on `main` only. Depends on every build and test target: `--skip` leaves them out |
+| `PublishImages` | Builds the images and, with `--push-images true`, pushes them to `ghcr.io/invex-games` and hands their digests to `Deploy`. CI runs it on `main` only. Depends on every build and test target but `TestMobileKotlin`, which CI runs in `BuildMobile`'s job: `--skip` leaves them out |
 | `PublishApk` | Builds the signed release APK with `PublishImages`' version, verifies it, and with `--publish-apk true` attaches it to the GitHub Release `v<version>`. Only CI publishes, in the `production` environment |
 | `Deploy`, `Rollback` | Deploy the published release to the owner's server, or roll it back, through the deploy gate over SSH, then smoke test. Only CI runs them, in the `production` environment ([docs/deploying.md](docs/deploying.md)) |
 | `SmokeTest` | Checks a live site: TLS, HSTS, `/api/health` and its version, the privacy and terms pages, that the development sign-in is refused, and that the refresh endpoint refuses an unknown token with an uncached 401. `--smoke-url`, `--smoke-version`, `--smoke-connect-to` and `--smoke-ca-cert` aim it elsewhere |
 
 `BuildWeb` and `TestWeb` use the pinned Node and npm and install nothing: run `SetupDevEnvironment` first, and again after `package-lock.json` changes.
 
-`TestMobile` and `BuildMobile` use the pinned Flutter and install nothing either, and skip when `PASSEL_SETUP_MOBILE=0`. [apps/mobile/README.md](apps/mobile/README.md) covers running the app.
+`TestMobile`, `BuildMobile` and `TestMobileKotlin` use the pinned Flutter and install nothing either, and skip when `PASSEL_SETUP_MOBILE=0`. [apps/mobile/README.md](apps/mobile/README.md) covers running the app.
 
 ## CI
 
@@ -78,9 +80,9 @@ The GitHub workflows in `.github/workflows/` are generated from the Atom build d
 | `Build` | Every push to `main`, queued, never cancelled | The same jobs but `BuildImages`; then `PublishImages` once they all pass, then `Deploy` and `PublishApk`, which each wait for the owner's approval in `production` |
 | `Rollback` | By hand (`workflow_dispatch`) | `Rollback`, in `production` |
 
-Each job checks out, sets up .NET from `global.json`, runs `bash eng/bootstrap.sh --headless` and then its target. The jobs without Flutter set `PASSEL_SETUP_MOBILE=0`. `BuildMobile` and `PublishApk` add a JDK; the runner image has the Android SDK. The workflow token has no permissions, except `packages: write` for `PublishImages`, `id-token: write` for the deploy jobs (Tailscale's OpenID Connect sign-in) and `contents: write` for `PublishApk` (the release), and the workflows never use `pull_request_target`. Every action is pinned to a full commit SHA in `_atom/Ci.cs`.
+Each job checks out, sets up .NET from `global.json`, runs `bash eng/bootstrap.sh --headless` and then its target. `BuildMobile`'s job then runs `TestMobileKotlin` as well, which needs the same JDK, Android SDK and Gradle downloads. The jobs without Flutter set `PASSEL_SETUP_MOBILE=0`. `BuildMobile` and `PublishApk` add a JDK; the runner image has the Android SDK. The workflow token has no permissions, except `packages: write` for `PublishImages`, `id-token: write` for the deploy jobs (Tailscale's OpenID Connect sign-in) and `contents: write` for `PublishApk` (the release), and the workflows never use `pull_request_target`. Every action is pinned to a full commit SHA in `_atom/Ci.cs`.
 
-- **Gradle's downloads:** Maven Central rate limits the runners (429 Too Many Requests). `BuildMobile` keeps what Gradle downloaded in a GitHub cache keyed on the app's Gradle files, `pubspec.lock` and `_atom/appsettings.json` (Flutter's pin), and falls back to the newest earlier one. `PublishApk` has no cache on purpose: it holds the signing key, and every job of a run on `main`, including those that run npm packages, can write the caches it would restore. Both jobs also have Gradle's own retry, which `apps/mobile/android/gradle.properties` lengthens to about two minutes for each refused dependency request. Those two property names are internal to Gradle: check them when the Gradle wrapper is bumped.
+- **Gradle's downloads:** Maven Central rate limits the runners (429 Too Many Requests). `BuildMobile` keeps what Gradle downloaded in a GitHub cache keyed on the app's Gradle files, `pubspec.lock` and `_atom/appsettings.json` (Flutter's pin), and falls back to the newest earlier one. The Android that the Kotlin tests run on is among them: Robolectric would fetch that jar itself while the tests run, so `apps/mobile/android/app/build.gradle.kts` has Gradle fetch it. `PublishApk` has no cache on purpose: it holds the signing key, and every job of a run on `main`, including those that run npm packages, can write the caches it would restore. Both jobs also have Gradle's own retry, which `apps/mobile/android/gradle.properties` lengthens to about two minutes for each refused dependency request. Those two property names are internal to Gradle: check them when the Gradle wrapper is bumped.
 - **Regenerating:** any `dotnet atom` run without `--headless` regenerates the workflows; `dotnet atom Gen` does only that. Commit them with the change to `_atom/`.
 - **The stale check:** a run with `--headless`, as every CI step is, fails with "One or more workflows are out of date" when the committed workflows differ from what the definition generates. The bootstrap gets `--headless` in CI for that reason: without it, `SetupDevEnvironment` would regenerate them on the runner first.
 - **Line endings:** on Windows the generator writes CRLF; git stores LF (`.gitattributes`), and the check ignores line endings.
@@ -117,6 +119,7 @@ The Android app stays outside Aspire: start an emulator, then `flutter run` in `
 | `apps/web/` | The SvelteKit web app, with the static adapter and the PWA plugin |
 | `apps/extension/` | The WXT Chrome extension (Manifest V3): the popup, the background service worker, and the same app in a tab (`entrypoints/files/`), which sends files and saves large ones |
 | `apps/mobile/` | The Flutter app for Android |
+| `apps/mobile/android/app/src/test/` | The tests of the app's Kotlin code. `Phone.kt` runs the real `MainActivity`, called over its channels as Dart calls it, and can end the app at any moment and start it again from the disk as it was then |
 | `apps/mobile/lib/theme/passel_tokens.g.dart` | The tokens as Dart constants for the Flutter app, generated from `packages/ui` |
 | `Passel.slnx` | The .NET solution: the API, the AppHost and the tests (not `_atom/` itself) |
 | `src/Passel.Api/` | The API: .NET minimal APIs on Marten and PostgreSQL. `Database/` holds its schema setup: the `db-migrate` command, the startup check and `roles.sql` ([docs/database.md](docs/database.md)). `Files/` keeps the files' bytes on the disk ([0019](docs/decisions/0019-files.md)); locally in `.files/`, which git ignores |

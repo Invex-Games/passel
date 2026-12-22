@@ -1,13 +1,15 @@
 namespace Atom.Targets;
 
 /// <summary>
-///     Tests and builds the Flutter app in <c>apps/mobile</c> with the pinned Flutter. Neither installs anything:
+///     Tests and builds the Flutter app in <c>apps/mobile</c> with the pinned Flutter. None of them installs anything:
 ///     <c>SetupDevEnvironment</c> installs Flutter and runs <c>flutter pub get</c>. With <c>PASSEL_SETUP_MOBILE=0</c>
-///     both skip, as the setup does.
+///     they skip, as the setup does.
 /// </summary>
 internal interface IMobileApp : IFlutterHelper
 {
     string MobileAppDirectory => Path.Combine(RepositoryRoot, "apps", "mobile");
+
+    string AndroidDirectory => Path.Combine(MobileAppDirectory, "android");
 
     // The Firebase options (0014): public values, kept as repository variables, which the app gets as build values
     // and its Gradle build writes as Android string resources (apps/mobile/android/app/build.gradle.kts)
@@ -104,6 +106,37 @@ internal interface IMobileApp : IFlutterHelper
 
                 Logger.LogInformation("Built {Apk}",
                     Path.Combine(MobileAppDirectory, "build", "app", "outputs", "flutter-apk", "app-debug.apk"));
+            });
+
+    Target TestMobileKotlin =>
+        t => t
+            .DescribedAs("Runs the unit tests of the Flutter app's Kotlin code; needs JDK 21 or later and the Android SDK")
+            .Executes(async cancellationToken =>
+            {
+                if (await RequireMobileFlutter(cancellationToken) is not { } flutter)
+                    return;
+
+                try
+                {
+                    // Builds nothing: it writes the Gradle wrapper and local.properties, which git ignores
+                    await Run(flutter.Command,
+                        ["build", "apk", "--config-only", "--debug", "--no-pub"],
+                        MobileAppDirectory,
+                        cancellationToken: cancellationToken);
+
+                    await Run(Path.Combine(AndroidDirectory, IsWindows ? "gradlew.bat" : "gradlew"),
+                        [":app:testDebugUnitTest", "--console=plain"],
+                        AndroidDirectory,
+                        cancellationToken: cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new StepFailedException(
+                        "The Kotlin tests failed or couldn't run. They need JDK 21 or later, in JAVA_HOME or on the PATH, " +
+                        "and the Android SDK (ANDROID_HOME), which the bootstrap doesn't install. The report is " +
+                        Path.Combine(MobileAppDirectory, "build", "app", "reports", "tests", "testDebugUnitTest", "index.html"),
+                        ex);
+                }
             });
 
     /// <summary>

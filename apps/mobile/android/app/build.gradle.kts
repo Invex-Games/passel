@@ -1,9 +1,18 @@
 import java.util.Base64
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// The Android that the Kotlin tests (src/test) run on. Robolectric would fetch this jar itself while the tests run, past
+// Gradle's retries and CI's cache. It has to be the one Robolectric's version has for the sdk that
+// src/test/resources/robolectric.properties names: with another one, the tests fail and name the jar they want
+val robolectricAndroid = configurations.create("robolectricAndroid") {
+    isCanBeConsumed = false
+    isTransitive = false
 }
 
 android {
@@ -37,6 +46,22 @@ android {
     buildFeatures {
         // AGP 9 turns resValue off by default
         resValues = true
+    }
+
+    testOptions {
+        unitTests {
+            // They run with the app's own manifest and resources, such as its FileProvider's
+            isIncludeAndroidResources = true
+
+            all { tests ->
+                tests.inputs.files(robolectricAndroid)
+                tests.jvmArgumentProviders.add(CommandLineArgumentProvider {
+                    listOf("-Drobolectric.dependency.dir=${robolectricAndroid.singleFile.parent}")
+                })
+                // CI keeps only the log, not the report
+                tests.testLogging.exceptionFormat = TestExceptionFormat.FULL
+            }
+        }
     }
 
     // The release key comes from the environment, which `dotnet atom BuildMobileRelease` and `PublishApk`
@@ -75,6 +100,13 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1") {
+        // 165 MB of native libraries for Android's drawing and databases, which robolectric.properties does without
+        exclude(module = "nativeruntime-dist-compat")
+    }
+    robolectricAndroid("org.robolectric:android-all-instrumented:16-robolectric-13921718-2-i7")
 }
 
 /**

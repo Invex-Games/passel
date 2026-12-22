@@ -143,6 +143,9 @@ internal interface IBuild : IWorkflowBuildDefinition,
         new(nameof(BuildWeb)) { Options = Ci.Steps(mobile: false) },
         new(nameof(TestWeb)) { Options = Ci.Steps(mobile: false) },
         new(nameof(TestMobile)) { Options = Ci.Steps(mobile: true) },
-        new(nameof(BuildMobile)) { Options = [..Ci.Steps(mobile: true), Ci.SetupJava, Ci.CacheGradle] },
+        new(nameof(BuildMobile))
+        {
+            Options = [..Ci.Steps(mobile: true), Ci.SetupJava, Ci.CacheGradle, Ci.ThenRun(nameof(TestMobileKotlin))],
+        },
     ];
 }

@@ -100,6 +100,20 @@ internal static class Ci
     ];
 
     /// <summary>
+    ///     Runs another target in the same job, after the job's own and only once that has passed, for one that needs
+    ///     what the job has already set up, downloaded and built.
+    /// </summary>
+    public static IBuildOption ThenRun(string target) => new GitHubCustomAdditionalStep
+    {
+        Order = 100,
+        Step = new Step.RunStep
+        {
+            Name = target,
+            Run = [$"dotnet run --project _atom/_atom.csproj -- {target} --skip --headless"],
+        },
+    };
+
+    /// <summary>
     ///     A JDK for the APK build. The runner image already has the Android SDK, in <c>ANDROID_HOME</c>, and Gradle
     ///     downloads any platform or NDK the build needs that it lacks.
     /// </summary>
