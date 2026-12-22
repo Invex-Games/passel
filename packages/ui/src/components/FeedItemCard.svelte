@@ -90,19 +90,6 @@
                 <p class="text-title-medium font-semibold wrap-anywhere"><bdi>{item.name}</bdi></p>
                 <p class="text-body-medium opacity-80">{[fileTypeLabel(type), formatSize(item.size)].filter(Boolean).join(' · ')}</p>
             </div>
-            {#if onsave}
-                <!-- While it saves, the button stays where it is, so it keeps the keyboard focus, and does nothing. -->
-                <div class="shrink-0" bind:this={saveButton}>
-                    <Button
-                        aria-label="{saving ? 'Saving' : 'Save'} {item.name}"
-                        aria-disabled={saving}
-                        class={saving ? 'opacity-60' : ''}
-                        onclick={startSave}
-                    >
-                        {saving ? 'Saving' : 'Save'}
-                    </Button>
-                </div>
-            {/if}
         </div>
         {#if save?.phase === 'saving'}
             {@const progress = `${formatSize(save.received)} of ${formatSize(item.size)}`}
@@ -116,10 +103,6 @@
         {:else if save?.phase === 'failed'}
             <p class="bg-error-container text-on-error-container text-body-large mt-3 rounded-lg px-4 py-3" role="alert">{save.message}</p>
         {/if}
-        <!-- Always present, so that screen readers announce the word when it appears in it. -->
-        <p class="text-label-large font-medium {save?.phase === 'saved' ? 'mt-3' : ''}" role="status">
-            {save?.phase === 'saved' ? 'Saved' : ''}
-        </p>
     {:else if link}
         <a
             href={link.href}
@@ -133,7 +116,26 @@
     {:else}
         <p class="text-body-large break-all">{item.url}</p>
     {/if}
-    <p class="text-label-medium mt-3 opacity-70">
-        <span class="sr-only">{kinds[item.kind]}, sent </span><time datetime={item.createdAt}>{time}</time>
-    </p>
+    <div class="mt-3 flex items-end justify-between gap-3">
+        <p class="text-label-medium opacity-70">
+            <span class="sr-only">{kinds[item.kind]}, sent </span><time datetime={item.createdAt}>{time}</time>
+        </p>
+        {#if item.kind === 'file' && onsave}
+            <div class="flex items-center gap-4">
+                <!-- Always present, so that screen readers announce the word when it appears in it. -->
+                <p class="text-label-large font-medium" role="status">{save?.phase === 'saved' ? 'Saved' : ''}</p>
+                <!-- While it saves, the button stays where it is, so it keeps the keyboard focus, and does nothing. -->
+                <div bind:this={saveButton}>
+                    <Button
+                        aria-label="{saving ? 'Saving' : 'Save'} {item.name}"
+                        aria-disabled={saving}
+                        class={saving ? 'opacity-60' : ''}
+                        onclick={startSave}
+                    >
+                        {saving ? 'Saving' : 'Save'}
+                    </Button>
+                </div>
+            </div>
+        {/if}
+    </div>
 </article>

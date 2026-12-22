@@ -277,8 +277,8 @@
 </div>
 
 {#snippet fileActions()}
-    <div bind:this={fileButton}>
-        <Button variant="tonal" size="large" disabled={current.status === 'signed-out'} onclick={chooseFiles}>
+    <div class="shrink-0" bind:this={fileButton}>
+        <Button variant="tonal" size="large" class="whitespace-nowrap" disabled={current.status === 'signed-out'} onclick={chooseFiles}>
             <svg viewBox="0 0 24 24" class="size-5 fill-current" aria-hidden="true">
                 <path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z" />
             </svg>
@@ -288,7 +288,7 @@
     {#if files}
         <input bind:this={picker} type="file" multiple hidden aria-label="Files to send" onchange={(event) => chosen(event.currentTarget)} />
         {#if size === 'large'}
-            <p class="text-body-small text-on-surface-variant hidden sm:block">Up to {formatSize(maxFileSize)} each. You can drop or paste them too.</p>
+            <p class="text-body-small text-on-surface-variant hidden sm:block">Or drop or paste files here, up to {formatSize(maxFileSize)} each.</p>
         {/if}
     {/if}
 {/snippet}
