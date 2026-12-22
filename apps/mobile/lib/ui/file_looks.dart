@@ -81,7 +81,8 @@ String formatSize(int bytes) {
   return '$text $unit';
 }
 
-/// A file's icon in a rounded shape, its name in large type, and a line about it.
+/// A file's icon in a rounded shape, its name in large type, and a line about it. With a [picture],
+/// that is in the icon's place: across the whole width, above the text.
 class FileSummary extends StatelessWidget {
   const FileSummary({
     super.key,
@@ -90,6 +91,7 @@ class FileSummary extends StatelessWidget {
     required this.size,
     required this.background,
     required this.foreground,
+    this.picture,
   });
 
   final String name;
@@ -102,10 +104,39 @@ class FileSummary extends StatelessWidget {
   final Color background;
   final Color foreground;
 
+  final Widget? picture;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final look = fileLook(mediaType, name);
+
+    final about = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          name,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: text.titleLarge?.copyWith(color: foreground),
+        ),
+        Text(
+          size == null ? look.label : '${look.label}, ${formatSize(size!)}',
+          style: text.bodyLarge?.copyWith(
+            color: foreground.withValues(alpha: 0.8),
+          ),
+        ),
+      ],
+    );
+
+    if (picture case final picture?) {
+      return MergeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [picture, const SizedBox(height: 16), about],
+        ),
+      );
+    }
 
     return MergeSemantics(
       child: Row(
@@ -120,27 +151,7 @@ class FileSummary extends StatelessWidget {
             child: Icon(look.icon, size: 32, color: foreground),
           ),
           const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.titleLarge?.copyWith(color: foreground),
-                ),
-                Text(
-                  size == null
-                      ? look.label
-                      : '${look.label}, ${formatSize(size!)}',
-                  style: text.bodyLarge?.copyWith(
-                    color: foreground.withValues(alpha: 0.8),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          Expanded(child: about),
         ],
       ),
     );

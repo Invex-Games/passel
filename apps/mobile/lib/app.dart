@@ -78,10 +78,11 @@ class _HomeState extends ConsumerState<_Home> {
   }
 
   // Android cuts the app off from the network soon after it leaves the screen, which is then why a
-  // file on its way stopped
+  // file on its way stopped. No card is on the screen then either
   void _shown(bool isShown) {
     ref.read(fileSendsProvider.notifier).appShown(isShown);
     ref.read(fileDownloadsProvider.notifier).appShown(isShown);
+    ref.read(thumbnailsProvider.notifier).appShown(isShown);
   }
 
   @override

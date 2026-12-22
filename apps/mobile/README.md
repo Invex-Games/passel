@@ -1,6 +1,6 @@
 # Passel for Android
 
-The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link, a note or a file, which text or files shared from another app open, saving and opening the files that arrive, deleting any item from every device, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
+The Flutter app: Google sign-in, the feed, newest first and live, a sheet to send a link, a note or a file, which text or files shared from another app open, saving and opening the files that arrive, with a small picture on the card of each image, deleting any item from every device, notifications of what is sent from other devices, a device list that signs other devices out, and an account page that deletes the account. It is built against the API contract in [docs/api](../../docs/api/), and themed from the design tokens in `packages/ui`.
 
 ## Build and test
 
@@ -149,6 +149,17 @@ Going on in the background would take a foreground service or a user-initiated d
 - **Open** fetches the file into the app's cache and hands it to another app as a `content://` address that it may only read (`FileProvider`). A web page, an SVG image or an XML file opens as the text the API says it is ([0019](../../docs/decisions/0019-files.md)), from a copy with `.txt` added to its name, so that no browser runs what is in it. When Android knows no type for the file, it always shows its chooser, because Google Play services claims every such file as a wallet pass and then does nothing with it. An Android app (`.apk`) isn't fetched: Android's installer refuses an app without the permission to install others, and says nothing, so Passel says to save the file and open it from the Files app.
 - **The copy goes** when another file is opened, when its item is deleted, when the session ends and when the app starts again, so opening the same file twice in a row fetches it once.
 
+### Thumbnails
+
+The card of an image shows a small picture of it, from `GET /api/items/{id}/thumbnail` ([the contract](../../docs/api/README.md#thumbnails)). `lib/files/thumbnails.dart` holds the rules, and `lib/ui/item_picture.dart` the picture.
+
+- **The place for it** is always 4:3, across the card and above the file's name, and the picture fills it, cropped from the centre. Until the picture arrives, and for good when there is none, the image icon stands there on a tonal surface, so the card never changes size. The surface is behind a transparent picture too. The picture fades in, or appears at once with reduced motion. A screen reader hears the name, the type and the size, and nothing of the picture.
+- **Which files:** any whose `mediaType` starts with `image/`. The API knows which formats have a picture, so the app keeps no list of them.
+- **Only what is on the screen:** the app asks once the place for the picture is on the screen, for four at a time, and gives a request up when it leaves, when another page covers the feed and when the user leaves the app. The list builds its cards a little before they are on the screen, so being built isn't enough. During a fast scroll the app waits until the list slows down.
+- **No picture:** after a 404, as for a HEIC photo, the app doesn't ask for that item again until it is started again. After a 429 it asks for no picture at all until `Retry-After` has passed. After any other failure, such as no answer or a server fault, it asks again when the card is next shown, never on its own.
+- **In memory only,** and never on the phone's storage: 16 MB of pictures as they arrived, those shown longest ago going first, but never one that is on the screen. Each is decoded for its own card alone, no larger than it is shown, and that copy goes with the card. Flutter's own image cache isn't used, since it would hold a picture after its item is deleted.
+- **Forgotten** as soon as the item leaves the feed: deleted here or on another device, missing from the first page after a reconnect, or gone with the older pages, which that page replaces. Signing out, deleting the account and signing in as another user forget them all.
+
 ### What is never kept or told
 
 No file name, address or content goes into a log, an error report or a notification: `PhoneFiles.kt` answers a failure with a code alone, since an exception's own text may hold a name. Android's own apps do log the names of files shared or saved through them. Sending leaves no copy in the app, and signing out gives up what is on its way and deletes the copy that was opened.
@@ -184,11 +195,11 @@ A release build reports the app's unhandled errors to `POST /api/client-errors` 
 | `lib/auth/` | Google sign-in, Passel's tokens and refreshing them, and their secure storage |
 | `lib/errors/` | The error reporter and its hooks |
 | `lib/feed/` | The feed's state: resync, live events, paging, late responses, and deleting items |
-| `lib/files/` | The files on their way, those being saved or opened, their names, and the channel to `PhoneFiles.kt` |
+| `lib/files/` | The files on their way, those being saved or opened, the pictures of images, the files' names, and the channel to `PhoneFiles.kt` |
 | `lib/push/` | Registering for push, the background handler, the notifications and what push keeps in secure storage |
 | `lib/share/` | The text or files other apps share, from `MainActivity` |
 | `lib/theme/` | The theme from the tokens (`passel_tokens.g.dart` is generated: don't edit it), and spring motion |
-| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards and the dialog that deletes one, the files on their way, the send sheet, the notification prompt and the device list |
+| `lib/ui/` | The sign-in and "Passel is full" pages, the feed screen, item cards with their pictures and the dialog that deletes one, the files on their way, the send sheet, the notification prompt and the device list |
 | `test/support/` | Fakes of the API, its auth endpoints, Google, the token store, FCM, the notifications and the phone's files, driven step by step by the tests |
 | `tool/` | The [stub API](#run-it) |
 | `assets/fonts/` | Roboto Flex, under the SIL Open Font License |

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HandshakeException;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -195,17 +196,153 @@ void main() {
     });
   });
 
-  group('downloading', () {
-    HttpPasselApi downloading(
-      Future<http.StreamedResponse> Function(http.BaseRequest request) answer, {
-      Duration stallLimit = const Duration(minutes: 1),
-    }) => HttpPasselApi(
-      client: MockClient.streaming((request, _) => answer(request)),
-      baseUri: base,
-      credentials: const DevCredentials('dev'),
-      downloadStallLimit: stallLimit,
+  HttpPasselApi downloading(
+    Future<http.StreamedResponse> Function(http.BaseRequest request) answer, {
+    Duration stallLimit = const Duration(minutes: 1),
+    Credentials credentials = const DevCredentials('dev'),
+  }) => HttpPasselApi(
+    client: MockClient.streaming((request, _) => answer(request)),
+    baseUri: base,
+    credentials: credentials,
+    downloadStallLimit: stallLimit,
+  );
+
+  group('a thumbnail', () {
+    http.StreamedResponse answer(
+      int status, {
+      List<List<int>> body = const [],
+      Map<String, String> headers = const {},
+    }) => http.StreamedResponse(
+      Stream.fromIterable(body),
+      status,
+      headers: headers,
     );
 
+    Matcher failsWith(int? status) =>
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', status));
+
+    test('is the whole body, asked for with the access token', () async {
+      late http.BaseRequest seen;
+      final api = downloading((request) async {
+        seen = request;
+        return answer(
+          200,
+          body: [
+            [1, 2],
+            [3],
+          ],
+        );
+      });
+
+      expect(await api.thumbnail('f/1'), Uint8List.fromList([1, 2, 3]));
+      expect(seen.method, 'GET');
+      expect('${seen.url}', 'https://passel.link/api/items/f%2F1/thumbnail');
+      expect(seen.headers['Authorization'], 'Dev dev');
+      expect(seen.headers['Accept'], 'image/webp');
+    });
+
+    test('there is none of is a 404', () async {
+      final api = downloading((_) async => answer(404));
+
+      await expectLater(api.thumbnail('f1'), failsWith(404));
+    });
+
+    test('to ask for again later says when', () async {
+      final api = downloading(
+        (_) async => answer(429, headers: {'retry-after': '7'}),
+      );
+
+      await expectLater(
+        api.thumbnail('f1'),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.retryAfter,
+            'retryAfter',
+            const Duration(seconds: 7),
+          ),
+        ),
+      );
+    });
+
+    test('is asked for once more with renewed credentials', () async {
+      final seen = <String?>[];
+      final api = downloading((request) async {
+        seen.add(request.headers['Authorization']);
+        return seen.length == 1
+            ? answer(401)
+            : answer(
+                200,
+                body: [
+                  [1],
+                ],
+              );
+      }, credentials: _Renewing());
+
+      expect(await api.thumbnail('f1'), [1]);
+      expect(seen, ['Bearer 1', 'Bearer 2']);
+    });
+
+    test('can be given up before the API answers', () async {
+      late http.BaseRequest seen;
+      final api = downloading((request) async {
+        seen = request;
+        await (request as http.Abortable).abortTrigger;
+        throw http.RequestAbortedException(request.url);
+      });
+
+      final abort = Completer<void>();
+      final given = expectLater(
+        api.thumbnail('f1', abort: abort.future),
+        failsWith(null),
+      );
+      await pumpEventQueue();
+      expect(seen, isA<http.Abortable>());
+      abort.complete();
+      await given;
+    });
+
+    test('that breaks off or stops arriving is a failure', () async {
+      final broken = downloading(
+        (_) async => http.StreamedResponse(
+          Stream.multi((body) {
+            body
+              ..add([1])
+              ..addError(http.ClientException('gone'));
+          }),
+          200,
+        ),
+      );
+      await expectLater(broken.thumbnail('f1'), failsWith(null));
+
+      final stuck = StreamController<List<int>>();
+      addTearDown(stuck.close);
+      final stalled = downloading(
+        (_) async => http.StreamedResponse(stuck.stream, 200),
+        stallLimit: const Duration(milliseconds: 10),
+      );
+      await expectLater(stalled.thumbnail('f1'), failsWith(null));
+      expect(stuck.hasListener, isFalse);
+    });
+
+    test('that never ends is given up', () async {
+      var isCancelled = false;
+      final endless = StreamController<List<int>>(
+        onCancel: () => isCancelled = true,
+      );
+      final api = downloading(
+        (_) async => http.StreamedResponse(endless.stream, 200),
+      );
+
+      final given = expectLater(api.thumbnail('f1'), failsWith(null));
+      endless
+        ..add(Uint8List(HttpPasselApi.maxThumbnailSize))
+        ..add([1]);
+      await given;
+      expect(isCancelled, isTrue);
+    });
+  });
+
+  group('downloading', () {
     test('streams the bytes, and stops when it is cancelled', () async {
       late http.BaseRequest seen;
       final body = StreamController<List<int>>();

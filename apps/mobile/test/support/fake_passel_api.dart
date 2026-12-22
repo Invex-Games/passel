@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:passel/api/api_exception.dart';
 import 'package:passel/api/devices.dart';
@@ -72,6 +73,23 @@ final class FakePasselApi implements PasselApi {
   Future<Stream<List<int>>> download(String id) {
     final request = PendingRequest<Stream<List<int>>>(id);
     downloads.add(request);
+    return request.future;
+  }
+
+  /// The `GET /api/items/{id}/thumbnail` requests, in order.
+  final List<PendingThumbnail> thumbnails = [];
+
+  /// The ids of the thumbnails on their way: neither answered nor given up.
+  List<String> get pendingThumbnails => [
+    for (final t in thumbnails)
+      if (!t.isAnswered && !t.isAborted) t.id,
+  ];
+
+  @override
+  Future<Uint8List> thumbnail(String id, {Future<void>? abort}) {
+    final request = PendingThumbnail(id);
+    abort?.then((_) => request.isAborted = true);
+    thumbnails.add(request);
     return request.future;
   }
 
@@ -196,6 +214,16 @@ final class PendingUpload extends PendingRequest<Upload> {
   void sent(int bytes) => _onProgress?.call(bytes);
 }
 
+/// A thumbnail on its way.
+final class PendingThumbnail extends PendingRequest<Uint8List> {
+  PendingThumbnail(this.id) : super(id);
+
+  final String id;
+
+  /// Whether the app gave it up.
+  bool isAborted = false;
+}
+
 /// An open `text/event-stream` response.
 final class FakeEventStream {
   FakeEventStream() {
@@ -274,14 +302,21 @@ NoteItem note(String id, [String? text]) => NoteItem(
 );
 
 /// A file with a predictable time.
-FileItem file(String id, {String name = 'Café menu.pdf', int size = 182044}) =>
-    FileItem(
-      id: id,
-      createdAt: _epoch.add(Duration(seconds: id.hashCode % 1000)),
-      name: name,
-      size: size,
-      mediaType: 'application/pdf',
-    );
+FileItem file(
+  String id, {
+  String name = 'Café menu.pdf',
+  int size = 182044,
+  String mediaType = 'application/pdf',
+}) => FileItem(
+  id: id,
+  createdAt: _epoch.add(Duration(seconds: id.hashCode % 1000)),
+  name: name,
+  size: size,
+  mediaType: mediaType,
+);
+
+/// An image file with a predictable time.
+FileItem photo(String id) => file(id, name: '$id.jpg', mediaType: 'image/jpeg');
 
 ItemPage page(List<Item> items, [String? nextCursor]) =>
     ItemPage(items, nextCursor);
