@@ -636,8 +636,8 @@ void main() {
     });
   });
 
-  group('a send with no answer that is in the feed after all', () {
-    test('is done, whether the feed heard before or after', () {
+  group('a file like one whose send had no answer, new in the feed', () {
+    test('has the API asked, whether the feed heard before or after', () {
       run(() {
         add([localFile('a')]);
         uploaded();
@@ -646,8 +646,12 @@ void main() {
 
         api.stream.created(file('f1', name: 'a', size: 1000));
         flush();
+        expect(api.sendRequests, hasLength(2));
+        expect(api.sendRequests.last.argument, api.sendRequests.first.argument);
+        sendFails(uploadGone);
         expect(state().files, isEmpty);
         expect(state().sent, 1);
+        expect(feed(), ['f1']);
 
         // And with the event ahead of the lost answer
         add([localFile('b')]);
@@ -656,7 +660,54 @@ void main() {
         flush();
         expect(status(), isA<SendFinishing>());
         sendFails(lost);
+        expect(api.sendRequests, hasLength(4));
+        sendFails(uploadGone);
         expect(state().files, isEmpty);
+        expect(api.uploads, hasLength(2));
+      });
+    });
+
+    test('may be another device\'s, and then this one is still sent', () {
+      run(() {
+        add([localFile('a')]);
+        uploaded();
+        sendFails(lost);
+
+        api.stream.created(file('theirs', name: 'a', size: 1000));
+        flush();
+        sent('f1', 'a');
+        expect(state().files, isEmpty);
+        expect(feed(), ['f1', 'theirs']);
+      });
+    });
+
+    test('is a reason to ask only once', () {
+      run(() {
+        add([localFile('a')]);
+        uploaded();
+        sendFails(lost);
+        api.stream.created(file('f1', name: 'a', size: 1000));
+        flush();
+        sendFails(lost);
+
+        expect(failed().message, contains('may have arrived'));
+        api.stream.created(note('n1'));
+        flush();
+        expect(api.sendRequests, hasLength(2));
+      });
+    });
+
+    test('is no reason once the API may have deleted the upload', () {
+      run(() {
+        add([localFile('a')]);
+        uploaded();
+        sendFails(lost);
+        pass(const Duration(minutes: 56));
+
+        api.stream.created(file('f1', name: 'a', size: 1000));
+        flush();
+        expect(api.sendRequests, hasLength(1));
+        expect(status(), isA<SendFailed>());
       });
     });
 
@@ -674,11 +725,11 @@ void main() {
 
         api.stream.created(file('f3', name: 'a', size: 5));
         flush();
-        expect(state().files, isEmpty);
+        expect(status(), isA<SendFinishing>());
       });
     });
 
-    test('is not taken for the same file sent before', () {
+    test('is not the same file sent before', () {
       run(() {
         add([localFile('a')]);
         uploaded();

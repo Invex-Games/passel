@@ -102,15 +102,17 @@ final class FileSendsState {
 /// Sends files, one after another: uploads each one's bytes, then sends the item that names the
 /// upload (docs/api/README.md, "Files").
 ///
-/// - **Nothing is sent again on its own.** A failed file stays, with why, for the user to try again
-///   or to remove.
+/// - **A failed file stays,** with why, for the user to try again or to remove. Nothing is sent again
+///   on its own, with the one exception below.
 /// - **An upload that fails** starts again from the beginning: the API keeps nothing of it.
 /// - **A send that fails** after its upload is sent again alone, while the API still has the
 ///   upload, an hour. One that had no answer, or a server fault, may have arrived. Sending it again
 ///   is safe, since the API sends an upload once: it then refuses with a 400 for `uploadId`, which
 ///   within the hour can only mean the first one arrived. After the hour the upload may as well
 ///   have expired, so the file isn't uploaded again unless the user has looked in the feed and says
-///   so. If the item turns up in the feed first, the file is done.
+///   so.
+/// - **When a file like it turns up in the feed** after a send with no answer, that send is repeated
+///   once on its own. The file there may be another device's, so only the API's answer can say.
 /// - **A failure that isn't the file's own**, such as a lost connection, a rate limit or a server
 ///   short of space, fails the files waiting behind it too, untried: they would only meet the same.
 /// - **They belong to one session.** Signing out gives up what is on its way and forgets the rest.
@@ -143,10 +145,17 @@ final class FileSends extends Notifier<FileSendsState> {
 
     // A send that had no answer may turn up in the feed
     ref.listen(feedProvider.select((feed) => feed.items), (_, items) {
-      final arrived = _jobs.where((job) => job.arrivedIn(items)).toList();
-      for (final job in arrived) {
-        _finish(job);
+      final toAsk = _jobs
+          .where(
+            (job) => job.status is SendFailed && _isWorthAsking(job, items),
+          )
+          .toList();
+      if (toAsk.isEmpty) return;
+      for (final job in toAsk) {
+        job.status = const SendWaiting();
       }
+      _publish();
+      unawaited(_run());
     });
 
     return const FileSendsState();
@@ -361,6 +370,14 @@ final class FileSends extends Notifier<FileSendsState> {
       'This file may have arrived already. Try again'
       "${wait == null ? '' : ' in ${describeWait(wait)}'}: it won't be sent twice.";
 
+  /// Whether to repeat a send of [job] that had no answer, because of a file like it in [items] that
+  /// wasn't there before. Each such file is a reason only once.
+  bool _isWorthAsking(_Job job, List<Item> items) =>
+      job.inDoubt &&
+      job.upload != null &&
+      _age(job) < uploadLife &&
+      job.findsNewLookalike(items);
+
   /// How long ago the API finished receiving the job's upload, by whichever clock says it is
   /// longer: one stops while the phone sleeps, and the other can be changed.
   Duration _age(_Job job) {
@@ -488,8 +505,8 @@ final class FileSends extends Notifier<FileSendsState> {
     if (e.isTransient && !e.unsent) {
       job.inDoubt = true;
       // It may be in the feed by now, ahead of the answer that never came
-      if (job.arrivedIn(ref.read(feedProvider).items)) {
-        _finish(job);
+      if (_isWorthAsking(job, ref.read(feedProvider).items)) {
+        _show(job, const SendWaiting());
         return null;
       }
       _show(
@@ -568,6 +585,9 @@ final class _Job {
 
   // The feed's items just before its first send, or null when the feed hadn't loaded
   Set<String>? _before;
+
+  // The files like it that turned up in the feed since
+  final Set<String> _lookalikes = {};
   bool _beforeKnown = false;
 
   Completer<void>? _abort;
@@ -593,15 +613,21 @@ final class _Job {
     _before = feed.firstPageLoaded ? {for (final i in feed.items) i.id} : null;
   }
 
-  /// Whether an unanswered send of it turns out to be in [items]: a file of its name and size,
-  /// above everything that was in the feed before.
-  bool arrivedIn(List<Item> items) {
+  /// Whether [items] hold a file of its name and size, above everything that was in the feed before
+  /// its send, that this hasn't answered true for already.
+  bool findsNewLookalike(List<Item> items) {
     final before = _before;
-    if (!inDoubt || before == null) return false;
+    if (before == null) return false;
 
-    return items
-        .takeWhile((item) => !before.contains(item.id))
-        .whereType<FileItem>()
-        .any((item) => item.name == file.name && item.size == uploadedSize);
+    final found = {
+      for (final item in items.takeWhile((item) => !before.contains(item.id)))
+        if (item is FileItem &&
+            item.name == file.name &&
+            item.size == uploadedSize)
+          item.id,
+    };
+    if (_lookalikes.containsAll(found)) return false;
+    _lookalikes.addAll(found);
+    return true;
   }
 }
