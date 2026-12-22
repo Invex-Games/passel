@@ -1,10 +1,12 @@
-import { globalTimers, isAbort, retryAfterMs, sleep, type Timers } from './timing.ts';
+import type { SavedFile } from './files.ts';
+import { abortError, globalTimers, isAbort, retryAfterMs, sleep, type Timers } from './timing.ts';
 import {
     parseDevice,
     parseDeviceList,
     parseItem,
     parseItemPage,
     parseProblem,
+    parseUpload,
     parseUser,
     type Device,
     type DeviceDescription,
@@ -12,11 +14,22 @@ import {
     type ItemPage,
     type Problem,
     type SendItemRequest,
+    type Upload,
     type User,
 } from './types.ts';
+import { fetchUpload, xhrUpload, type UploadTransport } from './upload.ts';
 
 /** The problem `type` of the signup cap's 403: Passel has room for no more accounts. */
 export const fullProblemType = 'https://passel.link/problems/full';
+
+/** The problem `type` of an upload's 413: the file is over 100 MB. */
+export const fileTooLargeProblemType = 'https://passel.link/problems/file-too-large';
+
+/** The problem `type` of an upload's 409: the user's files would add up to more than 1 GB. */
+export const storageFullProblemType = 'https://passel.link/problems/storage-full';
+
+/** The problem `type` of an upload's 507: the server's disk is short of space, which nothing the user does helps. */
+export const serverStorageFullProblemType = 'https://passel.link/problems/server-storage-full';
 
 /**
  * Where the `Authorization` header comes from. The development scheme has a fixed header and nothing to refresh;
@@ -71,6 +84,11 @@ export interface ApiClientOptions {
     readonly credentials?: Credentials;
     /** The `fetch` to call. Defaults to the global one. */
     readonly fetch?: typeof globalThis.fetch;
+    /**
+     * How files are uploaded. Defaults to XMLHttpRequest, for its progress, and to `fetch` where there is none or when
+     * `fetch` is given.
+     */
+    readonly upload?: UploadTransport;
     readonly timers?: Timers;
     /** A source of randomness in [0, 1), for the jitter on retries. */
     readonly random?: () => number;
@@ -134,6 +152,10 @@ export class ApiError extends Error {
 interface RequestOptions {
     readonly method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
     readonly body?: unknown;
+    /** A file to send as the body, as its bytes are, with the upload transport. */
+    readonly file?: Blob;
+    /** Called as `file` goes, with the bytes sent so far. */
+    readonly onProgress?: (bytes: number) => void;
     readonly headers?: Record<string, string>;
     readonly signal?: AbortSignal;
     /** Called after each request is sent, with its status, or 0 when it got no response. */
@@ -152,6 +174,7 @@ export class ApiClient {
     readonly user: string;
     readonly #credentials: Credentials;
     readonly #fetch: typeof globalThis.fetch;
+    readonly #upload: UploadTransport;
     readonly #timers: Timers;
     readonly #random: () => number;
     readonly #retryDelays: readonly number[];
@@ -163,6 +186,8 @@ export class ApiClient {
         const f = options.fetch ?? globalThis.fetch;
         // Called unbound, the browser's fetch throws "Illegal invocation".
         this.#fetch = (input, init) => f(input, init);
+        const noXhr = options.fetch !== undefined || typeof XMLHttpRequest === 'undefined';
+        this.#upload = options.upload ?? (noXhr ? fetchUpload(this.#fetch) : xhrUpload);
         this.#timers = options.timers ?? globalTimers;
         this.#random = options.random ?? Math.random;
         this.#retryDelays = options.retryDelays ?? [500, 1500, 4000];
@@ -240,9 +265,41 @@ export class ApiClient {
         return parseItem(await this.#json(`/api/items/${encodeURIComponent(id)}`, { signal }));
     }
 
-    /** Sends a note or a link, once. Answers the stored item, or `undefined` if it is of a kind this client skips. */
+    /** Sends a note, a link or an uploaded file, once. Answers the stored item, or `undefined` if it is of a kind this client skips. */
     async sendItem(request: SendItemRequest, signal?: AbortSignal): Promise<Item | undefined> {
         return parseItem(await this.#json('/api/items', { method: 'POST', body: request, signal }));
+    }
+
+    /**
+     * Uploads a file's bytes, once, for a send to name within the hour: a failed upload is the caller's to start
+     * again. A refusal may arrive as no response at all (status 0), when
+     * something between the client and the API closes the connection while the file is still going.
+     */
+    async uploadFile(file: Blob, options: TransferOptions = {}): Promise<Upload> {
+        const body = await this.#json('/api/uploads', { method: 'POST', file, ...options });
+        try {
+            return parseUpload(body);
+        } catch {
+            throw new ApiError(201, null, 'Passel sent a response that could not be read');
+        }
+    }
+
+    /**
+     * Downloads a file's bytes, to save. They always come as `application/octet-stream`, whatever the file is, so that
+     * no browser shows them as a page: an object URL made for them is on the client's own origin.
+     */
+    async downloadFile(id: string, { signal, onProgress }: TransferOptions = {}): Promise<Blob> {
+        const response = await this.#send(`/api/items/${encodeURIComponent(id)}/file`, { signal });
+        let body: Blob;
+        try {
+            const counted = onProgress && response.body ? new Response(response.body.pipeThrough(byteCounter(onProgress))) : response;
+            body = await counted.blob();
+        } catch (error) {
+            if (signal?.aborted) throw abortError(signal);
+            if (isAbort(error)) throw error;
+            throw new ApiError(0, null, 'The download broke off');
+        }
+        return new Blob([body], { type: 'application/octet-stream' });
     }
 
     /** Deletes an item. An item that is already gone (404) counts as deleted. */
@@ -342,6 +399,7 @@ export class ApiClient {
 
     async #fetchOnce(path: string, options: RequestOptions, authorization: string): Promise<Response> {
         const headers: Record<string, string> = { Authorization: authorization, ...options.headers };
+        const { file, signal, onProgress } = options;
         let body: string | undefined;
         if (options.body !== undefined) {
             headers['Content-Type'] = 'application/json';
@@ -350,15 +408,11 @@ export class ApiClient {
 
         let response: Response;
         try {
-            response = await this.#fetch(this.url(path), {
-                method: options.method ?? 'GET',
-                headers,
-                body,
-                signal: options.signal,
-                cache: 'no-store',
-            });
+            response = file
+                ? await this.#upload(this.url(path), { headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: file, signal, onProgress })
+                : await this.#fetch(this.url(path), { method: options.method ?? 'GET', headers, body, signal, cache: 'no-store' });
         } catch (error) {
-            if (isAbort(error) || options.signal?.aborted) throw error;
+            if (isAbort(error) || signal?.aborted) throw error;
             options.onSent?.(0);
             throw new ApiError(0, null);
         }
@@ -367,12 +421,27 @@ export class ApiClient {
     }
 }
 
-/** An account's export, ready to save as a file. */
-export interface AccountExport {
-    /** The JSON document, `{ exportedAt, user, items }`, exactly as the API sent it. */
-    readonly body: Blob;
-    readonly fileName: string;
+/** For an upload or a download: a way to cancel it, and to hear how far it is. */
+export interface TransferOptions {
+    readonly signal?: AbortSignal;
+    /** Called as the bytes go, with how many have so far. */
+    readonly onProgress?: (bytes: number) => void;
 }
+
+/** Passes bytes through, and says how many have gone by. */
+function byteCounter(onProgress: (bytes: number) => void): TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>> {
+    let bytes = 0;
+    return new TransformStream({
+        transform(chunk, controller) {
+            bytes += chunk.byteLength;
+            onProgress(bytes);
+            controller.enqueue(chunk);
+        },
+    });
+}
+
+/** An account's export, ready to save as a file. Its body is the JSON document, exactly as the API sent it. */
+export type AccountExport = SavedFile;
 
 const exportFileNamePattern = /^passel-export-[0-9A-Za-z_-]{1,64}\.json$/;
 
@@ -396,6 +465,11 @@ export function attachmentFileName(header: string | null): string | null {
 export async function errorFrom(response: Response, now: number = Date.now()): Promise<ApiError> {
     const retryAfter = response.status === 429 ? retryAfterMs(response.headers.get('Retry-After'), now) : undefined;
     return new ApiError(response.status, await readProblem(response), undefined, retryAfter);
+}
+
+/** The `ApiError` an API call rejected with, or one with no status for anything else it did. */
+export function toApiError(error: unknown): ApiError {
+    return error instanceof ApiError ? error : new ApiError(0, null, error instanceof Error ? error.message : undefined);
 }
 
 /** Whole seconds until a rate limit lets a request through, at least 1, for a message such as "try again in 42 s". */

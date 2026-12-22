@@ -1,9 +1,9 @@
 // An in-memory Passel API that follows docs/api: the development sign-in (with or without a device) and Google sign-in's tokens, the feed with keyset paging, sends and
-// deletes, the event stream, the client error reports, deleting and exporting the account, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, files (but not ranges of one), the event stream, the client error reports, deleting and exporting the account, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
 import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
-import type { Device, DeviceKind, Item } from '../src/types.ts';
+import type { Device, DeviceKind, FileItem, Item } from '../src/types.ts';
 
 /**
  * Answers a request instead of the fake, or `undefined` to let the fake answer it. It may wait first, or call `next`
@@ -25,13 +25,19 @@ export interface FakePasselOptions {
     readonly clientErrorsPerMinute?: number;
     /** Sends taken in any 60 seconds per user before a 429, as the API's 60; 0 (the default) takes every one. */
     readonly sendsPerMinute?: number;
+    /** Uploads taken in any 60 seconds per user before a 429, as the API's 60; 0 (the default) takes every one. */
+    readonly uploadsPerMinute?: number;
+    /** The largest file, in bytes; the API's 100 MB by default. One over it gets 413. */
+    readonly maxFileBytes?: number;
+    /** What a user's files and waiting uploads may add up to, in bytes; the API's 1 GB by default. Past it is a 409. */
+    readonly maxUserBytes?: number;
     /** Google sign-ins taken a minute before a 429, as the API's 10 per address; 0 (the default) takes every one. */
     readonly signInsPerMinute?: number;
     /** Refreshes taken a minute before a 429, as the API's 30 per address; 0 (the default) takes every one. */
     readonly refreshesPerMinute?: number;
     /** The seconds an access token lasts; 900, as the API's, by default. */
     readonly accessTokenSeconds?: number;
-    /** The clock for access tokens and the rate limits, in ms since the epoch. */
+    /** The clock for access tokens, the rate limits and how long an upload waits, in ms since the epoch. */
     readonly now?: () => number;
 }
 
@@ -81,7 +87,20 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 interface StoredItem {
     readonly seq: number;
     readonly item: Item;
+    /** A file's bytes. */
+    readonly content?: Uint8Array<ArrayBuffer>;
 }
+
+/** Bytes that were uploaded and not sent yet. */
+interface StoredUpload {
+    readonly user: string;
+    readonly content: Uint8Array<ArrayBuffer>;
+    readonly mediaType: string;
+    readonly at: number;
+}
+
+/** How long an upload waits for its send. */
+const uploadLifetimeMs = 60 * 60_000;
 
 interface UserRecord {
     readonly id: string;
@@ -168,6 +187,24 @@ function isWhitespaceOnly(text: string): boolean {
     return /^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]*$/u.test(text);
 }
 
+/** The type of a file by its first bytes: a few of the API's, enough for a client's icons. */
+export function sniff(content: Uint8Array): string {
+    const starts = (...bytes: number[]) => bytes.every((byte, i) => content[i] === byte);
+    if (content.length === 0) return 'application/octet-stream';
+    if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg';
+    if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+    if (starts(0x47, 0x49, 0x46, 0x38)) return 'image/gif';
+    if (starts(0x25, 0x50, 0x44, 0x46, 0x2d)) return 'application/pdf';
+    if (starts(0x50, 0x4b, 3, 4)) return 'application/zip';
+    try {
+        // Only the start, as the API reads it, so a character may be cut short at the end.
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(content.subarray(0, 4096), { stream: true });
+        return /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text) ? 'application/octet-stream' : 'text/plain';
+    } catch {
+        return 'application/octet-stream';
+    }
+}
+
 export class FakePassel {
     readonly #users = new Map<string, UserRecord>();
     readonly #streams = new Set<OpenStream>();
@@ -190,12 +227,17 @@ export class FakePassel {
     readonly #sendWindow = new MinuteWindow();
     readonly #signInWindow = new MinuteWindow();
     readonly #refreshWindow = new MinuteWindow();
+    readonly #uploadWindow = new MinuteWindow();
+    readonly #uploads = new Map<string, StoredUpload>();
+
+    /** Refuses every upload with the 507 the API gives when its server's disk is short of space. */
+    diskFull = false;
 
     /**
      * Answers the next `count` requests whose path is `path` (`/api/items` counts sends only) with 429 and
      * `Retry-After: retryAfterSeconds`, before anything else, as if a limit had been reached. For tests and local runs.
      */
-    limitNext(path: '/api/items' | '/api/auth/google' | '/api/auth/refresh' | '/api/events', retryAfterSeconds: number, count = 1): void {
+    limitNext(path: '/api/items' | '/api/uploads' | '/api/auth/google' | '/api/auth/refresh' | '/api/events', retryAfterSeconds: number, count = 1): void {
         this.#forced.push({ path, retryAfterSeconds, count });
     }
 
@@ -206,6 +248,7 @@ export class FakePassel {
         this.#sendWindow.clear();
         this.#signInWindow.clear();
         this.#refreshWindow.clear();
+        this.#uploadWindow.clear();
     }
 
     readonly #installations = new Set<Installation>();
@@ -241,12 +284,28 @@ export class FakePassel {
         return this.#options.cors ? withCors(response) : response;
     };
 
-    /** Adds an item to a user's feed without announcing it, as if it was stored while no stream was open. */
-    store(user: string, item: NewItem): Item {
+    /**
+     * Adds an item to a user's feed without announcing it, as if it was stored while no stream was open. A file's
+     * bytes are `content`, or as many zeros as its size.
+     */
+    store(user: string, item: NewItem, content?: Uint8Array<ArrayBuffer>): Item {
         const record = this.#user(user);
         const full = { ...item, id: item.id ?? newId(), createdAt: item.createdAt ?? new Date().toISOString() } as Item;
-        record.items.unshift({ seq: ++this.#seq, item: full });
+        record.items.unshift({ seq: ++this.#seq, item: full, ...(content && { content }) });
         return full;
+    }
+
+    /** Adds a file to a user's feed, with its size and type told from its bytes, without announcing it. */
+    storeFile(user: string, name: string, content: Uint8Array<ArrayBuffer> | string): FileItem {
+        const bytes = typeof content === 'string' ? encoder.encode(content) : content;
+        return this.store(user, { kind: 'file', name, size: bytes.length, mediaType: sniff(bytes) }, bytes) as FileItem;
+    }
+
+    /** The bytes a user's files and waiting uploads take. */
+    storedBytes(user: string): number {
+        this.#expireUploads();
+        const sent = this.#user(user).items.reduce((sum, { item }) => sum + (item.kind === 'file' ? item.size : 0), 0);
+        return [...this.#uploads.values()].reduce((sum, upload) => sum + (upload.user === user ? upload.content.length : 0), sent);
     }
 
     /** Adds an item and announces it, as a send from another client would. */
@@ -380,6 +439,8 @@ export class FakePassel {
         if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
         if (path === '/api/items' && request.method === 'POST')
             return this.#limit(this.#sendWindow, this.#options.sendsPerMinute, 'sends', false, user.name) ?? this.#send(user, request);
+        if (path === '/api/uploads' && request.method === 'POST')
+            return this.#limit(this.#uploadWindow, this.#options.uploadsPerMinute, 'uploads', false, user.name) ?? this.#upload(user, request);
         if (path === '/api/events' && request.method === 'GET') return this.#events(user, request.signal, accessToken, installation);
         if (path === '/api/devices' && request.method === 'GET') return json(200, { devices: this.#deviceList(user.name, installation) });
         if (path === '/api/devices/current' && request.method === 'PUT') return this.#describe(user, installation, request);
@@ -387,6 +448,9 @@ export class FakePassel {
             return this.#pushToken(installation, request);
         const device = /^\/api\/devices\/([^/]+)$/.exec(path);
         if (device && device[1] !== 'current' && request.method === 'DELETE') return this.#signOutDevice(user, decodeURIComponent(device[1]!));
+
+        const file = /^\/api\/items\/([^/]+)\/file$/.exec(path);
+        if (file && request.method === 'GET') return this.#download(user, decodeURIComponent(file[1]!));
 
         const match = /^\/api\/items\/([^/]+)$/.exec(path);
         if (match) {
@@ -429,6 +493,7 @@ export class FakePassel {
 
         this.#users.delete(user.name);
         this.#googleUsers.delete(user.name);
+        for (const [id, upload] of this.#uploads) if (upload.user === user.name) this.#uploads.delete(id);
         // A development user of the same name is a new account, whose devices get new ids.
         for (const key of [...this.#devInstallations.keys()]) if (key.startsWith(`${user.name} `)) this.#devInstallations.delete(key);
         for (const installation of [...this.#installations]) if (installation.user === user.name) this.#revoke(installation);
@@ -577,6 +642,55 @@ export class FakePassel {
         return json(200, { items: page.map((s) => s.item), nextCursor: more ? `c${page.at(-1)!.seq}` : null });
     }
 
+    #expireUploads(): void {
+        for (const [id, upload] of this.#uploads) if (this.#now() - upload.at >= uploadLifetimeMs) this.#uploads.delete(id);
+    }
+
+    /** As the API, but only once the whole body is here: 413, 409, then 507, each with the type clients know it by. */
+    async #upload(user: UserRecord, request: Request): Promise<Response> {
+        const content = new Uint8Array(await request.arrayBuffer());
+        const refused = (status: number, type: string, title: string, detail: string) =>
+            json(status, { type: `https://passel.link/problems/${type}`, title, status, detail });
+        if (content.length > (this.#options.maxFileBytes ?? 100 * 1024 * 1024))
+            return refused(413, 'file-too-large', 'The file is too large', 'A file can be at most 100 MB.');
+        if (this.storedBytes(user.name) + content.length > (this.#options.maxUserBytes ?? 1024 * 1024 * 1024))
+            return refused(
+                409,
+                'storage-full',
+                'Your storage is full',
+                'Your files can add up to at most 1 GB. Delete some to make room for this one.',
+            );
+        if (this.diskFull)
+            return refused(
+                507,
+                'server-storage-full',
+                "Passel can't take files right now",
+                "Passel's server is short of space. Links and notes still work. Try the file again later.",
+            );
+        const id = newId();
+        const mediaType = sniff(content);
+        this.#uploads.set(id, { user: user.name, content, mediaType, at: this.#now() });
+        return json(201, { id, size: content.length, mediaType });
+    }
+
+    #download(user: UserRecord, id: string): Response {
+        const stored = user.items.find((s) => s.item.id === id);
+        if (stored?.item.kind !== 'file') return problem(404, 'Not Found');
+        const { name, size, mediaType } = stored.item;
+        return new Response(stored.content ?? new Uint8Array(size), {
+            status: 200,
+            headers: {
+                'Content-Type': mediaType,
+                'Content-Length': String(size),
+                'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name.toWellFormed())}`,
+                'Content-Security-Policy': 'sandbox',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+                ETag: `"${id}"`,
+            },
+        });
+    }
+
     async #send(user: UserRecord, request: Request): Promise<Response> {
         if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
             return problem(415, 'Unsupported Media Type');
@@ -595,6 +709,7 @@ export class FakePassel {
             problem(400, 'One or more validation errors occurred.', { [field]: [message] });
 
         let item: Item;
+        let content: Uint8Array<ArrayBuffer> | undefined;
         if (body.kind === 'note') {
             const text = body.text;
             if (typeof text !== 'string' || text.length < 1 || text.length > 65536 || isWhitespaceOnly(text))
@@ -607,11 +722,35 @@ export class FakePassel {
             if (title !== undefined && title !== null && (typeof title !== 'string' || title.length > 256 || isWhitespaceOnly(title)))
                 return invalid('title', 'The title must be 1 to 256 characters and not only whitespace.');
             item = { kind: 'link', id: newId(), createdAt: new Date().toISOString(), url, title: (title as string | undefined) ?? null };
+        } else if (body.kind === 'file') {
+            const { uploadId, name } = body;
+            const errors: Record<string, string[]> = {};
+            if (typeof uploadId !== 'string' || uploadId === '') errors.uploadId = ["The upload's id is required."];
+            if (typeof name !== 'string' || isWhitespaceOnly(name)) errors.name = ["The file's name must not be empty or whitespace only."];
+            else if (name.length > 255) errors.name = ["The file's name must be at most 255 characters."];
+            else if (name === '.' || name === '..' || /[/\\\u0000-\u001f\u007f-\u009f]/.test(name))
+                errors.name = ["The file's name must be a name, not a path: no /, \\ or control characters."];
+            if (Object.keys(errors).length > 0) return problem(400, 'One or more validation errors occurred.', errors);
+
+            this.#expireUploads();
+            const upload = this.#uploads.get(uploadId as string);
+            // Sent already, older than an hour, another user's, or none at all: one answer for them all.
+            if (upload?.user !== user.name) return invalid('uploadId', 'There is no such upload waiting to be sent.');
+            this.#uploads.delete(uploadId as string);
+            content = upload.content;
+            item = {
+                kind: 'file',
+                id: newId(),
+                createdAt: new Date().toISOString(),
+                name: name as string,
+                size: content.length,
+                mediaType: upload.mediaType,
+            };
         } else {
             return problem(400, 'The request body could not be read.');
         }
 
-        user.items.unshift({ seq: ++this.#seq, item });
+        user.items.unshift({ seq: ++this.#seq, item, ...(content && { content }) });
         this.emit(user.name, 'item-created', item);
         return json(201, item, { Location: `/api/items/${item.id}` });
     }
@@ -873,6 +1012,77 @@ export class FakePassel {
         }
         return record;
     }
+}
+
+/**
+ * An `XMLHttpRequest` that sends through `fetch`, such as a fake's, with a progress event halfway and one at the end.
+ * It has only what an upload uses. A test makes it the global one, since jsdom's own goes to the network.
+ */
+export function fakeXhr(fetch: (url: string, init: RequestInit) => Promise<Response>): typeof XMLHttpRequest {
+    class FakeXhr {
+        status = 0;
+        responseText = '';
+        readonly upload: { onprogress: ((event: { loaded: number }) => void) | null } = { onprogress: null };
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        #method = '';
+        #url = '';
+        readonly #headers: Record<string, string> = {};
+        #responseHeaders = new Headers();
+        readonly #controller = new AbortController();
+
+        open(method: string, url: string): void {
+            this.#method = method;
+            this.#url = url;
+        }
+
+        setRequestHeader(name: string, value: string): void {
+            this.#headers[name] = value;
+        }
+
+        getAllResponseHeaders(): string {
+            return [...this.#responseHeaders].map(([name, value]) => `${name}: ${value}\r\n`).join('');
+        }
+
+        abort(): void {
+            this.#controller.abort();
+        }
+
+        send(body: Blob): void {
+            void this.#send(body);
+        }
+
+        async #send(body: Blob): Promise<void> {
+            const { signal } = this.#controller;
+            try {
+                this.upload.onprogress?.({ loaded: Math.floor(body.size / 2) });
+                // jsdom's Blob isn't one Node's Request reads, so the bytes go instead.
+                const bytes = await readBlob(body);
+                const response = await fetch(this.#url, { method: this.#method, headers: this.#headers, body: bytes, signal });
+                this.upload.onprogress?.({ loaded: body.size });
+                this.responseText = await response.text();
+                this.status = response.status;
+                this.#responseHeaders = response.headers;
+            } catch {
+                if (signal.aborted) this.onabort?.();
+                else this.onerror?.();
+                return;
+            }
+            this.onload?.();
+        }
+    }
+    return FakeXhr as unknown as typeof XMLHttpRequest;
+}
+
+function readBlob(blob: Blob): Promise<ArrayBuffer> {
+    if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(blob);
+    });
 }
 
 function abortError(): DOMException {

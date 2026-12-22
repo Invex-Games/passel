@@ -1,4 +1,4 @@
-import { ApiError, type ApiClient } from './api.ts';
+import { ApiError, toApiError, type ApiClient } from './api.ts';
 import { EventStream, maxRetryMs, type ConnectionState, type FeedEvent } from './events.ts';
 import { globalTimers, isAbort, sleep, type Timers } from './timing.ts';
 import type { Item, SendItemRequest } from './types.ts';
@@ -133,7 +133,7 @@ export class FeedStore {
     }
 
     /**
-     * Sends a note or a link, once: a failed send isn't retried, because it may have been stored. On success the
+     * Sends a note, a link or an uploaded file, once: a failed send isn't retried, because it may have been stored. On success the
      * item joins the list unless a `resync` or an `item-deleted` overtook the response.
      *
      * A send refused with 429 wasn't stored, and isn't retried either: the user sees how long to wait, and sends
@@ -334,8 +334,4 @@ function dedupe(items: readonly Item[]): Item[] {
         seen.add(item.id);
         return true;
     });
-}
-
-function toApiError(error: unknown): ApiError {
-    return error instanceof ApiError ? error : new ApiError(0, null, error instanceof Error ? error.message : undefined);
 }
