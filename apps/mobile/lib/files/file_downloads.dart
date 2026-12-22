@@ -218,6 +218,10 @@ final class FileDownloads extends Notifier<Map<String, DownloadStatus>> {
 
       await writer.finish();
       whole = true;
+      // The end of a session deletes the copies, and may have come too early for this one
+      if (!current() && purpose == DownloadPurpose.open) {
+        await _phone.forgetOpened();
+      }
       return wanted();
     } on ApiException catch (e) {
       failure = _apiMessage(e, purpose, wasHidden: download.wasHidden);

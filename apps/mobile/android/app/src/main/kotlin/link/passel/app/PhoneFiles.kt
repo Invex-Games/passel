@@ -63,20 +63,29 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
     /** Where each file being saved is, so that one cut short by the app's end is deleted at the next start. */
     private val unfinishedFolder = File(activity.noBackupFilesDir, "unfinished-saves")
 
+    /** The files an earlier run didn't finish, until they are deleted, each with its note in [unfinishedFolder]. */
+    private val leftovers = ConcurrentHashMap<String, File>()
+
     // When the user was last asked where to save. Android can end the app while its picker is open, so on the disk
     private val saveAsked = File(activity.noBackupFilesDir, "save-asked")
 
     init {
-        // What an earlier run left: it had no chance to tidy up if Android ended it
-        val left = unfinishedFolder.listFiles().orEmpty()
-        val replacements = replacementsFolder.listFiles().orEmpty()
+        // What an earlier run left: it had no chance to tidy up if Android ended it. The cache goes here and now,
+        // before Dart can ask for anything new in it
+        quietly { replacementsFolder.deleteRecursively() }
+        quietly { openedFolder.deleteRecursively() }
+        unfinishedFolder.listFiles().orEmpty().forEach { note ->
+            quietly { leftovers.put(note.readText(), note)?.delete() }
+        }
+        // Deleting a document can take a cloud drive's app seconds. Until it is done, claim waits for it
         threads.execute {
-            left.forEach { record ->
-                quietly { deleteDocument(Uri.parse(record.readText())) }
-                quietly { record.delete() }
+            leftovers.keys.forEach { left ->
+                leftovers.computeIfPresent(left) { uri, note ->
+                    quietly { deleteDocument(Uri.parse(uri)) }
+                    quietly { note.delete() }
+                    null
+                }
             }
-            quietly { replacements.forEach { it.delete() } }
-            quietly { openedFolder.deleteRecursively() }
         }
 
         channel.setMethodCallHandler(this)
@@ -156,6 +165,7 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
                     result == null -> uri?.let { threads.execute { quietly { if (isJustMade(it)) deleteDocument(it) } } }
                     uri == null -> result.success(null)
                     else -> inBackground(result, "unwritable") {
+                        claim(uri)
                         addWriter(if (isJustMade(uri)) NewDocument(uri) else Replacement(uri))
                     }
                 }
@@ -306,12 +316,20 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         return Copy(folderOf(id), name)
     }
 
+    /** The user has chosen [uri] to save to: if an earlier run left it unfinished, it is no longer to be deleted. */
+    private fun claim(uri: Uri) {
+        leftovers.remove(uri.toString())?.delete()
+    }
+
     /** Where a file's bytes go. Nothing is opened, so nothing overwritten, before the first of them. */
     private abstract inner class Writer {
         private var out: OutputStream? = null
         private var isWhole = false
 
         protected abstract fun open(): OutputStream
+
+        /** Every byte is written, and the file is about to be closed. */
+        protected open fun written() {}
 
         protected abstract fun kept()
 
@@ -323,7 +341,9 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
         /** The file is whole: an empty one has had no bytes, and is made here. */
         @Synchronized
         fun finish() {
-            (out ?: open().also { out = it }).close()
+            val stream = out ?: open().also { out = it }
+            written()
+            stream.close()
             kept()
             isWhole = true
         }
@@ -361,7 +381,10 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
 
         override fun open(): OutputStream = overwrite(uri)
 
-        override fun kept() = unfinished.forget()
+        // Not once it is closed: if the app ended in between, the next start would delete a whole file
+        override fun written() = unfinished.forget()
+
+        override fun kept() {}
 
         override fun dropped() {
             quietly { deleteDocument(uri) }
@@ -393,9 +416,10 @@ class PhoneFiles(private val activity: Activity, messenger: BinaryMessenger) : M
                     isOverwriting = true
                     unfinished.remember()
                     whole.copyTo(document, 256 * 1024)
+                    // Before the document is closed, as in NewDocument
+                    unfinished.forget()
                 }
             }
-            unfinished.forget()
             quietly { part.delete() }
         }
 

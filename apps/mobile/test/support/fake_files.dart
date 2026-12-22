@@ -173,6 +173,9 @@ final class FakeWriter implements FileWriter {
   bool isFinished = false;
   bool isDiscarded = false;
 
+  /// When set, finishing waits for it.
+  Completer<void>? finishing;
+
   @override
   Future<void> write(Uint8List bytes) async {
     if (problem case final problem?) throw PhoneFileException(problem);
@@ -182,6 +185,7 @@ final class FakeWriter implements FileWriter {
 
   @override
   Future<void> finish() async {
+    await finishing?.future;
     if (problem case final problem?) throw PhoneFileException(problem);
     isFinished = true;
   }

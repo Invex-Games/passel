@@ -201,6 +201,22 @@ void main() {
       }
     });
 
+    test('when the last step fails, with every byte there', () async {
+      final saved = downloads().save(menu);
+      await pumpEventQueue();
+      final bytes = await body();
+      bytes.add([1, 2, 3, 4, 5]);
+      await pumpEventQueue();
+
+      // Such as a file to replace, which there turns out to be no room for
+      phone.writers.single.problem = PhoneFileProblem.noSpace;
+      await bytes.close();
+
+      expect(await saved, isFalse);
+      expect(phone.writers.single.isDiscarded, isTrue);
+      expect(failure(menu), 'Not saved: there is no space for it.');
+    });
+
     test('when it was deleted, or refused', () async {
       for (final (error, words) in [
         (ApiException.fromResponse(404, ''), 'this file was deleted'),
@@ -355,6 +371,34 @@ void main() {
 
       expect(phone.copies, isEmpty);
       expect(phone.writers.single.isDiscarded, isTrue);
+    });
+
+    test('deletes the copies again when one was just being finished', () async {
+      for (final (work, forgotten) in [
+        (downloads().open, 2),
+        // What is saved is the user's own, and stays
+        (downloads().save, 1),
+      ]) {
+        phone.forgotten = 0;
+        final done = work(menu);
+        await pumpEventQueue();
+        final finishing = phone.writers.last.finishing = Completer();
+        final bytes = await body();
+        bytes.add([1, 2, 3, 4, 5]);
+        await bytes.close();
+        await pumpEventQueue();
+
+        final ended = container.read(session.notifier);
+        ended.session = (container.read(session) ?? 0) + 1;
+        container.read(fileDownloadsProvider);
+        await pumpEventQueue();
+        expect(phone.forgotten, 1);
+
+        finishing.complete();
+        await done;
+        expect(phone.forgotten, forgotten);
+        expect(phone.writers.last.isDiscarded, isFalse);
+      }
     });
   });
 }
