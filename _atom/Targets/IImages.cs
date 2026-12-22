@@ -174,36 +174,24 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
 
     /// <summary>
     ///     Pushes an image and returns its digest. A tag is never moved: if it is already in the registry, it must be
-    ///     this commit's (a re-run), and its digest is used as it is.
+    ///     this commit's (a re-run, or a try that failed after it had published the tag), and its digest is used as it
+    ///     is. So every try asks for the tag first.
     /// </summary>
     private async Task<string> Push(string reference, string revision, CancellationToken cancellationToken)
     {
-        if (await IsPublished(reference, cancellationToken))
-        {
-            await Run("docker", ["pull", "--quiet", reference], cancellationToken: cancellationToken);
+        await TryRegistry($"push {reference}",
+            async () =>
+            {
+                if (!await IsPublished(reference, cancellationToken))
+                    return await DockerFailure(["push", "--quiet", reference], LogLevel.Information, cancellationToken);
 
-            // JSON rather than a template with spaces or quotes, which don't survive Windows' command line
-            var labels = await TryGetOutput("docker",
-                ["inspect", "--format", "{{json .Config.Labels}}", reference],
-                null,
-                cancellationToken);
+                await UsePublished(reference, revision, cancellationToken);
 
-            var published = labels is null
-                ? null
-                : JsonSerializer.Deserialize<Dictionary<string, string>>(labels)?
-                    .GetValueOrDefault("org.opencontainers.image.revision");
+                return null;
+            },
+            cancellationToken);
 
-            if (published != revision)
-                throw new StepFailedException(
-                    $"{reference} is already published from commit {published}; a version tag is never moved");
-
-            Logger.LogInformation("{Reference} is already published from this commit; using it", reference);
-        }
-        else
-        {
-            await Run("docker", ["push", "--quiet", reference], cancellationToken: cancellationToken);
-        }
-
+        // From here on only the local Docker is asked: a push and a pull both leave the digest with it
         var repository = reference[..reference.LastIndexOf(':')];
 
         var repoDigests = await TryGetOutput("docker",
@@ -220,39 +208,58 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
     }
 
     /// <summary>
-    ///     Whether the registry has the tag. Only an answer that the registry doesn't have it counts as no; any other
-    ///     failure, a network error or a registry outage, is tried again and then fails the step, so that a tag is never
-    ///     pushed over one the registry couldn't be asked about.
+    ///     Pulls the published image over the one just built, and fails the step unless it is from
+    ///     <paramref name="revision" />.
     /// </summary>
+    private async Task UsePublished(string reference, string revision, CancellationToken cancellationToken)
+    {
+        await TryRegistry($"pull {reference}",
+            () => DockerFailure(["pull", "--quiet", reference], LogLevel.Information, cancellationToken),
+            cancellationToken);
+
+        // JSON rather than a template with spaces or quotes, which don't survive Windows' command line
+        var labels = await TryGetOutput("docker",
+            ["inspect", "--format", "{{json .Config.Labels}}", reference],
+            null,
+            cancellationToken);
+
+        var published = labels is null
+            ? null
+            : JsonSerializer.Deserialize<Dictionary<string, string>>(labels)?
+                .GetValueOrDefault("org.opencontainers.image.revision");
+
+        if (published != revision)
+            throw new StepFailedException(
+                $"{reference} is already published from commit {published}; a version tag is never moved");
+
+        Logger.LogInformation("{Reference} is already published from this commit; using it", reference);
+    }
+
+    /// <summary>
+    ///     Whether the registry has the tag. Only an answer that the registry doesn't have it counts as no; any other
+    ///     failure, a network error or a registry outage, is tried again and in the end fails the step, so that a tag
+    ///     is never pushed over one the registry couldn't be asked about.
+    /// </summary>
+    /// <remarks>
+    ///     <c>docker manifest inspect</c> reads nothing over plain HTTP: it says "no such manifest" for every tag in a
+    ///     local registry without TLS.
+    /// </remarks>
     private async Task<bool> IsPublished(string reference, CancellationToken cancellationToken)
     {
-        string answer = "";
+        var isPublished = false;
 
-        for (var attempt = 1; attempt <= 3; attempt++)
-        {
-            var result = await ProcessRunner.RunAsync(new("docker", CommandLine(["manifest", "inspect", reference]))
-                {
-                    WorkingDirectory = RepositoryRoot,
-                    AllowFailedResult = true,
-                    OutputLogLevel = LogLevel.Debug,
-                    ErrorLogLevel = LogLevel.Debug,
-                },
-                cancellationToken);
+        await TryRegistry($"tell whether {reference} is already published",
+            async () =>
+            {
+                var failure = await DockerFailure(["manifest", "inspect", reference], LogLevel.Debug, cancellationToken);
+                isPublished = failure is null;
 
-            if (result.ExitCode == 0)
-                return true;
+                // A tag or a package that isn't there. GHCR answers "denied" for a package that doesn't exist yet
+                return failure is null || NotPublishedPattern.IsMatch(failure) ? null : failure;
+            },
+            cancellationToken);
 
-            answer = $"{result.Error} {result.Output}".Trim();
-
-            // A tag or a package that isn't there. GHCR answers "denied" for a package that doesn't exist yet
-            if (NotPublishedPattern.IsMatch(answer))
-                return false;
-
-            Logger.LogWarning("Could not ask the registry about {Reference}: {Answer}", reference, answer);
-            await Task.Delay(TimeSpan.FromSeconds(10 * attempt), cancellationToken);
-        }
-
-        throw new StepFailedException($"Could not tell whether {reference} is already published: {answer}");
+        return isPublished;
     }
 
     private static readonly Regex NotPublishedPattern = new(
@@ -269,15 +276,63 @@ internal interface IImages : IDevToolsHelper, IVariablesHelper
             : "passel-ci";
 
         // The token goes to docker on stdin, never on a command line
-        await ProcessRunner.RunAsync(new(Bash,
-                CommandLine(["-c", "printf '%s' \"$GHCR_TOKEN\" | docker login ghcr.io --username \"$1\" --password-stdin", "bash", actor]))
+        await TryRegistry("sign in to ghcr.io",
+            () => RegistryFailure(new(Bash,
+                    CommandLine(["-c", "printf '%s' \"$GHCR_TOKEN\" | docker login ghcr.io --username \"$1\" --password-stdin", "bash", actor]))
+                {
+                    EnvironmentVariables = new() { ["GHCR_TOKEN"] = GithubToken },
+                    OutputLogLevel = LogLevel.Information,
+                },
+                cancellationToken),
+            cancellationToken);
+    }
+
+    /// <summary>
+    ///     Does something that needs the registry, again after a wait when it fails, as <see cref="RegistryRetry" />
+    ///     decides, and fails the step with the registry's last answer when it gives up.
+    /// </summary>
+    /// <param name="what">What is done, to follow "Could not" in the log and in the error.</param>
+    /// <param name="attempt">Does it once: null when it worked, otherwise the registry's answer.</param>
+    /// <param name="cancellationToken">Ends the wait.</param>
+    private async Task TryRegistry(string what, Func<Task<string?>> attempt, CancellationToken cancellationToken)
+    {
+        for (var tried = 1; await attempt() is { } answer; tried++)
+        {
+            if (RegistryRetry.WaitAfter(tried, answer) is not { } wait)
+                throw new StepFailedException(
+                    $"Could not {what}, after {tried} {(tried == 1 ? "try" : "tries")}. The last answer: {answer}");
+
+            Logger.LogWarning("Could not {What} (try {Try} of {MaxTries}); trying again in {Seconds} seconds: {Answer}",
+                what,
+                tried,
+                RegistryRetry.MaxTries,
+                wait.TotalSeconds,
+                answer);
+
+            await Task.Delay(wait, cancellationToken);
+        }
+    }
+
+    private Task<string?> DockerFailure(string[] args, LogLevel outputLogLevel, CancellationToken cancellationToken) =>
+        RegistryFailure(new("docker", CommandLine(args)) { OutputLogLevel = outputLogLevel }, cancellationToken);
+
+    /// <summary>Runs a command that asks the registry: null when it worked, otherwise what it printed.</summary>
+    private async Task<string?> RegistryFailure(ProcessRunOptions command, CancellationToken cancellationToken)
+    {
+        var result = await ProcessRunner.RunAsync(command with
             {
                 WorkingDirectory = RepositoryRoot,
-                EnvironmentVariables = new() { ["GHCR_TOKEN"] = GithubToken },
-                OutputLogLevel = LogLevel.Information,
-                ErrorLogLevel = LogLevel.Information,
+                AllowFailedResult = true,
+                ErrorLogLevel = command.OutputLogLevel,
             },
             cancellationToken);
+
+        if (result.ExitCode == 0)
+            return null;
+
+        var answer = $"{result.Error} {result.Output}".Trim();
+
+        return answer.Length > 0 ? answer : $"none, only exit code {result.ExitCode}";
     }
 
     async Task<string> Git(string[] args, CancellationToken cancellationToken) =>

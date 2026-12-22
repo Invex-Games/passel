@@ -34,7 +34,7 @@ The API, `db-migrate` and the web app drop every capability, can't gain new ones
 ### A deploy, step by step
 
 1. **Build** (on every push to `main`): the six build and test jobs, and `TestDeploy`.
-2. **PublishImages**, once they all pass: GitVersion gives the commit its version (for example `0.3.0-rc.7`), the two images are built with it and pushed to `ghcr.io/invex-games` under that tag. A tag is never moved: if it already exists, it must be from the same commit (a re-run), and its digest is reused. The job hands the version and both digests on.
+2. **PublishImages**, once they all pass: GitVersion gives the commit its version (for example `0.3.0-rc.7`), the two images are built with it and pushed to `ghcr.io/invex-games` under that tag. A tag is never moved: if it already exists, it must be from the same commit (a re-run), and its digest is reused. A sign-in, push or pull that fails is tried again, up to five times in all over just under four minutes, with a warning in the log each time; before each new push the job asks whether the tag is there after all. A refused sign-in or a missing permission fails the job at once. The job hands the version and both digests on.
 3. **Deploy**, in the `production` environment, which waits for the owner's approval. The job joins the tailnet as `tag:ci` with GitHub's OpenID Connect token, and sends `deploy <version> <api-digest> <web-digest>` over SSH. The gate:
    1. checks the request, logs it, and runs itself as root through its sudoers rule;
    2. pulls both images by digest, starts PostgreSQL, runs `db-roles` and then `db-migrate`;
