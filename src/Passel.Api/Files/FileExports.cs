@@ -6,12 +6,17 @@ namespace Passel.Api.Files;
 
 /// <summary>What an export holds, settled before its first byte.</summary>
 /// <param name="Files">The files, newest first. All of their bytes were there.</param>
-/// <param name="Missing">The items whose bytes are lost, by their public ids.</param>
+/// <param name="Missing">The text that lists the files whose bytes are lost, or null when none are.</param>
 /// <param name="Length">The zip's length in bytes.</param>
-public sealed record FileExport(IReadOnlyList<SentFile> Files, IReadOnlyList<string> Missing, long Length);
+public sealed record FileExport(IReadOnlyList<ExportedFile> Files, byte[]? Missing, long Length);
+
+/// <summary>A file of an export.</summary>
+/// <param name="Name">Its name in the zip (<see cref="ExportNames" />).</param>
+/// <param name="ItemId">Its item's public id, which the zip has as the entry's comment.</param>
+public readonly record struct ExportedFile(SentFile File, string Name, string ItemId);
 
 /// <summary>
-///     All of a user's sent files as one zip (decisions 0010 and 0019), each named by its item's public id. It is written
+///     All of a user's sent files as one zip (decisions 0010 and 0019), under the names they were sent with. It is written
 ///     as it is sent: neither the zip nor a file is ever in memory whole, or on the disk a second time.
 /// </summary>
 /// <remarks>
@@ -27,7 +32,7 @@ public sealed partial class FileExports(
     TimeProvider time,
     ILogger<FileExports> logger)
 {
-    /// <summary>The entry that lists the files whose bytes are lost. No id has a dot, so no file has this name.</summary>
+    /// <summary>The entry that lists the files whose bytes are lost. A file of this name gets a number.</summary>
     public const string MissingName = "missing.txt";
 
     private readonly TimeSpan _idleTimeout = options.Value.IdleTimeout;
@@ -41,7 +46,7 @@ public sealed partial class FileExports(
         foreach (var file in await files.Sent(userId, cancellationToken))
             (storage.Length(file.Id) == file.Size ? whole : absent).Add(file);
 
-        var missing = new List<string>();
+        var missing = new List<SentFile>();
 
         if (absent.Count > 0)
         {
@@ -52,19 +57,24 @@ public sealed partial class FileExports(
             foreach (var file in absent.Where(f => recorded.Contains(f.Id)))
             {
                 LogMissing(file.Id);
-                missing.Add(ids.Encode(file.ItemId));
+                missing.Add(file);
             }
         }
 
         if (whole.Count == 0 && missing.Count == 0)
             return null;
 
-        var entries = whole.Select(f => (ids.Encode(f.ItemId), f.Size));
+        // Both the oldest first, for the numbers, and back again
+        whole.Reverse();
+        var names = ExportNames.Choose([.. whole.Select(f => f.Name)], MissingName);
+        var exported = whole.Zip(names, (file, name) => new ExportedFile(file, name, ids.Encode(file.ItemId))).Reverse().ToList();
+        var text = missing.Count > 0 ? MissingText(missing) : null;
+        var entries = exported.Select(f => (f.Name, f.ItemId, f.File.Size));
 
-        if (missing.Count > 0)
-            entries = entries.Append((MissingName, MissingText(missing).Length));
+        if (text is not null)
+            entries = entries.Append((MissingName, "", text.Length));
 
-        return new(whole, missing, StoredZip.Length(entries));
+        return new(exported, text, StoredZip.Length(entries));
     }
 
     /// <summary>
@@ -88,7 +98,7 @@ public sealed partial class FileExports(
 
         try
         {
-            foreach (var file in export.Files)
+            foreach (var (file, name, itemId) in export.Files)
             {
                 await using var content = storage.OpenRead(file.Id);
 
@@ -103,14 +113,11 @@ public sealed partial class FileExports(
                     return false;
                 }
 
-                await zip.Add(ids.Encode(file.ItemId), file.CreatedAt, content, file.Size, cancellationToken);
+                await zip.Add(name, itemId, file.CreatedAt, content, file.Size, cancellationToken);
             }
 
-            if (export.Missing.Count > 0)
-            {
-                var text = MissingText(export.Missing);
-                await zip.Add(MissingName, time.GetUtcNow(), new MemoryStream(text), text.Length, cancellationToken);
-            }
+            if (export.Missing is { } text)
+                await zip.Add(MissingName, "", time.GetUtcNow(), new MemoryStream(text), text.Length, cancellationToken);
 
             await zip.Finish();
 
@@ -130,10 +137,10 @@ public sealed partial class FileExports(
         }
     }
 
-    private static byte[] MissingText(IReadOnlyList<string> missing) => Encoding.ASCII.GetBytes(
+    private byte[] MissingText(IReadOnlyList<SentFile> missing) => Encoding.UTF8.GetBytes(
         "Passel has lost the contents of these files, so they are not in this zip.\r\n" +
-        "Each line is the id of an item, as in the export of your items.\r\n\r\n" +
-        string.Concat(missing.Select(id => $"{id}\r\n")));
+        "Each line is the id of an item, as in the export of your items, and the name of its file.\r\n\r\n" +
+        string.Concat(missing.Select(file => $"{ids.Encode(file.ItemId)} {file.Name}\r\n")));
 
     // The same words as a download's, which docs/monitoring.md explains
     [LoggerMessage(LogLevel.Error, "The bytes of file {FileId} are missing: its item is still there")]

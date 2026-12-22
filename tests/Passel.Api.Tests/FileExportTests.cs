@@ -24,14 +24,13 @@ public sealed class FileExportTests(ApiFixture fixture)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task The_zip_holds_the_callers_sent_files_only_each_named_by_its_items_id()
+    public async Task The_zip_holds_the_callers_sent_files_only_and_says_which_item_each_belongs_to()
     {
         using var client = fixture.Api.CreateClient(Users.New());
         using var other = fixture.Api.CreateClient(Users.New());
         byte[][] contents = [RandomNumberGenerator.GetBytes(300_000), [], "PK\u0007\u0008"u8.ToArray()];
         var ids = new List<string>();
 
-        // Two of one name, which the ids keep apart
         foreach (var content in contents)
             ids.Add(FileTests.Id(await FileTests.SendFile(client, content, "same name.txt")));
 
@@ -45,15 +44,48 @@ public sealed class FileExportTests(ApiFixture fixture)
         var bytes = await response.Content.ReadAsByteArrayAsync(Ct);
         Assert.Equal(bytes.Length, response.Content.Headers.ContentLength);
 
-        // Newest first, as the feed and the export of the items have them
+        // Newest first, as the feed and the export of the items have them. The oldest keeps its name
         var files = Unzip(bytes);
-        Assert.Equal(Enumerable.Reverse(ids), files.Select(f => f.Name));
+        Assert.Equal(["same name (3).txt", "same name (2).txt", "same name.txt"], files.Select(f => f.Name));
         Assert.Equal(Enumerable.Reverse(contents), files.Select(f => f.Bytes));
+        Assert.Equal(Enumerable.Reverse(ids), files.Select(f => f.Comment));
 
         var export = await (await client.GetAsync("/api/me/export", Ct)).ReadJson();
-        Assert.Equal(files.Select(f => f.Name),
+        Assert.Equal(files.Select(f => f.Comment),
             export.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("kind").GetString() == "file")
                 .Select(FileTests.Id));
+    }
+
+    /// <summary>Which names change, and how, is in <see cref="ExportNamesTests" />.</summary>
+    [Fact]
+    public async Task Whatever_name_the_API_takes_the_export_works_and_nothing_logs_it()
+    {
+        using var logs = new CapturedLogs();
+        await using var api = FileTests.Start(fixture.ConnectionString, [], logs);
+        using var client = api.CreateClient(Users.New());
+
+        string[] sent =
+        [
+            "Café secret menu.pdf", "secret 日本語 😀.txt", "secret: *?\"<>|.txt", "secret\uFFFE.txt", "secret...", "SECRET", "CON", "missing.txt",
+            new string('日', 255), new string('x', 251) + ".txt",
+        ];
+
+        foreach (var name in sent)
+            await FileTests.SendFile(client, [1], name);
+
+        using var response = await Open(client);
+
+        var bytes = await response.Content.ReadAsByteArrayAsync(Ct);
+        Assert.Equal(bytes.Length, response.Content.Headers.ContentLength);
+        Assert.Equal(
+            [
+                "Café secret menu.pdf", "secret 日本語 😀.txt", "secret_ ______.txt", "secret_.txt", "secret", "SECRET (2)", "_CON", "missing (2).txt",
+                new string('日', 85), new string('x', 146) + ".txt",
+            ],
+            Unzip(bytes).Select(f => f.Name).Reverse());
+
+        await logs.WaitForRequests(2 * sent.Length + 1);
+        Assert.DoesNotContain(logs.All, e => $"{e}".Contains("secret", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -126,7 +158,7 @@ public sealed class FileExportTests(ApiFixture fixture)
         }
         else
         {
-            Assert.Equal([items[2], items[1]], Unzip(await again.Content.ReadAsByteArrayAsync(Ct)).Select(f => f.Name));
+            Assert.Equal([items[2], items[1]], Unzip(await again.Content.ReadAsByteArrayAsync(Ct)).Select(f => f.Comment));
         }
     }
 
@@ -154,8 +186,9 @@ public sealed class FileExportTests(ApiFixture fixture)
         using var logs = new CapturedLogs();
         await using var api = FileTests.Start(fixture.ConnectionString, [], logs);
         using var client = api.CreateClient(Users.New());
-        var gone = FileTests.Id(await FileTests.SendFile(client, [1], "gone"));
-        var whole = FileTests.Id(await FileTests.SendFile(client, [2], "whole"));
+        var gone = FileTests.Id(await FileTests.SendFile(client, [1], "Café: gone?.txt"));
+        // Of the list's own name, which it gives up to the list
+        var whole = FileTests.Id(await FileTests.SendFile(client, [2], "Missing.txt"));
         var cut = FileTests.Id(await FileTests.SendFile(client, [3, 4], "cut short"));
         File.Delete(await OnDisk(api, client, gone));
         await File.WriteAllBytesAsync(await OnDisk(api, client, cut), [3], Ct);
@@ -166,10 +199,11 @@ public sealed class FileExportTests(ApiFixture fixture)
         var bytes = await response.Content.ReadAsByteArrayAsync(Ct);
         Assert.Equal(bytes.Length, response.Content.Headers.ContentLength);
         var files = Unzip(bytes);
-        Assert.Equal([whole, "missing.txt"], files.Select(f => f.Name));
+        Assert.Equal([("Missing (2).txt", whole), ("missing.txt", "")], files.Select(f => (f.Name, f.Comment)));
         Assert.Equal([2], files[0].Bytes);
-        var lines = System.Text.Encoding.ASCII.GetString(files[1].Bytes).Split("\r\n");
-        Assert.Equal([cut, gone], lines.Where(l => l == cut || l == gone));
+        // Named as they were sent, since they aren't in the zip under any other name
+        var lines = System.Text.Encoding.UTF8.GetString(files[1].Bytes).Split("\r\n");
+        Assert.Equal([$"{cut} cut short", $"{gone} Café: gone?.txt", ""], lines[^3..]);
         Assert.Equal(2, logs.All.Count(e => e.Level == LogLevel.Error && e.Category == typeof(FileExports).FullName));
 
         // With nothing but lost ones, the answer isn't that there are no files
@@ -284,7 +318,7 @@ public sealed class FileExportTests(ApiFixture fixture)
         return ids;
     }
 
-    private static List<(string Name, byte[] Bytes)> Unzip(byte[] bytes)
+    private static List<(string Name, string Comment, byte[] Bytes)> Unzip(byte[] bytes)
     {
         using var zip = new ZipArchive(new MemoryStream(bytes));
 
@@ -296,7 +330,7 @@ public sealed class FileExportTests(ApiFixture fixture)
                 var content = new MemoryStream();
                 stream.CopyTo(content);
 
-                return (entry.FullName, content.ToArray());
+                return (entry.FullName, entry.Comment, content.ToArray());
             }),
         ];
     }

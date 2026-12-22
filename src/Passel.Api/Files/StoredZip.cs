@@ -20,7 +20,7 @@ namespace Passel.Api.Files;
 ///         zip that is given up has no such list, where disposing a <c>ZipArchive</c> would write one of what there is.
 ///     </para>
 ///     <para>
-///         Names are ASCII. A zip of 4 GB or more isn't supported: <see cref="Length" /> refuses it.
+///         Names are UTF-8, and marked as that. A zip of 4 GB or more isn't supported: <see cref="Length" /> refuses it.
 ///     </para>
 /// </remarks>
 /// <param name="write">Writes the zip's next bytes, which are the writer's own buffer: they change once it is done.</param>
@@ -39,22 +39,34 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
     private const ushort Version = 20;
     private const ushort Zip64Version = 45;
 
+    /// <summary>
+    ///     With a version, what made the zip: Unix. An entry from FAT, which is 0, has its name read in an old code page by
+    ///     Ubuntu's <c>unzip</c>, whatever the flags say.
+    /// </summary>
+    private const ushort Unix = 3 << 8;
+
+    /// <summary>A file that its owner can write and everyone can read, as Unix has it: from there, no mode is no access.</summary>
+    private const uint UnixMode = 0x81A4u << 16;
+
+    /// <summary>The names and comments are UTF-8. Nothing else, as the sizes and the checksum are in the header.</summary>
+    private const ushort Flags = 1 << 11;
+
     private readonly byte[] _buffer = new byte[FileStorage.BufferBytes];
     private readonly List<Entry> _entries = [];
     private long _position;
 
-    private readonly record struct Entry(string Name, uint Checksum, uint Size, uint Offset, uint Modified);
+    private readonly record struct Entry(string Name, string Comment, uint Checksum, uint Size, uint Offset, uint Modified);
 
     /// <summary>How long the zip of these entries is, to the byte.</summary>
     /// <exception cref="NotSupportedException">4 GB or more.</exception>
-    public static long Length(IEnumerable<(string Name, long Size)> entries)
+    public static long Length(IEnumerable<(string Name, string Comment, long Size)> entries)
     {
         long length = EndBytes;
         var count = 0;
 
-        foreach (var (name, size) in entries)
+        foreach (var (name, comment, size) in entries)
         {
-            length += LocalHeaderBytes + CentralHeaderBytes + 2 * name.Length + size;
+            length += LocalHeaderBytes + CentralHeaderBytes + 2 * Bytes(name) + Bytes(comment) + size;
             count++;
         }
 
@@ -67,10 +79,14 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
     }
 
     /// <summary>Writes an entry.</summary>
+    /// <param name="comment">
+    ///     What the list at the zip's end says about the entry. Some programs show it when they list a zip, and none
+    ///     extracts it.
+    /// </param>
     /// <param name="modified">When the entry says it was last changed, in UTC, to two seconds.</param>
     /// <param name="content">Read twice, so it must be able to seek.</param>
     /// <exception cref="EndOfStreamException">The content is shorter than <paramref name="size" />.</exception>
-    public async Task Add(string name, DateTimeOffset modified, Stream content, long size,
+    public async Task Add(string name, string comment, DateTimeOffset modified, Stream content, long size,
         CancellationToken cancellationToken)
     {
         var checksum = new Crc32();
@@ -82,8 +98,8 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
             left -= part.Length;
         }
 
-        var entry = new Entry(name, checksum.GetCurrentHashAsUInt32(), checked((uint)size), checked((uint)_position),
-            DosTime(modified));
+        var entry = new Entry(name, comment, checksum.GetCurrentHashAsUInt32(), checked((uint)size),
+            checked((uint)_position), DosTime(modified));
 
         _entries.Add(entry);
         await Write(_buffer.AsMemory(0, LocalHeader(_buffer, entry)));
@@ -105,7 +121,7 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
 
         foreach (var entry in _entries)
         {
-            if (filled + CentralHeaderBytes + entry.Name.Length > _buffer.Length)
+            if (filled + CentralHeaderBytes + Bytes(entry.Name) + Bytes(entry.Comment) > _buffer.Length)
             {
                 await Write(_buffer.AsMemory(0, filled));
                 filled = 0;
@@ -134,12 +150,14 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
         _position += bytes.Length;
     }
 
+    /// <summary>How long a name or a comment is in the zip, which counts bytes and not characters.</summary>
+    private static int Bytes(string text) => Encoding.UTF8.GetByteCount(text);
+
     private static int LocalHeader(Span<byte> to, Entry entry)
     {
         var header = new Fields(to);
         header.Add(0x04034b50u);
         header.Add(Version);
-        header.Add((ushort)0); // Flags: none, as the sizes and the checksum are here
         AddCommon(ref header, entry);
         header.Add(entry.Name);
 
@@ -150,29 +168,30 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
     {
         var header = new Fields(to);
         header.Add(0x02014b50u);
-        header.Add(Version); // Made by: a FAT file system, so there are no Unix permissions to give
+        header.Add((ushort)(Unix | Version)); // Made by
         header.Add(Version);
-        header.Add((ushort)0);
         AddCommon(ref header, entry);
-        header.Add((ushort)0); // Comment
+        header.Add(checked((ushort)Bytes(entry.Comment)));
         header.Add((ushort)0); // Disk
         header.Add((ushort)0); // Internal attributes
-        header.Add(0u); // External attributes
+        header.Add(UnixMode); // External attributes
         header.Add(entry.Offset);
         header.Add(entry.Name);
+        header.Add(entry.Comment);
 
         return header.Length;
     }
 
-    /// <summary>What both of an entry's headers have, from the method to the lengths of the name and the extra field.</summary>
+    /// <summary>What both of an entry's headers have, from the flags to the lengths of the name and the extra field.</summary>
     private static void AddCommon(ref Fields header, Entry entry)
     {
+        header.Add(Flags);
         header.Add((ushort)0); // Method: stored
         header.Add(entry.Modified);
         header.Add(entry.Checksum);
         header.Add(entry.Size); // Compressed
         header.Add(entry.Size);
-        header.Add((ushort)entry.Name.Length);
+        header.Add(checked((ushort)Bytes(entry.Name)));
         header.Add((ushort)0); // Extra field
     }
 
@@ -184,7 +203,7 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
         {
             record.Add(0x06064b50u);
             record.Add((ulong)(Zip64EndBytes - 12)); // Its size after this field
-            record.Add(Zip64Version);
+            record.Add((ushort)(Unix | Zip64Version)); // Made by
             record.Add(Zip64Version);
             record.Add(0u); // This disk
             record.Add(0u); // The list's disk
@@ -246,6 +265,6 @@ internal sealed class StoredZip(Func<ReadOnlyMemory<byte>, ValueTask> write)
             Length += sizeof(ulong);
         }
 
-        public void Add(string value) => Length += Encoding.ASCII.GetBytes(value, _to[Length..]);
+        public void Add(string value) => Length += Encoding.UTF8.GetBytes(value, _to[Length..]);
     }
 }
