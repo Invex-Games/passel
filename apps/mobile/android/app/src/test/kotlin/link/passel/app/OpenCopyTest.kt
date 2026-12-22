@@ -84,6 +84,27 @@ class OpenCopyTest {
     }
 
     @Test
+    fun `forgetting one copy leaves the others`() {
+        phone.start()
+        // Both on their way at once: a new copy takes the finished ones away
+        val one = startCopy("item1", "one.txt")
+        val two = startCopy("item2", "two.txt")
+        for (handle in listOf(one, two)) {
+            phone.write(handle, "Hello").done()
+            phone.finish(handle).done()
+        }
+        phone.files("forgetCopy", "id" to "item1").done()
+
+        assertFalse(isThere("item1", "one.txt"))
+        assertTrue(isThere("item2", "two.txt"))
+        assertEquals(1, phone.appFiles().size)
+
+        // One there is no copy of is no trouble
+        phone.files("forgetCopy", "id" to "item1").done()
+        assertTrue(isThere("item2", "two.txt"))
+    }
+
+    @Test
     fun `forgetting the copies leaves none`() {
         phone.start()
         copy("item1", "notes.txt", "Hello")
@@ -111,6 +132,7 @@ class OpenCopyTest {
         for (id in listOf("", ".", "..", "../replacements", "a/../..", "a\\b", secret.parent!!)) {
             assertEquals("copying to '$id'", "unwritable", phone.files("copyToOpen", "id" to id, "name" to "x").error())
             assertEquals("opening from '$id'", "no-app", view(id, "notes.txt"))
+            assertEquals("forgetting '$id'", "unwritable", phone.files("forgetCopy", "id" to id).error())
         }
 
         assertNull(shadowOf(phone.activity).nextStartedActivity)
