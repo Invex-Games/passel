@@ -26,8 +26,13 @@
 #                      (not the roles themselves: roles.sql and db-roles make those)
 #   db/tables.tsv      every table's row count, taken just after the dump
 #   db/files.sha256    every file's checksum, taken just before the files are read
+#   db/files.errors    only if files that were there couldn't be listed: the errors. Such a run counts as failed
 #   db/backup.txt      when, which release was running, and the PostgreSQL version
-#   files/             the API's files volume, as it was
+#   files/             the API's files volume, without tmp/, which holds only uploads that are still arriving
+#
+# Users delete files while it runs. A run still succeeds when the only errors are files of the volume that no longer
+# exist, and says how many; any other error fails it. When files it had listed are missing from the snapshot for that
+# reason, the snapshot's tag files-deleted=<count> says how many, for a restore to compare with.
 #
 # The settings and secrets are in /opt/passel/backup.env (backup.env.example), root's with mode 600, apart from the
 # server's .env: the restic password and the SAS token never pass through Docker Compose. restic runs in its official
@@ -56,6 +61,23 @@ readonly WAIT_TIMEOUT=300
 # account's data leaves the backups within 90 days (0010)
 readonly RETENTION=(--keep-daily 7 --keep-weekly 4 --keep-monthly 3)
 readonly MAX_AGE_DAYS=90
+
+# On a snapshot, followed by a number: how many of the files in its files.sha256 it doesn't hold, because they were
+# deleted after they were listed and before restic read them
+readonly DELETED_TAG=files-deleted=
+
+# Prints the checksum of every finished file in the current directory, a files volume: tmp/ holds unfinished uploads
+readonly SUM_FILES='find . -path ./tmp -prune -o -type f -exec sha256sum {} +'
+
+# What an error says when a file of the volume no longer exists, with its path in the volume: the listing's sha256sum
+# and find (busybox), then restic, for a file deleted just before it opens it, and for one deleted once it is open,
+# which it still saves. Only these forms count: any other error, also about a deleted file, fails the run
+readonly GONE_PATTERNS=(
+    "^sha256sum: can't open '\\./([^:]+)': No such file or directory$"
+    '^find: \./([^:]+): No such file or directory$'
+    '^error: open /passel/files/([^:]+): no such file or directory$'
+    '^error: incomplete metadata for /passel/files/([^:]+): xattr\.list /passel/files/([^:]+): no such file or directory$'
+)
 
 # Every table's row count, as "schema.table<TAB>count", one per line, in order
 readonly COUNTS_SQL="select format('%I.%I', schemaname, relname) || chr(9) ||
@@ -272,13 +294,112 @@ ping_check() {
 
 # --- run -----------------------------------------------------------------------------------------------------------
 
+# Sorts the errors on stdin, one a line. When an error says a file of the volume no longer exists, adds the file's path
+# to the file $1; prints every other error
+sort_errors() {
+    local gone=$1 line pattern path
+    while IFS= read -r line || [[ -n $line ]]; do
+        path=
+        for pattern in "${GONE_PATTERNS[@]}"; do
+            # restic's second form names the path twice
+            if [[ $line =~ $pattern && ${BASH_REMATCH[2]:-${BASH_REMATCH[1]}} == "${BASH_REMATCH[1]}" ]]; then
+                path=${BASH_REMATCH[1]}
+                break
+            fi
+        done
+        if [[ -n $path ]]; then printf '%s\n' "$path" >>"$gone"; else printf '%s\n' "$line"; fi
+    done
+}
+
+# Prints which of the paths on stdin are still in the files volume, or can't be looked up. Only "No such file or
+# directory" means a file is gone: after an I/O error it may well be there
+still_there() {
+    restic_run --interactive --cap-add DAC_READ_SEARCH --entrypoint sh \
+        --volume "$(files_volume):/passel/files:ro" -- \
+        -c 'cd /passel/files || exit 1
+            while IFS= read -r path; do
+                if error=$(stat "./$path" 2>&1 >/dev/null); then echo "still there, but not backed up: $path"
+                else case $error in *": No such file or directory") ;; *) echo "$error" ;; esac; fi
+            done'
+}
+
+# Tags a snapshot with how many listed files it doesn't hold, now that they are known to be deleted ones: a restore,
+# maybe on another machine, has only the snapshot to tell them from files restic couldn't read. Changing the tags gives
+# the snapshot a new id. restic exits with 0 even if it couldn't, so the new id is the proof that it did
+record_missing() {
+    local snapshot=$1 missing=$2 changed id
+    changed=$(restic_run -- tag --json --add "$DELETED_TAG$missing" "$snapshot")
+    id=$(sed -nE 's/.*"new_snapshot_id":"([0-9a-f]{64})".*/\1/p' <<<"$changed")
+    [[ -n $id ]] || fail "couldn't record in snapshot $snapshot that $missing listed files were deleted"
+    say "listed files deleted before restic read them: $missing. Snapshot $snapshot is now ${id:0:8}, which records that"
+}
+
+# Lists the files' checksums into the stage's db/, backs up db/ and the files as one snapshot, and tells the errors of
+# files deleted meanwhile, which it counts in DELETED, from any other, which fails the run
+save_snapshot() {
+    local volume=$1 db=$STAGE/db notes=$STAGE/notes status=0 snapshot missing
+    # An error here, or restic's exit 3 below (some files couldn't be read), doesn't end the run at once: the snapshot
+    # is saved with all that could be read, and then the errors decide whether the run failed
+    say "listing the files"
+    restic_run --cap-add DAC_READ_SEARCH --entrypoint sh \
+        --volume "$volume:/passel/files:ro" --volume "$(host_path "$db"):/passel/db" \
+        --volume "$(host_path "$notes"):/notes" -- \
+        -c "cd /passel/files || exit 1
+            $SUM_FILES >/tmp/sums 2>/notes/listing.err || [ -s /notes/listing.err ] ||
+                echo 'listing the files failed' >/notes/listing.err
+            sort -k 2 /tmp/sums >/passel/db/files.sha256"
+    cat "$notes/listing.err"
+    : >"$notes/gone"
+    sort_errors "$notes/gone" <"$notes/listing.err" >"$notes/problems"
+    # Into the snapshot, for a restore to say that the list lacks these files
+    [[ ! -s $notes/problems ]] || cp "$notes/problems" "$db/files.errors"
+
+    say "backing up with restic"
+    {
+        restic_run --cap-add DAC_READ_SEARCH \
+            --volume "$volume:/passel/files:ro" --volume "$(host_path "$db"):/passel/db:ro" -- \
+            backup --host "$SNAPSHOT_HOST" --tag nightly --no-scan --exclude /passel/files/tmp /passel 2>&1 >&3 |
+            tee "$notes/restic.err"
+    } 3>"$notes/restic.out" || status=$?
+    cat "$notes/restic.out"
+    [[ $status -eq 0 || $status -eq 3 ]] || fail "restic failed (exit $status)"
+    snapshot=$(sed -nE 's/^snapshot ([0-9a-f]{8,64}) saved$/\1/p' "$notes/restic.out")
+    [[ -n $snapshot ]] || fail "restic saved no snapshot"
+
+    # Its other lines are warnings, such as a request to Azure that it tried again
+    grep '^error:' "$notes/restic.err" >"$notes/restic.errors" || true
+    sort_errors "$notes/gone" <"$notes/restic.errors" >>"$notes/problems"
+    if [[ $status -eq 3 && ! -s $notes/restic.errors ]]; then
+        echo "restic couldn't read some of the files, and didn't say which" >>"$notes/problems"
+    fi
+
+    # restic says nothing of a file deleted before it came to it, so the list is compared with the snapshot too. Every
+    # file that either calls gone must be gone from the volume
+    restic_run -- ls "$snapshot" >"$notes/snapshot.ls"
+    sed -n 's|^/passel/files/||p' "$notes/snapshot.ls" | LC_ALL=C sort >"$notes/held"
+    cut -c 69- "$db/files.sha256" | LC_ALL=C sort >"$notes/listed"
+    LC_ALL=C comm -23 "$notes/listed" "$notes/held" >"$notes/missing"
+    LC_ALL=C sort -u "$notes/gone" "$notes/missing" >"$notes/deleted"
+    [[ ! -s $notes/deleted ]] || still_there <"$notes/deleted" >>"$notes/problems"
+
+    if [[ -s $notes/problems ]]; then
+        say "errors that files deleted during the backup don't explain:"
+        head -n 20 "$notes/problems"
+        fail "snapshot $snapshot is saved, but files may be missing from it"
+    fi
+    DELETED=$(wc -l <"$notes/deleted")
+    missing=$(wc -l <"$notes/missing")
+    [[ $missing -eq 0 ]] || record_missing "$snapshot" "$missing"
+}
+
 backup() {
-    local postgres volume release=none
+    local postgres volume release=none db=$STAGE/db
     volume=$(files_volume)
     docker volume inspect "$volume" >/dev/null 2>&1 || fail "the volume $volume does not exist"
 
+    # db/ goes into the snapshot. notes/ is what this run works out about the files, and doesn't
     remove_dir "$STAGE"
-    mkdir -p "$STAGE"
+    mkdir -p "$db" "$STAGE/notes"
 
     # The dump, then the counts, under the gate's lock so a deploy doesn't recreate PostgreSQL halfway. pg_dump reads
     # one consistent snapshot; the counts come just after, so rows written in between can make them differ a little.
@@ -287,27 +408,19 @@ backup() {
     postgres=$(postgres_container)
     [[ -f $ROOT/release.env ]] && release=$(sed -n 's/^PASSEL_VERSION=//p' "$ROOT/release.env")
     say "dumping the database"
-    docker exec "$postgres" pg_dump --username postgres --dbname passel --format custom >"$STAGE/passel.dump.partial"
-    mv "$STAGE/passel.dump.partial" "$STAGE/passel.dump"
+    docker exec "$postgres" pg_dump --username postgres --dbname passel --format custom >"$db/passel.dump.partial"
+    mv "$db/passel.dump.partial" "$db/passel.dump"
     docker exec "$postgres" psql --no-psqlrc --username postgres --dbname passel --tuples-only --no-align \
-        --set ON_ERROR_STOP=1 --command "$COUNTS_SQL" >"$STAGE/tables.tsv"
+        --set ON_ERROR_STOP=1 --command "$COUNTS_SQL" >"$db/tables.tsv"
     {
         echo "time: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "release: $release"
         echo "postgres: $(docker exec "$postgres" postgres --version)"
         echo "restic: $RESTIC_IMAGE"
-    } >"$STAGE/backup.txt"
+    } >"$db/backup.txt"
     release_gate_lock
 
-    say "listing the files"
-    restic_run --cap-add DAC_READ_SEARCH --entrypoint sh \
-        --volume "$volume:/passel/files:ro" --volume "$(host_path "$STAGE"):/passel/db" -- \
-        -c 'cd /passel/files && find . -type f -exec sha256sum {} + | sort -k 2 >/passel/db/files.sha256'
-
-    say "backing up with restic"
-    restic_run --cap-add DAC_READ_SEARCH \
-        --volume "$volume:/passel/files:ro" --volume "$(host_path "$STAGE"):/passel/db:ro" -- \
-        backup --host "$SNAPSHOT_HOST" --tag nightly --no-scan /passel
+    save_snapshot "$volume"
 
     say "applying the retention: ${RETENTION[*]}, and nothing older than $MAX_AGE_DAYS days"
     restic_run -- forget --host "$SNAPSHOT_HOST" "${RETENTION[@]}"
@@ -318,7 +431,7 @@ backup() {
     restic_run -- check
 
     remove_dir "$STAGE"
-    say "the backup succeeded"
+    say "the backup succeeded; files deleted while it ran: $DELETED"
 }
 
 # Forgets every snapshot taken more than MAX_AGE_DAYS days ago, whatever the retention policies would keep
@@ -368,15 +481,25 @@ check_snapshot() {
     [[ $1 =~ ^([0-9a-f]{8,64}|latest)$ ]] || fail "not a snapshot id: $1 (see: passel-backup snapshots)"
 }
 
-# Restores a snapshot into $RESTORE/passel: db/ and files/. restic checks every file it writes against the snapshot
+# Restores a snapshot into $RESTORE/passel: db/ and files/. restic checks every file it writes against the snapshot.
+# Sets RECORDED_MISSING to how many listed files the backup recorded as deleted before restic read them
 restore_snapshot() {
-    local snapshot=$1
+    local snapshot=$1 found id filter=()
     remove_dir "$RESTORE"
     mkdir -p "$RESTORE"
-    say "restoring snapshot $snapshot"
+    # By its full id, so the tags are those of the snapshot restored even if "latest" changes meanwhile
+    # restic takes a filter only with "latest"
+    [[ $snapshot != latest ]] || filter=(--host "$SNAPSHOT_HOST")
+    found=$(restic_run -- snapshots "${filter[@]}" --json "$snapshot")
+    id=$(sed -nE 's/.*[{,]"id":"([0-9a-f]{64})".*/\1/p' <<<"$found")
+    [[ -n $id ]] || fail "there is no snapshot $snapshot (see: passel-backup snapshots)"
+    RECORDED_MISSING=$(sed -nE "s/.*\"$DELETED_TAG([0-9]+)\".*/\\1/p" <<<"$found")
+    RECORDED_MISSING=${RECORDED_MISSING:-0}
+
+    say "restoring snapshot $snapshot (${id:0:8})"
     restic_run --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
         --volume "$(host_path "$RESTORE"):/restore" -- \
-        restore "$snapshot" --host "$SNAPSHOT_HOST" --target /restore --verify
+        restore "$id" --target /restore --verify
     [[ -f $RESTORE/passel/db/passel.dump ]] || fail "snapshot $snapshot holds no database dump"
     mkdir -p "$RESTORE/passel/files"
     cat "$RESTORE/passel/db/backup.txt" 2>/dev/null || true
@@ -408,14 +531,62 @@ check_owners() {
     say "the passel schema and everything in it belong to passel_owner"
 }
 
-# Compares the files in a directory or volume, given as a docker --volume source, with the backup's files.sha256
+# Turns "checksum  ./path" lines into "path<TAB>checksum", in order, without tmp/: earlier backups held the unfinished
+# uploads, which changed while they ran
+by_path() {
+    local tab=$'\t'
+    sed -nE -e '/^[0-9a-f]{64}  \.\/tmp\//d' -e "s/^([0-9a-f]{64})  \.\/(.*)\$/\\2$tab\\1/p" "$1" |
+        LC_ALL=C sort -t "$tab" -k 1,1
+}
+
+# Compares the files in a directory or volume, given as a docker --volume source, with the backup's files.sha256.
+# Prints what differs, and what that means; returns 1 unless every file matches, but for as many missing ones as the
+# backup recorded as deleted while it ran, and the backup could list them all
 compare_files() {
-    local source=$1
-    restic_run --cap-add DAC_READ_SEARCH --entrypoint sh \
-        --volume "$source:/files:ro" --volume "$(host_path "$RESTORE/passel/db"):/db:ro" -- \
-        -c 'cd /files && find . -type f -exec sha256sum {} + | sort -k 2 >/tmp/now &&
-            if cmp -s /tmp/now /db/files.sha256; then echo "passel-backup: all $(wc -l </tmp/now) files match"
-            else echo "passel-backup: the files differ from the backup:"; diff /db/files.sha256 /tmp/now | head -n 20; exit 1; fi'
+    local source=$1 errors=$RESTORE/passel/db/files.errors differ=0
+    restic_run --cap-add DAC_READ_SEARCH --entrypoint sh --volume "$source:/files:ro" -- \
+        -c "cd /files && $SUM_FILES" >"$RESTORE/files.restored" || {
+        say "couldn't read the restored files"
+        return 1
+    }
+    LC_ALL=C join -t $'\t' -a 1 -a 2 -e '' -o 0,1.2,2.2 \
+        <(by_path "$RESTORE/passel/db/files.sha256") <(by_path "$RESTORE/files.restored") |
+        awk -F '\t' -v recorded="$RECORDED_MISSING" '
+            function show(what, path) { if (++shown <= 20) lines = lines "  " what "  " path "\n" }
+            $2 == $3 { matched++; next }
+            $3 == "" { missing++; show("missing   ", $1); next }
+            $2 == "" { extra++; show("not listed", $1); next }
+            { changed++; show("differs   ", $1) }
+            END {
+                me = "passel-backup: "
+                if (!missing && !extra && !changed) {
+                    print me "all " matched + 0 " files match"
+                    exit 0
+                }
+                if (missing == recorded && !extra && !changed) {
+                    print me "all " matched + 0 " files in the snapshot match"
+                    print me "files deleted while the backup ran, so listed but not in the snapshot: " missing
+                    printf "%s", lines
+                    exit 0
+                }
+                print me "the files differ from the backup'\''s list:"
+                printf "%s", lines
+                if (shown > 20) print "  and " shown - 20 " more"
+                if (missing) {
+                    print me "missing: " missing ". The backup recorded " recorded + 0 " as deleted while it ran. The others were deleted"
+                    print me "then too, if the snapshot is from before passel-backup recorded it, or that run failed because"
+                    print me "it couldn'\''t read them"
+                }
+                if (extra) print me "not listed: " extra ". Most likely uploaded while the backup ran"
+                if (changed) print me "differs: " changed ". A file never changes once it is uploaded, so look at these before going on"
+                exit 1
+            }' || differ=1
+    if [[ -s $errors ]]; then
+        say "the backup couldn't read these files, so it counted as failed, and they may be missing:"
+        head -n 20 "$errors"
+        differ=1
+    fi
+    return "$differ"
 }
 
 restore_scratch() {
