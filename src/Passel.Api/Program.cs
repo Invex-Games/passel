@@ -3,6 +3,7 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Npgsql;
 using OpenTelemetry.Trace;
+using Passel.Api;
 using Passel.Api.Auth;
 using Passel.Api.ClientErrors;
 using Passel.Api.Database;
@@ -18,11 +19,24 @@ using Passel.Api.Push;
 using Passel.Api.Json;
 using Passel.Api.Users;
 
+// One image's thumbnail, in a process of its own that the API starts (ThumbnailProcess). Before anything else too
+if (args is [ThumbnailCommand.Name, var image])
+    return ThumbnailCommand.Run(image);
+
 // The container's health check, before anything else: it builds no host and needs no configuration
 if (args is [HealthCheckCommand.Name])
+{
+    // It needs no secrets, but Docker starts it with the API's environment
+    ProcessSecrets.Hide();
+
     return await HealthCheckCommand.RunAsync(Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS"), Console.Error);
+}
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Not in Development, where it would keep a debugger out too
+if (!builder.Environment.IsDevelopment())
+    ProcessSecrets.Hide();
 
 // A command when the first argument names one, such as db-migrate (docs/database.md). Settings, which start with "-"
 // (as the test host passes them) or are key=value, run the API
@@ -105,6 +119,11 @@ builder.Services.AddSingleton<FileUploads>();
 builder.Services.AddSingleton<ExportsInProgress>();
 builder.Services.AddSingleton<FileExports>();
 builder.Services.AddHostedService<FileSweeper>();
+
+// Their thumbnails, each made in a process of its own
+builder.Services.Configure<ThumbnailOptions>(builder.Configuration.GetSection(ThumbnailOptions.SectionName));
+builder.Services.AddSingleton<ThumbnailProcess>();
+builder.Services.AddSingleton<Thumbnails>();
 
 // How long the API, when it is stopped, waits for the requests still running. A transfer over a slow connection can take
 // far longer, and nobody reaches the API meanwhile, so it is cut off well before Docker would kill the API (30 seconds

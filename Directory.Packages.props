@@ -28,6 +28,10 @@
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
+    <!-- SkiaSharp decodes images that anyone may have made, with its own copies of libpng, libwebp and libjpeg-turbo:
+         keep it up to date for their security fixes. The second package is its Linux library, without fonts -->
+    <PackageVersion Include="SkiaSharp" Version="4.159.0" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
     <PackageVersion Include="Sqids" Version="3.2.1" />
     <PackageVersion Include="System.IO.Hashing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />

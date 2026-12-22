@@ -2,7 +2,7 @@
 
 [`openapi.yaml`](openapi.yaml) is the HTTP contract that the API, the web app, the extension and the Android app are built against. This page covers what OpenAPI expresses badly: authentication, the conventions every endpoint shares, ordering and paging, and the live event stream. Where the two disagree, fix whichever is wrong in the same pull request.
 
-**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, [deleting and exporting the account](#deleting-and-exporting-the-account), [devices and push](#devices-and-push), and [files](#files). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
+**Scope:** milestone 2's thin slice (read the current user, send a note or a link, read the feed, delete an item, and see changes live), milestone 3's anonymous [error reports](#client-error-reports), [Google sign-in](#google-sign-in) with Passel's own tokens, [deleting and exporting the account](#deleting-and-exporting-the-account), [devices and push](#devices-and-push), and [files](#files) with their [thumbnails](#thumbnails). The development sign-in stays, in Development only. Everything else is listed under [Later](#later) with a line each, and gets its full contract when it is built.
 
 ## Endpoints
 
@@ -22,6 +22,7 @@
 | `DELETE /api/items/{id}` | Deletes an item, and a file's bytes with it |
 | `POST /api/uploads` | Uploads a file's bytes, for a send to name |
 | `GET /api/items/{id}/file` | Downloads a file's bytes, whole or in part |
+| `GET /api/items/{id}/thumbnail` | A small picture of an image file |
 | `GET /api/events` | The live event stream |
 | `GET /api/devices` | The signed-in user's devices |
 | `PUT /api/devices/current` | Names the caller's own device |
@@ -125,7 +126,7 @@ Authorization: Dev dev
 
 ### JSON
 
-- **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names. The exceptions are files' bytes: an [upload](#uploading)'s request, a [download](#downloading)'s response, and the zip of an [export](#exporting-the-files).
+- **Bodies are JSON** in UTF-8 (`application/json`), with camelCase property names. The exceptions are files' bytes: an [upload](#uploading)'s request, a [download](#downloading)'s response, a [thumbnail](#thumbnails), and the zip of an [export](#exporting-the-files).
 - **Responses always include nullable properties,** as `null` when they have no value. In requests, an optional property may be left out or sent as `null`, to the same effect.
 - **Unknown properties are ignored,** by the API in requests and by the clients in responses. New properties can arrive without a new API version.
 - **Requests are at most 1 MB.** That holds the longest note even when every character is written as a `\uXXXX` escape. A larger body gets **413**, and a body that isn't `application/json` gets **415**. An [upload](#uploading) has its own limit and takes any type.
@@ -204,7 +205,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, a
 | 400 | A request that breaks a rule, an invalid `cursor` or `limit`, a deletion that doesn't name the caller's account, a send that names no upload waiting to be sent, or an upload that ended early |
 | 401 | No credentials, or credentials the API doesn't accept: refresh once, then sign in again. The body may be empty |
 | 403 | A sign-in that would create an account past the [signup cap](#the-signup-cap): show the "Passel is full" page |
-| 404 | A malformed id, a missing item, or another user's item. For a download, also an item that isn't a file |
+| 404 | A malformed id, a missing item, or another user's item. For a download, also an item that isn't a file. For a [thumbnail](#thumbnails), also a file that has none |
 | 408 | An upload that stopped arriving |
 | 409 | An upload that doesn't fit in the user's 1 GB: show the problem, and let the user delete something |
 | 413 | A request body over 1 MB, or over 16 KB for an error report, an `/api/auth` request or a deletion. For an upload, over 100 MB |
@@ -225,6 +226,7 @@ Past a limit the API answers **429** with `Retry-After`, a whole number of secon
 | `POST /api/items` | 60 sends in any 60 seconds, per user ([0017](../decisions/0017-tokens-and-limits.md)) | Every send let through, one refused as invalid too. A send refused with 429 isn't counted, so room comes back as each send turns a minute old, and `Retry-After` says when the oldest does |
 | `POST /api/uploads` | 60 uploads in any 60 seconds, per user, apart from the sends ([0019](../decisions/0019-files.md)) | Every upload let through, one refused or given up too |
 | `GET /api/me/export/files` | One at a time, per user ([0019](../decisions/0019-files.md)) | The [export](#exporting-the-files) that is running, until its last byte or until it is broken off. `Retry-After` is how often to ask, not when it ends |
+| `GET /api/items/{id}/thumbnail` | 100 on their way at once, per user ([0019](../decisions/0019-files.md)) | The [thumbnails](#thumbnails) that are being made or wait for that. One that is made already is never refused. `Retry-After` is how often to ask |
 | `POST /api/auth/google` | 10 a minute per client address | Every request let through, a refused sign-in too |
 | `POST /api/auth/refresh` | 30 a minute per client address, apart from sign-in's | Every request let through, a refused refresh too |
 | `POST /api/client-errors` | 10 a minute per client address, and 60 a minute in all | [Below](#client-error-reports) |
@@ -275,19 +277,31 @@ A file takes two requests: an upload of its bytes, and a send that names the upl
 - **All of them at once** come as one zip, from the [export](#exporting-the-files).
 - **Never shown as a page.** Every download has `Content-Disposition: attachment` with the file's name in both of its forms (`filename` in ASCII and `filename*` in UTF-8), `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
+### Thumbnails
+
+`GET /api/items/{id}/thumbnail` answers **200** with a small picture of an image file, for its card in the feed. It is a WebP image (`image/webp`), whatever the file is.
+
+- **What it looks like.** It has the image's shape, the right way up, and is at most 1,024 pixels on its longer side, which is sharp across a phone's card at 3x. A smaller image keeps its size. An animation gives its first frame, and what is transparent stays transparent. None of the original's metadata is in it, such as where a photo was taken. Most photos come to well under 100 KB.
+- **When to ask.** Ask for a `file` whose `mediaType` starts with `image/`, once its card is on the screen. When it was sent doesn't matter: images from before thumbnails have one too. Nothing in the item says whether there is one, so the card shows the file's icon until the picture has arrived, and keeps it if none does.
+- **404 means that there is none.** Only JPEG, PNG, GIF and WebP images have one. An image in another format, such as HEIC, has none, nor does one that is damaged or too large to decode (today over 268 megapixels for a JPEG, and over 52 for the others; a progressive JPEG takes more memory to decode, so it can be too large well before 268). An item that isn't an image, a missing item and another user's get the same answer. The client keeps the icon, and doesn't ask for that item again while the app is open. An API from before thumbnails answers 404 as well, so a client needn't know which release it talks to.
+- **It is made when it is first asked for,** which takes a few tenths of a second, or up to two seconds for a very large image. After that it is ready at once. Each user's are made one at a time, so a screen full of images that nobody has seen yet fills in one by one. Ask for a few at a time. A client can give up a request, as when its card leaves the screen, and loses nothing: the API makes the picture all the same.
+- **A 429** means that 100 of the user's are on their way already, or that the API is about to restart. Ask again after `Retry-After`. After any other failure, show the icon and ask again when the card is next shown, not in a loop.
+- **For the owner only, with the access token,** like a download. An `<img>` can't send one, so a web client fetches the picture, shows it with `URL.createObjectURL`, and revokes that URL when it is done with it. The response has the download's `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+- **What a client may keep.** It keeps thumbnails in memory only, and for as long as the user is signed in and the item is in the feed. It never writes one to the device: not to a browser's or a service worker's cache, a database, the extension's storage or the Android app's cache directory. It forgets an item's when the item is deleted, here or on another device, and all of them when the user signs out or deletes the account. So nothing of a deleted image is left behind.
+
 ### The limits
 
 | Limit | Refused with | What counts |
 |-|-|-|
 | A file is at most 100 MB (104,857,600 bytes) | **413**, `file-too-large` | The file's bytes |
-| A user's files add up to at most 1 GB (1,073,741,824 bytes) | **409**, `storage-full` | Every file, the uploads that wait to be sent, and the ones still arriving. Notes and links don't count. Nothing is ever deleted to make room |
+| A user's files add up to at most 1 GB (1,073,741,824 bytes) | **409**, `storage-full` | Every file, the uploads that wait to be sent, and the ones still arriving. Notes, links and [thumbnails](#thumbnails) don't count. Nothing is ever deleted to make room |
 | The server's disk keeps some space free | **507**, `server-storage-full` | For every user alike. Notes and links still work |
 
 The first two are the owner's ([0017](../decisions/0017-tokens-and-limits.md)). All three hold while the bytes arrive, whatever `Content-Length` says, so an upload can be refused part-way through. The fixtures have [each](fixtures/problems/file-too-large.json) [of](fixtures/problems/storage-full.json) [them](fixtures/problems/server-storage-full.json).
 
 ### Deleting a file
 
-Deleting the item deletes the bytes at once and gives the user their room back. [Deleting the account](#deleting) deletes every file of it, the uploads that wait to be sent too. Only the backups keep a copy, for up to 90 days. A download already running when the file is deleted goes on to its end. An [export](#exporting-the-files) that hasn't reached the file yet breaks off.
+Deleting the item deletes the bytes and the [thumbnail](#thumbnails) at once, and gives the user their room back. [Deleting the account](#deleting) deletes every file of it, the uploads that wait to be sent too. Only the backups keep a copy of the files, for up to 90 days. A download already running when the file is deleted goes on to its end. An [export](#exporting-the-files) that hasn't reached the file yet breaks off.
 
 ## Client error reports
 
@@ -532,7 +546,6 @@ Each of these gets its full contract when it is built. Until then, the thin slic
 
 | Part | One line |
 |-|-|
-| Thumbnails | A small picture of an image file, made by the API ([poc-notes](../poc-notes.md)) |
 | Resumable uploads | An upload that goes on where it broke off, instead of starting again |
 | Link previews | The API fetches a link's page in the background and announces the preview with a new `item-updated` event. Clients that ignore it lose nothing |
 | Limits | A quota on the number of items, and caps on open event streams. The [rate limits](#rate-limits) and the [files' limits](#the-limits) are built |

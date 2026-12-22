@@ -68,6 +68,55 @@ public sealed class FileSweeperTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task A_thumbnail_stays_for_as_long_as_its_file_and_goes_when_that_is_gone()
+    {
+        await using var database = await SchemaDatabase.Create(fixture);
+        await using var api = FileTests.Start(database.Admin, []);
+        using var client = api.CreateClient(Users.New());
+        await FileTests.SendFile(client, [1], "sent");
+        await FileTests.Upload(client, [2]);
+        var storage = api.Services.GetRequiredService<FileStorage>();
+        var ids = FileTests.Kept(api).Select(f => Guid.ParseExact(Path.GetFileName(f), "N")).ToList();
+
+        foreach (var id in ids)
+            Assert.True(await storage.KeepThumbnail(id, [7]));
+
+        // As a restore of a backup from before its file was sent, or a delete that failed half-way, could leave one
+        Write(Path.Combine(api.FilesRoot, "tmp"), Guid.CreateVersion7().ToString("N"));
+        Age([.. FileTests.Kept(api), .. FileTests.Temps(api)], TimeSpan.FromDays(400));
+        await database.Execute(database.Admin, "update passel.file set created_at = now() - interval '61 minutes'");
+
+        await FileTests.Sweeper(api).Sweep(Ct);
+
+        // The unsent upload went, and its thumbnail with it
+        var kept = Path.GetFileName(Assert.Single(FileTests.Kept(api)));
+        var thumbnail = Assert.Single(FileTests.Temps(api));
+        Assert.Equal(kept, Path.GetFileName(thumbnail));
+        Assert.Equal([7], await File.ReadAllBytesAsync(thumbnail, Ct));
+    }
+
+    [Fact]
+    public async Task A_file_that_no_thumbnail_could_be_made_of_is_tried_again_after_a_day()
+    {
+        await using var database = await SchemaDatabase.Create(fixture);
+        await using var api = FileTests.Start(database.Admin, []);
+        using var client = api.CreateClient(Users.New());
+        await FileTests.SendFile(client, [1], "sent");
+        var storage = api.Services.GetRequiredService<FileStorage>();
+        var id = Guid.ParseExact(Path.GetFileName(Assert.Single(FileTests.Kept(api))), "N");
+        await storage.KeepThumbnail(id, []);
+
+        Age(FileTests.Temps(api), TimeSpan.FromHours(23));
+        await FileTests.Sweeper(api).Sweep(Ct);
+        Assert.Empty(Assert.IsType<byte[]>(storage.ReadThumbnail(id)));
+
+        Age(FileTests.Temps(api), TimeSpan.FromHours(25));
+        await FileTests.Sweeper(api).Sweep(Ct);
+        Assert.Null(storage.ReadThumbnail(id));
+        Assert.Single(FileTests.Kept(api));
+    }
+
+    [Fact]
     public async Task An_upload_in_progress_survives_a_sweep()
     {
         await using var database = await SchemaDatabase.Create(fixture);

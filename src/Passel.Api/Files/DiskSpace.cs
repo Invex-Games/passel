@@ -3,12 +3,12 @@ using Microsoft.Extensions.Options;
 namespace Passel.Api.Files;
 
 /// <summary>
-///     Keeps uploads from using up the disk, which the database shares: together they must leave
+///     Keeps uploads and thumbnails from using up the disk, which the database shares: together they must leave
 ///     <see cref="FileStoreOptions.MinFreeBytes" /> free (decision 0019).
 /// </summary>
 /// <remarks>
 ///     The disk's free space doesn't show the bytes that are still to be written, so those are counted here, for every
-///     user's uploads at once. In memory, so each API instance counts on its own, as <see cref="UploadsInProgress" />
+///     user's uploads and thumbnails at once. In memory, so each API instance counts on its own, as <see cref="UploadsInProgress" />
 ///     does.
 /// </remarks>
 public sealed partial class DiskSpace
@@ -32,7 +32,7 @@ public sealed partial class DiskSpace
         _logger = logger;
     }
 
-    /// <summary>Starts counting an upload.</summary>
+    /// <summary>Starts counting an upload, or a thumbnail that is to be kept.</summary>
     public Upload Start() => new(this);
 
     /// <summary>What one upload has still to write, given back when disposed.</summary>
@@ -48,7 +48,8 @@ public sealed partial class DiskSpace
         ///     left without its margin. With 0 it only looks whether the margin still holds: other things fill the disk
         ///     too.
         /// </summary>
-        public bool TryTake(long bytes)
+        /// <param name="quietly">Leaves the log out, for what nobody is refused.</param>
+        public bool TryTake(long bytes, bool quietly = false)
         {
             long free;
 
@@ -65,7 +66,8 @@ public sealed partial class DiskSpace
                 }
             }
 
-            _disk.LogLow(free, _disk._margin);
+            if (!quietly)
+                _disk.LogLow(free, _disk._margin);
 
             return false;
         }
