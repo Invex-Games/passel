@@ -67,7 +67,7 @@ public sealed partial class ThumbnailProcess(IOptions<ThumbnailOptions> options,
         }
         finally
         {
-            Kill(process);
+            await End(process);
         }
     }
 
@@ -150,7 +150,11 @@ public sealed partial class ThumbnailProcess(IOptions<ThumbnailOptions> options,
     /// <summary>Whether the process was ended by a signal such as SIGSEGV or SIGABRT, or on Windows by an exception's code.</summary>
     internal static bool IsCrash(int exitCode) => exitCode is < 0 or (>= 128 + 4 and <= 128 + 11);
 
-    private static void Kill(Process process)
+    /// <summary>
+    ///     Ends the process if it still runs, and waits until it is gone: a killed one keeps its memory for a moment, and
+    ///     until then it is still one of the few that may run at once.
+    /// </summary>
+    private static async Task End(Process process)
     {
         try
         {
@@ -160,6 +164,8 @@ public sealed partial class ThumbnailProcess(IOptions<ThumbnailOptions> options,
         {
             // It has ended by itself, as it nearly always has
         }
+
+        await process.WaitForExitAsync(CancellationToken.None);
     }
 
     [LoggerMessage(LogLevel.Warning, "Stopped making the thumbnail of file {FileId}: it took too much {Limit}")]

@@ -300,6 +300,36 @@ public sealed class ThumbnailTests(ApiFixture fixture)
             Assert.Single(logs.All, e => e.Category == typeof(ThumbnailProcess).FullName).Rendered);
     }
 
+    [Fact]
+    public async Task A_stopped_process_is_gone_before_the_next_one_gets_its_place()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "It looks for the process in /proc");
+        await using var api = FileTests.Start(fixture.ConnectionString, []);
+        var path = Path.Combine(Directory.CreateDirectory(api.FilesRoot).FullName, "large.jpg");
+        await File.WriteAllBytesAsync(path, Pictures.ProgressiveBomb(16_384, 16_384), Ct);
+
+        // Stopped for its memory, of which it has hundreds of megabytes to give back
+        var making = api.Services.GetRequiredService<ThumbnailProcess>().Make(Guid.NewGuid(), path, Ct);
+        string? process = null;
+        await FileTests.Eventually(() => (process = Directory.EnumerateDirectories("/proc").FirstOrDefault(Runs)) is not null);
+
+        Assert.Null(await making);
+        Assert.False(Directory.Exists(process));
+
+        bool Runs(string directory)
+        {
+            try
+            {
+                return File.ReadAllText(Path.Combine(directory, "cmdline")).Contains(path);
+            }
+            // Not a process, or one that has just ended
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+    }
+
     [Theory]
     [InlineData("Thumbnails:Timeout", "00:00:00.001", "time")]
     [InlineData("Thumbnails:MaxMemoryBytes", "1000000", "memory")]
