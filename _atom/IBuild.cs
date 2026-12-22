@@ -69,14 +69,14 @@ internal interface IBuild : IWorkflowBuildDefinition,
                 },
                 new(nameof(Deploy)) { Options = DeployOptions },
                 // Beside Deploy, after PublishImages: the release APK, signed with the release key, on a GitHub Release.
-                // In production, whose required reviewer approves it and whose keystore secrets only it sees
+                // In production, whose required reviewer approves it and whose keystore secrets only it sees. It has no
+                // Gradle cache on purpose: Ci.CacheGradle says why
                 new(nameof(PublishApk))
                 {
                     Options =
                     [
                         ..Ci.Steps(mobile: true),
                         Ci.SetupJava,
-                        Ci.RestoreGradleCache,
                         BuildOptions.Deploy.ToEnvironment("production"),
                         BuildOptions.GitHub.TokenPermissions.Set(new Permissions.Exact(new()
                         {
