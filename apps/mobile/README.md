@@ -116,7 +116,7 @@ Passel is in Android's share sheet for everything (`ACTION_SEND` and `ACTION_SEN
 - **The newest share wins:** a share while the sheet is open replaces it, as if the sheet had been dismissed.
 - **Signed out:** a share waits, through signing in, and opens the sheet once the feed is on screen. The sign-in page says there is one. `ShareInbox` in `lib/share/share_intents.dart` holds it for as long as the app runs.
 
-Try it without another app: `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com --es android.intent.extra.SUBJECT Example -n link.passel.app/.MainActivity`. Share a file from Android's Files app or from Photos instead: `am` can't lend Passel a file.
+Try it without another app: `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com --es android.intent.extra.SUBJECT Example -n link.passel.app/.MainActivity`. Share a file from Android's Files app or from Photos. With `am`, name its `content://` address twice, as `-d` and as `--eu android.intent.extra.STREAM`, and add `--grant-read-uri-permission`, since Android lends only the first.
 
 ## Files
 

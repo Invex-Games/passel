@@ -456,10 +456,10 @@ final class FileSends extends Notifier<FileSendsState> {
         SendFailed(
           brokeOff
               ? 'Not sent: your 1 GB of files is full. The upload that broke '
-                    'off may still count: wait two minutes and try again, or '
-                    'delete files on the web, at passel.link.'
-              : 'Not sent: your 1 GB of files is full. Delete files on the '
-                    'web, at passel.link, to make room.',
+                    'off may still count: wait two minutes and try again.'
+              // No client offers deleting an item yet, so there is nothing to send the user to
+              : "Not sent: your 1 GB of files is full, and Passel can't delete "
+                    'files to make room yet.',
           SendRetry.startAgain,
         ),
       );

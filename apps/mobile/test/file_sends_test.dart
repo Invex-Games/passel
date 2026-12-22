@@ -266,7 +266,7 @@ void main() {
         (problem(413, 'file-too-large'), 'over 100 MB', SendRetry.none),
         (
           problem(409, 'storage-full'),
-          'your 1 GB of files is full. Delete files',
+          "your 1 GB of files is full, and Passel can't delete",
           SendRetry.startAgain,
         ),
         (
