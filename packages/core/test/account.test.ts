@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiClient, ApiError, attachmentFileName, defaultExportFileName } from '../src/api.ts';
+import { ApiClient, ApiError, attachmentFileName, defaultExportFileName, defaultFilesExportName } from '../src/api.ts';
 import { AuthSession, localLock, MemoryTokenStorage, newNonce } from '../src/auth.ts';
 import { FeedStore } from '../src/feed.ts';
 import { FakePassel } from '../testing/fake-server.ts';
@@ -260,5 +260,6 @@ describe('attachmentFileName', () => {
 
     it('names the default file by the UTC date', () => {
         expect(defaultExportFileName(new Date('2026-12-21T23:30:00-05:00'))).toBe('passel-export-2026-12-22.json');
+        expect(defaultFilesExportName(new Date('2026-12-21T23:30:00-05:00'))).toBe('passel-files-2026-12-22.zip');
     });
 });

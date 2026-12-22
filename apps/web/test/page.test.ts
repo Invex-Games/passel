@@ -213,6 +213,132 @@ describe('the page', () => {
     });
 });
 
+describe('exporting the files from the page', () => {
+    /** Gives the browser a file picker that answers one file, and holds the export back at its first write. */
+    function stubPicker() {
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const calls: string[] = [];
+        const log = (call: string) => () => Promise.resolve(void calls.push(call));
+        const handle = {
+            name: 'my files.zip',
+            getFile: () => Promise.resolve({ size: 0 }),
+            createWritable: () => Promise.resolve({ write: () => held, close: log('close'), abort: log('abort') }),
+            remove: log('remove'),
+        };
+        vi.stubGlobal('showSaveFilePicker', () => Promise.resolve(handle));
+        return { calls, release };
+    }
+
+    function leaving(): boolean {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    }
+
+    async function start(): Promise<void> {
+        fake.storeFile('dev', 'a.txt', 'soup');
+        await render();
+        button('Account').click();
+        await settle();
+        button('Download files').click();
+        await settle();
+        expect(fake.exportsFiles('dev')).toBe(true);
+    }
+
+    it('goes on at the feed, asks before the page is left, and says there that it is saved', async () => {
+        const { calls, release } = stubPicker();
+        await start();
+        button('Back to feed').click();
+        await settle();
+        expect(fake.exportsFiles('dev')).toBe(true);
+        expect(leaving()).toBe(true);
+        expect(document.body.textContent).not.toContain('Saved as');
+
+        release();
+        await settle();
+        expect(calls).toEqual(['close']);
+        expect(leaving()).toBe(false);
+        expect(document.body.textContent).toContain('Saved as “my files.zip”');
+    });
+
+    it('says at the feed that it broke off, and leads to why', async () => {
+        const { calls, release } = stubPicker();
+        await start();
+        button('Back to feed').click();
+        await settle();
+        fake.breakExports();
+        release();
+        await settle();
+        expect(calls).toEqual(['abort', 'remove']);
+        expect(document.body.textContent).toContain('Your files weren’t exported.');
+
+        const notice = [...document.body.querySelectorAll('[role="status"]')].find((s) => s.textContent!.includes('weren’t exported'))!;
+        notice.querySelector('button')!.click();
+        await settle();
+        expect(visibleHeadings()).toEqual(['Account']);
+        expect(document.querySelector('[role="alert"]')!.textContent).toContain('The export broke off');
+    });
+
+    it('says at the feed that it was stopped, when the user goes back before it has', async () => {
+        const { calls, release } = stubPicker();
+        await start();
+        document.querySelector<HTMLButtonElement>('[aria-label="Cancel downloading your files"]')!.click();
+        await settle();
+        button('Back to feed').click();
+        await settle();
+        expect(document.body.textContent).not.toContain('The export was stopped');
+
+        release();
+        await settle();
+        expect(calls).toEqual(['abort', 'remove']);
+        expect(document.body.textContent).toContain('The export was stopped, and nothing was saved.');
+    });
+
+    it('says at the feed that there were no files', async () => {
+        const { calls } = stubPicker();
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => (answer = resolve));
+        fake.intercept = async (request, next) => {
+            if (!request.url.endsWith('/api/me/export/files')) return undefined;
+            await held;
+            return next();
+        };
+        await render();
+        button('Account').click();
+        await settle();
+        button('Download files').click();
+        await settle();
+        button('Back to feed').click();
+        await settle();
+        expect(document.body.textContent).not.toContain('You have no files to export.');
+
+        answer();
+        await settle();
+        expect(document.body.textContent).toContain('You have no files to export.');
+        expect(calls).toEqual(['abort', 'remove']);
+    });
+
+    it('stops when the account is deleted, and leaves no file', async () => {
+        const { calls, release } = stubPicker();
+        await start();
+        button('Delete account…').click();
+        await settle();
+        let exportingDuringDelete = true;
+        fake.intercept = (request) => {
+            if (request.method === 'DELETE') exportingDuringDelete = fake.exportsFiles('dev');
+            return undefined;
+        };
+        button('Delete for good').click();
+        release();
+        await settle();
+        expect(exportingDuringDelete).toBe(false);
+        expect(calls).toEqual(['abort', 'remove']);
+        expect(visibleHeadings()).toEqual(['Your account is deleted']);
+        expect(leaving()).toBe(false);
+    });
+});
+
 /** Chooses files as the file picker would. */
 function choose(...files: File[]): void {
     const input = document.querySelector<HTMLInputElement>('input[type=file]')!;

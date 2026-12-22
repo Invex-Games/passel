@@ -1,5 +1,5 @@
 // An in-memory Passel API that follows docs/api: the development sign-in (with or without a device) and Google sign-in's tokens, the feed with keyset paging, sends and
-// deletes, files (but not ranges of one), the event stream, the client error reports, deleting and exporting the account, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, files (but not ranges of one), the event stream, the client error reports, deleting and exporting the account and its files, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
 import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
@@ -205,6 +205,62 @@ export function sniff(content: Uint8Array): string {
     }
 }
 
+/** How much of a zip each read gets. */
+const zipChunkBytes = 64 * 1024;
+
+const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
+    for (let bit = 0; bit < 8; bit++) i = i & 1 ? (i >>> 1) ^ 0xedb88320 : i >>> 1;
+    return i;
+});
+
+function crc32(content: Uint8Array): number {
+    let crc = 0xffffffff;
+    for (const byte of content) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 0xff]!;
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+interface ZipEntry {
+    /** ASCII, as an item's id is. */
+    readonly name: string;
+    readonly size: number;
+    /** The bytes, read when the zip reaches them. Throws when they have gone. */
+    readonly read: () => Uint8Array<ArrayBuffer>;
+}
+
+/** How long the zip of these entries is, to the byte. */
+const zipLength = (entries: readonly ZipEntry[]) =>
+    entries.reduce((sum, { name, size }) => sum + 30 + 46 + 2 * name.length + size, 22);
+
+/** A zip with its entries stored as they are, from front to back, as the API writes one. */
+function* storedZip(entries: readonly ZipEntry[]): Generator<Uint8Array<ArrayBuffer>, void> {
+    // Little-endian fields, each a value and how many bytes it takes.
+    const fields = (...values: ReadonlyArray<readonly [value: number, bytes: 2 | 4]>) => {
+        const view = new DataView(new ArrayBuffer(values.reduce((sum, [, bytes]) => sum + bytes, 0)));
+        let at = 0;
+        for (const [value, bytes] of values) {
+            if (bytes === 2) view.setUint16(at, value, true);
+            else view.setUint32(at, value, true);
+            at += bytes;
+        }
+        return new Uint8Array(view.buffer);
+    };
+    const january1980 = 0x21;
+    const list: Array<Uint8Array<ArrayBuffer>> = [];
+    let offset = 0;
+    for (const { name, size, read } of entries) {
+        const content = read();
+        const about = [[20, 2], [0, 2], [0, 2], [0, 2], [january1980, 2], [crc32(content), 4], [size, 4], [size, 4], [name.length, 2], [0, 2]] as const;
+        yield fields([0x04034b50, 4], ...about);
+        yield encoder.encode(name);
+        for (let at = 0; at < size; at += zipChunkBytes) yield content.slice(at, at + zipChunkBytes);
+        list.push(fields([0x02014b50, 4], [20, 2], ...about, [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]), encoder.encode(name));
+        offset += 30 + name.length + size;
+    }
+    yield* list;
+    const listed = list.reduce((sum, part) => sum + part.length, 0);
+    yield fields([0x06054b50, 4], [0, 2], [0, 2], [entries.length, 2], [entries.length, 2], [listed, 4], [offset, 4], [0, 2]);
+}
+
 export class FakePassel {
     readonly #users = new Map<string, UserRecord>();
     readonly #streams = new Set<OpenStream>();
@@ -229,6 +285,8 @@ export class FakePassel {
     readonly #refreshWindow = new MinuteWindow();
     readonly #uploadWindow = new MinuteWindow();
     readonly #uploads = new Map<string, StoredUpload>();
+    /** What breaks off each export of files that is running, by its user. */
+    readonly #exports = new Map<string, () => void>();
 
     /** Refuses every upload with the 507 the API gives when its server's disk is short of space. */
     diskFull = false;
@@ -350,6 +408,16 @@ export class FakePassel {
         }
     }
 
+    /** Whether an export of a user's files is running. */
+    exportsFiles(user: string): boolean {
+        return this.#exports.has(user);
+    }
+
+    /** Breaks off every export of files, as the server stopping would. */
+    breakExports(): void {
+        for (const breakOff of [...this.#exports.values()]) breakOff();
+    }
+
     /**
      * A Google ID token the fake takes for a Google account's subject, with the nonce it carries. The fake signs a
      * Google account in as the user `google:<subject>`, so its items are `items('google:<subject>')`.
@@ -436,6 +504,7 @@ export class FakePassel {
         if (path === '/api/me' && request.method === 'GET') return json(200, { id: user.id, name: user.displayName });
         if (path === '/api/me' && request.method === 'DELETE') return this.#deleteAccount(user, request);
         if (path === '/api/me/export' && request.method === 'GET') return this.#export(user);
+        if (path === '/api/me/export/files' && request.method === 'GET') return this.#exportFiles(user, request);
         if (path === '/api/items' && request.method === 'GET') return this.#list(user, url);
         if (path === '/api/items' && request.method === 'POST')
             return this.#limit(this.#sendWindow, this.#options.sendsPerMinute, 'sends', false, user.name) ?? this.#send(user, request);
@@ -620,6 +689,70 @@ export class FakePassel {
             { exportedAt, user: { id: user.id, name: user.displayName }, items: user.items.map((s) => s.item) },
             { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="passel-export-${exportedAt.slice(0, 10)}.json"` },
         );
+    }
+
+    /**
+     * As the API: 429 while another export of the user's files runs, 204 for a user who has none, and otherwise one zip
+     * whose length is exact, read as the client takes it. It breaks off when a file goes before the zip has reached it,
+     * by itself or with the account. Unlike the API, it names each file by its item's id: no client reads the names.
+     */
+    #exportFiles(user: UserRecord, request: Request): Response {
+        if (this.#exports.has(user.name))
+            return tooManyRequests(30, 'Your files are being exported already. Try again when that export is done.', false);
+
+        const headers = { 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
+        const entries = user.items.flatMap(({ item, content }): ZipEntry[] => {
+            if (item.kind !== 'file') return [];
+            const read = () => {
+                if (this.#users.get(user.name) !== user || !user.items.some((stored) => stored.item === item)) throw new Error('Deleted');
+                return content ?? new Uint8Array(item.size);
+            };
+            return [{ name: item.id, size: item.size, read }];
+        });
+        if (entries.length === 0) return new Response(null, { status: 204, headers });
+
+        const zip = storedZip(entries);
+        // By the request, which the body holds on to: Node stops passing an abort on to its signal once it is collected.
+        const end = () => {
+            this.#exports.delete(user.name);
+            request.signal.removeEventListener('abort', onAbort);
+        };
+        let onAbort = () => {};
+        const body = new ReadableStream<Uint8Array>(
+            {
+                start: (controller) => {
+                    const breakOff = (error: unknown) => {
+                        end();
+                        controller.error(error);
+                    };
+                    this.#exports.set(user.name, () => breakOff(new TypeError('network error')));
+                    onAbort = () => breakOff(abortError());
+                    request.signal.addEventListener('abort', onAbort, { once: true });
+                },
+                pull: (controller) => {
+                    try {
+                        const { done, value } = zip.next();
+                        if (!done) return controller.enqueue(value);
+                    } catch {
+                        return this.#exports.get(user.name)?.();
+                    }
+                    end();
+                    controller.close();
+                },
+                cancel: end,
+            },
+            // Nothing is read ahead, so a test knows how far the zip is.
+            { highWaterMark: 0 },
+        );
+        return new Response(body, {
+            status: 200,
+            headers: {
+                ...headers,
+                'Content-Type': 'application/zip',
+                'Content-Length': String(zipLength(entries)),
+                'Content-Disposition': `attachment; filename="passel-files-${new Date(this.#now()).toISOString().slice(0, 10)}.zip"`,
+            },
+        });
     }
 
     #list(user: UserRecord, url: URL): Response {

@@ -84,9 +84,12 @@ The stub API (below) takes the development sign-in only.
 
 The web app's **Account** button, in the feed's app bar, opens the account screen, as [0010](decisions/0010-privacy-and-deletion.md) asks:
 
-- **Download export** saves `GET /api/me/export` as a file, `passel-export-<date>.json`, with the name the API gives it.
+- **Download items** saves `GET /api/me/export` as a file, `passel-export-<date>.json`, with the name the API gives it.
+- **Download files** saves every file as one zip, from `GET /api/me/export/files`. Chrome and Edge ask where to save it first, and write it there as it arrives. A browser without that file picker, such as Firefox or Safari, gathers the whole zip before it downloads it. The zip is kept only when it is whole: cancelling it, a lost connection, or a file deleted before the zip has reached it leaves nothing, and **Start again** starts from the beginning. It goes on while you are back at the feed. Signing out or deleting the account stops it, and closing the page does too, so the browser asks first.
 - **Delete account** asks first, in a dialog that says what goes and that it can't be undone. Once confirmed, it sends `DELETE /api/me` with the signed-in account's id, signs this browser out and shows "Your account is deleted"; **Done** leads to the sign-in page. The API ends the account's other sign-ins and event streams, so the extension, or another tab, shows its sign-in page at its next request.
 - **Under the development scheme** the page asks `GET /api/me` for the id, since it knows only the user's name, and after **Done** the next request makes a new, empty user of the same name. The stub API and the API in Development both work this way.
+
+When the API breaks an export of the files off, as when it stops or a file is deleted, the web app's dev server doesn't pass that on: the page notices only after two minutes without a byte. Behind Caddy, as in production, it notices at once.
 
 The extension's account screen has the devices and Sign out only: exporting and deleting are the web app's. [The API contract](api/README.md#deleting-and-exporting-the-account) has the details, such as the 400 for a deletion that names another account.
 
