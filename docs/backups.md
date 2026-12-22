@@ -28,10 +28,11 @@ It stays outside the compose project and the deploy gate: a deploy never starts 
 
 1. Pings the check's `/start`.
 2. Takes the deploy gate's lock, shared, so a deploy can't recreate PostgreSQL in the middle, and dumps the `passel` database from the running `postgres` container: `pg_dump --format custom`, as the superuser, which reads one consistent snapshot and keeps every object's owner and privileges. Then counts every table's rows, and releases the lock. A deploy holds the same lock, exclusively, from its first step to its last, so a dump never runs beside `db-migrate`: whichever comes second waits (a deploy for up to 15 minutes, far longer than a dump of Passel's size takes). The dump would be consistent anyway, since pg_dump reads one snapshot, but a deploy also recreates PostgreSQL, which would fail the dump.
-3. Lists every file in the `files` volume with its SHA-256.
-4. Backs up the dump, the counts, the file list and the `files` volume together, as one snapshot of `/passel` for the host `passel`, tagged `nightly`. restic reads the volume read-only, with no capability but `DAC_READ_SEARCH`, which it needs because the volume belongs to the API's user with mode 700.
-5. Applies the retention, `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 3`, then forgets every snapshot older than 90 days, which those policies would keep after a gap in the backups (they count periods that have a snapshot, not days). Then `prune` and `restic check`.
-6. Removes the dump from the server and pings the check with the end of its log, or, if any step failed, pings `/fail` with the last 10 kB of the log.
+3. Lists every file in the `files` volume but those in `tmp/`, with its SHA-256.
+4. Backs up the dump, the counts, the file list and the `files` volume without `tmp/` together, as one snapshot of `/passel` for the host `passel`, tagged `nightly`. restic reads the volume read-only, with no capability but `DAC_READ_SEARCH`, which it needs because the volume belongs to the API's user with mode 700.
+5. Compares the snapshot with the list, and tells files deleted meanwhile from every other error, which ends the run as failed here ([Files deleted while it runs](#files-deleted-while-it-runs)).
+6. Applies the retention, `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 3`, then forgets every snapshot older than 90 days, which those policies would keep after a gap in the backups (they count periods that have a snapshot, not days). Then `prune` and `restic check`.
+7. Removes the dump from the server and pings the check with the end of its log, or, if any step failed, pings `/fail` with the last 10 kB of the log. The last line of a good run is `the backup succeeded; files deleted while it ran: 0`, with the night's number.
 
 A snapshot holds:
 
@@ -39,15 +40,32 @@ A snapshot holds:
 |-|-|
 | `/passel/db/passel.dump` | The database, in pg_dump's custom format |
 | `/passel/db/tables.tsv` | Every table's row count, taken just after the dump |
-| `/passel/db/files.sha256` | Every file's checksum, taken just before restic reads the files |
+| `/passel/db/files.sha256` | Every file's checksum but those in `tmp/`, taken just before restic reads the files |
+| `/passel/db/files.errors` | Only when files that were there couldn't be read for the list, and the run counted as failed: the errors |
 | `/passel/db/backup.txt` | When, which release was running, and the PostgreSQL and restic versions |
-| `/passel/files/` | The API's files volume |
+| `/passel/files/` | The API's files volume, without `tmp/` |
 
-**The files volume** holds one file per upload, named by an id, and `tmp/` for the uploads still arriving. Their names, owners and types are in the database, so the two are only of use together. When the API starts it deletes, after an hour's grace by the bytes' own age, every file that the database has no record of. So never start the API with the files of one database and another, empty one: `restore-production` replaces both before it starts the API.
+**The files volume** holds one file per upload, named by an id, and `tmp/` for the uploads still arriving, which a restore has no use for, so a backup leaves them out. The files' names, owners and types are in the database, so the two are only of use together. When the API starts it deletes, after an hour's grace by the bytes' own age, every file that the database has no record of. So never start the API with the files of one database and another, empty one: `restore-production` replaces both before it starts the API.
 
-A file that is deleted at the moment restic reads it makes restic report an error, and the night count as failed, although the snapshot is saved. If the log's error is `no such file or directory` for a path under `/passel/files`, run the backup again.
+The counts and the file list are what a restore is compared against. They are taken a moment apart from the dump and the files, so a row or a file written during the backup can make a restore differ slightly: the checks say so, and name what differs. A file deleted during the backup doesn't.
 
-The counts and the file list are what a restore is compared against. They are taken a moment apart from the dump and the files, so a row or a file written during the backup can make a restore differ slightly: the checks say so, and name what differs.
+### Files deleted while it runs
+
+Users delete files at any time, so a run expects some to go while it lists and reads them. It succeeds when that is all that went wrong. What happens depends on the moment:
+
+| Deleted | In the list | In the snapshot | What the log shows |
+|-|-|-|-|
+| Once the dump has begun, before the listing comes to it | No | No | Nothing, and the number in the last line leaves it out |
+| While the checksums are taken | No | No | `No such file or directory`, from `sha256sum` or `find` |
+| After that, before restic comes to it | Yes | No | Nothing from restic; the run finds it by comparing the snapshot with the list |
+| Just before restic opens it | Yes | No | `error: open ...: no such file or directory` |
+| Once restic has it open | Yes | Yes | `error: incomplete metadata for ...: no such file or directory` |
+
+The dump comes first, so it still holds the item of a file deleted at any of these moments. A restore brings that item back, and in every row but the last without its bytes ([Restoring production](#restoring-production), step 4).
+
+Any other error fails the run and pings `/fail`: a file that is there but can't be read, an I/O error, a wrong password, no snapshot saved, or a failed dump. restic exits with 3 both for a deleted file and for an unreadable one, so the run doesn't go by that. It counts a file as deleted only if the error says exactly that it doesn't exist, or it is listed but not in the snapshot, and, in both cases, it is gone from the volume when the run looks again. A run that fails on a file has still saved its snapshot, with everything that could be read, and stops before the retention, so it forgets no earlier one.
+
+When listed files are missing from the snapshot because they were deleted, the run tags the snapshot `files-deleted=<how many>`, which `passel-backup snapshots` shows. A restore may run on another machine, without the log, and that tag is how it tells these files from ones that restic couldn't read. Adding the tag gives the snapshot a new id: the log's `snapshot ... saved` has the old one, and the line about the listed files has both.
 
 ## The owner's one-time setup
 
@@ -107,6 +125,10 @@ After this change is merged, on the server, with the values from step 9 of the [
 
 Both kinds of restore take a snapshot's id from `sudo passel-backup snapshots`, or `latest`. restic checks each file it restores against the snapshot (`restore --verify`), and the restore then compares what it restored with the counts and checksums the backup recorded, and checks that the `passel` schema and everything in it belong to `passel_owner`.
 
+Files that the snapshot's `files-deleted` tag accounts for don't count as a difference: the restore names them and says why they are missing. If more files are missing than the tag says, or there is no tag, it is a difference. Then either that run failed because it couldn't read them, which its Healthchecks.io ping says, or the snapshot is from before `passel-backup` added the tag, and they may simply have been deleted. A snapshot with a `files.errors` always counts as different, and the restore prints which files the backup couldn't read.
+
+Snapshots from before `passel-backup` left `tmp/` out hold unfinished uploads. They restore as they are, but aren't compared, since an upload changes while it arrives. The API deletes them once they are an hour old.
+
 ### Restoring to a scratch database
 
 ```bash
@@ -144,8 +166,8 @@ Only when production's data is lost or damaged. It replaces the database and the
 
    If a step fails it stops there, with the API and the web app stopped: fix the cause and run it again, which starts over from step 1.
 
-   If a check fails or finds a difference, it stops before step 9, with the API and the web app stopped and the restored snapshot kept in `/var/lib/passel-backup/restore`, and says which. A row or a file written while the backup ran explains a small difference: one more or fewer row in a table, a file more or less. Anything larger means the snapshot isn't what the backup recorded: look at it with a scratch restore before going on. To accept the differences, run the restore again with `--accept-differences`, which goes through to step 9 and reports what it accepted.
-4. **Check** `https://passel.link/api/health`, and sign in.
+   If a check fails or finds a difference, it stops before step 9, with the API and the web app stopped and the restored snapshot kept in `/var/lib/passel-backup/restore`, and says which. A row or a file written while the backup ran explains a small difference: one more or fewer row in a table, a file that isn't listed. Anything larger means the snapshot isn't what the backup recorded: look at it with a scratch restore before going on. To accept the differences, run the restore again with `--accept-differences`, which goes through to step 9 and reports what it accepted.
+4. **Check** `https://passel.link/api/health`, and sign in. If users deleted files while the backup ran, those items may be back without their bytes, because the database was dumped first. The restore names the ones in the backup's list. It can't name one deleted before it was listed, so there can be such an item even when every check matched. Downloading one answers 404 and logs an Error, which alerts, until its user deletes the item again.
 5. **Remove the saved dump** once all is well: `sudo rm /var/lib/passel-backup/before-restore-*.dump`. It holds users' data, and isn't covered by the 90-day retention.
 
 ## The restore drill
@@ -211,7 +233,7 @@ A quicker check needs no stack: `restore-scratch` in test mode, with `backup.env
 ## Changing it
 
 - **The retention** is `RETENTION` and `MAX_AGE_DAYS` in `passel-backup`. A longer one breaks the 90 days the privacy policy states.
-- **restic** is pinned by tag and digest, as `RESTIC_IMAGE` in `passel-backup` and `restic_image` in the tests: change both, with the new tag's index digest (`docker buildx imagetools inspect restic/restic:<tag>`). The scratch restore's `postgres:18` follows `compose.yaml`, by tag only. A new version changes nothing in the repository's format without saying so in its changelog: check it, then run the tests.
+- **restic** is pinned by tag and digest, as `RESTIC_IMAGE` in `passel-backup` and `restic_image` in the tests: change both, with the new tag's index digest (`docker buildx imagetools inspect restic/restic:<tag>`). The scratch restore's `postgres:18` follows `compose.yaml`, by tag only. A new version changes nothing in the repository's format without saying so in its changelog: check it, then run the tests. They also check restic's messages about deleted files, which `GONE_PATTERNS` in `passel-backup` matches word for word: a changed one would make a deleted file fail the night again.
 - **The SAS token** expires with its stored access policy each December ([0014](decisions/0014-owner-only-steps.md)). Moving the policy's expiry on keeps the same token. A new token goes into `backup.env`, and the next run uses it.
 - **The restic password** can't change in place: `restic key add` and `restic key remove` change it, through `docker run` with the same settings. Keep the old one until the new one has opened the repository.
 
@@ -224,11 +246,14 @@ Like the rest of `deploy/server/`, the script and units reach the server only th
 - `backup.env`'s parsing, with a SAS token's `&`, `%`, `=` and leading `?`, and a password with `$` and quotes; what it refuses;
 - `init` and `run`: the snapshot's contents, the `/start` and success pings, and the dump removed afterwards;
 - `restore-scratch` after the live data changed: counts, owners and files match the backup;
+- files that change during a run, each at a moment the tests force: one deleted while the checksums are taken, one between them and restic, and one while restic has it open, in a run that succeeds and counts all three; an unfinished upload, which is left out; and an unreadable file and a wrong password, which fail the run and ping `/fail`;
+- `restore-scratch` of those snapshots: it matches after the deletions and names the missing file, reports the unreadable one as a difference, and matches a snapshot that holds `tmp/`;
+- which errors of restic and the listing say that a file is gone, on the messages as they print them. restic's error for a file deleted just before it opens it is tested only here: that moment is too short to force;
 - a run with PostgreSQL down: it fails and pings `/fail` with the reason; a run with no ping URL succeeds and warns; on Linux, a second command waits for the first's lock;
 - a SAS signature in the log is redacted;
 - the retention, on 120 nights of earlier snapshots: 7 to 14 remain, none older than 90 days; and after a gap, with 8 old snapshots a month apart: only the new one remains;
 - the scratch restore leaves no Docker volume behind.
 
-With the local stack running (`bash deploy/test/local-stack.sh`), it also runs `restore-production` on it: it backs up, changes the rows and the files, restores, and checks that they are back, that `passel_api` can use the restored tables, and that the API is healthy. A snapshot whose recorded counts don't match its dump stops the restore with the API stopped, until `--accept-differences`.
+With the local stack running (`bash deploy/test/local-stack.sh`), it also runs `restore-production` on it: it backs up while a file is deleted, changes the rows and the files, restores, and checks that they are back, that `passel_api` can use the restored tables, and that the API is healthy. A snapshot whose recorded counts don't match its dump stops the restore with the API stopped, until `--accept-differences`.
 
 Neither covers Azure, the SAS token, Healthchecks.io itself, systemd or sudo: the owner's first backup and first drill prove those. `TestDeploy` runs these tests, locally and in CI, and lints `passel-backup` and the tests with shellcheck. CI has no local stack, so it skips `restore-production`.
