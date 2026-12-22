@@ -333,6 +333,24 @@ export class ApiClient {
         return new Blob([body], { type: 'application/octet-stream' });
     }
 
+    /**
+     * An image file's small picture, a WebP, or a 404 when there is none. Asked once and never repeated, unlike other
+     * `GET`s: `Thumbnails` decides when to ask again. Whatever the response says it is, the picture's type is
+     * `image/webp`, so that no browser shows it as a page: an object URL made for it is on the client's own origin.
+     */
+    async thumbnail(id: string, signal?: AbortSignal): Promise<Blob> {
+        const response = await this.#once(`/api/items/${encodeURIComponent(id)}/thumbnail`, { signal });
+        let body: Blob;
+        try {
+            body = await response.blob();
+        } catch (error) {
+            if (signal?.aborted) throw abortError(signal);
+            if (isAbort(error)) throw error;
+            throw new ApiError(0, null, 'The thumbnail broke off');
+        }
+        return new Blob([body], { type: 'image/webp' });
+    }
+
     /** Deletes an item. An item that is already gone (404) counts as deleted. */
     async deleteItem(id: string, signal?: AbortSignal): Promise<void> {
         try {

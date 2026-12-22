@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The page under the development scheme, as a development build runs it, against the fake API: from the feed to the
 // account screen, and through deleting the account.
-import { FakePassel, fakeXhr } from '@passel/core/testing';
+import { FakePassel, FakeScreen, fakeXhr, pngBytes } from '@passel/core/testing';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from '../src/routes/+page.svelte';
@@ -210,6 +210,70 @@ describe('the page', () => {
             window.removeEventListener('error', unhandled);
             window.removeEventListener('unhandledrejection', unhandled);
         }
+    });
+});
+
+describe('the pictures of images on the page', () => {
+    let screen: FakeScreen;
+    const asked = () => fake.requests.filter((request) => request.endsWith('/thumbnail')).length;
+    const onFeed = (element: Element) => element.closest('.hidden') === null;
+
+    /** A feed with an image, whose picture has arrived. */
+    async function start(): Promise<void> {
+        screen = new FakeScreen(onFeed);
+        vi.stubGlobal('URL', screen.URL);
+        vi.stubGlobal('IntersectionObserver', screen.IntersectionObserver);
+        fake.storeFile('dev', 'cat.png', pngBytes());
+        await render();
+        expect(document.querySelectorAll('article img')).toHaveLength(1);
+        expect(screen.urls.size).toBe(1);
+    }
+
+    it('stay for the way back from the account screen', async () => {
+        await start();
+        button('Account').click();
+        await settle();
+        screen.show(onFeed);
+        button('Back to feed').click();
+        await settle();
+        screen.show(onFeed);
+        await settle();
+        expect(screen.urls.size).toBe(1);
+        expect(asked()).toBe(1);
+    });
+
+    it('go when the account is deleted, before it is, and come back if it wasn’t', async () => {
+        await start();
+        let kept = -1;
+        let refuse = true;
+        fake.intercept = async (request) => {
+            if (request.method !== 'DELETE') return undefined;
+            kept = screen.urls.size;
+            return refuse ? Response.json({ status: 400 }, { status: 400 }) : undefined;
+        };
+        const deleteAccount = async () => {
+            button('Account').click();
+            await settle();
+            screen.show(onFeed);
+            button('Delete account…').click();
+            await settle();
+            button('Delete for good').click();
+            await settle();
+        };
+        await deleteAccount();
+        expect(kept).toBe(0);
+        expect(fake.hasUser('dev')).toBe(true);
+        button('Back to feed').click();
+        await settle();
+        screen.show(onFeed);
+        await settle();
+        expect(screen.urls.size).toBe(1);
+        expect(asked()).toBe(2);
+
+        refuse = false;
+        await deleteAccount();
+        expect(visibleHeadings()).toEqual(['Your account is deleted']);
+        expect(screen.urls.size).toBe(0);
     });
 });
 

@@ -107,6 +107,7 @@ export {
 } from './file-sender.ts';
 export { formatSize, maxFileNameLength, maxFileSize, saveFile, uploadName, type Downloader, type SavedFile } from './files.ts';
 export { readEventStream, SseParser, type SseEvent, type SseHandlers } from './sse.ts';
+export { mayHaveThumbnail, Thumbnails, type ThumbnailsOptions, type ThumbnailsState } from './thumbnails.ts';
 export { globalTimers, type Timers } from './timing.ts';
 export {
     isBlank,

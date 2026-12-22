@@ -11,6 +11,7 @@
         FileSender,
         loadDevices,
         signInOutcome,
+        Thumbnails,
         webLock,
         webStorageTokens,
         type SessionState,
@@ -56,6 +57,7 @@
         readonly store: FeedStore;
         readonly files: FileSender;
         readonly saver: FileSaver;
+        readonly thumbnails: Thumbnails;
         readonly exporter: FileExporter;
     }
 
@@ -72,6 +74,7 @@
                 store,
                 files: new FileSender({ api, feed: store }),
                 saver: new FileSaver({ api, feed: store }),
+                thumbnails: new Thumbnails({ api, feed: store }),
                 exporter: new FileExporter({ api }),
             };
         }
@@ -82,13 +85,14 @@
     const description = session ? browserDescription('web') : null;
 
     async function removeAccount(id: string): Promise<void> {
-        const { api, store, files, saver, exporter } = feedFor(id);
+        const { api, store, files, saver, thumbnails, exporter } = feedFor(id);
         // The feed, hidden under the account screen, pauses first: once the account is gone its stream would
         // reconnect, get a 401, refresh and sign out before the deletion's answer arrives.
         store.stop();
-        // So do the files on their way, for the same reason.
+        // So do the files and the pictures on their way, for the same reason.
         files.stop();
         saver.stop();
+        thumbnails.stop();
         // The dialog has said that deleting stops the export: the API would break it off part-way.
         exporter.stop();
         // Under the development scheme the page knows only the name, so the API is asked for the id.
@@ -183,6 +187,7 @@
                 store={feedFor(current.user.id).store}
                 files={feedFor(current.user.id).files}
                 saver={feedFor(current.user.id).saver}
+                thumbnails={feedFor(current.user.id).thumbnails}
                 active={view === 'feed'}
                 user={current.user.name ?? 'your Google account'}
                 onaccount={() => (view = 'account')}

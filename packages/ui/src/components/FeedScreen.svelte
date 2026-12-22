@@ -4,7 +4,8 @@
     stream when it mounts and stops it when it unmounts, so in the extension the open popup holds the stream.
 
     With a `files` sender it also sends files: chosen with the button, dropped anywhere on the page, or pasted. Leaving
-    the page stops an upload, so the browser asks first. With a `saver`, the feed's files have a Save button.
+    the page stops an upload, so the browser asks first. With a `saver`, the feed's files have a Save button, and with
+    `thumbnails` its images show their pictures.
 
     Every item has a Delete button, which asks first. The keyboard focus stays by the card that was deleted.
 -->
@@ -20,6 +21,7 @@
         type FileSaverState,
         type FileSender,
         type Item,
+        type Thumbnails,
     } from '@passel/core';
     import { onMount, type Snippet } from 'svelte';
     import { fromStore, readable } from 'svelte/store';
@@ -53,6 +55,8 @@
         saver?: FileSaver;
         /** What a file's Save button does, when it isn't always `saver.save`. */
         onsave?: (item: FileItem) => void;
+        /** The pictures of the images in the feed. Without it an image shows only its icon. */
+        thumbnails?: Thumbnails;
         /** Whether the screen is the one being shown, and so takes files that are dropped or pasted. */
         active?: boolean;
         /** `compact` for the extension's popup, `large` for a page. */
@@ -77,6 +81,7 @@
         onsendfile,
         saver,
         onsave,
+        thumbnails,
         active = true,
         size = 'large',
         top,
@@ -150,11 +155,12 @@
     onMount(() => {
         // The store it started, kept: by the time the screen goes, as after a sign-out, the prop's expression may no
         // longer be one the page can work out.
-        const [started, sender, saving] = [store, files, saver];
+        const [started, sender, saving, pictures] = [store, files, saver, thumbnails];
         started.start();
         return () => {
             sender?.stop();
             saving?.stop();
+            pictures?.stop();
             started.stop();
         };
     });
@@ -309,6 +315,8 @@
                             deletion={current.deletions.get(item.id)}
                             ondelete={(button) => askToDelete(item, button)}
                             onretrydelete={() => void store.delete(item.id)}
+                            {thumbnails}
+                            {size}
                         />
                     </li>
                 {/each}

@@ -111,6 +111,18 @@ curl -H 'Authorization: Dev dev' --json '{"kind":"file","uploadId":"<the id it a
 curl -H 'Authorization: Dev dev' -OJ http://localhost:5080/api/items/<the item's id>/file
 ```
 
+### Pictures of images
+
+In the web app and the extension, the card of an image shows a small picture of it, from `GET /api/items/{id}/thumbnail` ([the API contract](api/README.md#thumbnails)). `Thumbnails` in `packages/core` holds the rules, and `ItemPicture.svelte` in `packages/ui` is the picture.
+
+- **The place for it** is 4:3, across the card and above the file's name, and the picture fills it, cropped from the centre. It is never taller than half of the window: past that it keeps the card's whole width. The popup, which Chrome sizes to its content, has a fixed limit of 280 pixels instead, half of its least height. Until the picture arrives, and for good when there is none, the image icon stands there on a tonal surface, so the card's size never changes. The picture fades in, or appears at once with reduced motion.
+- **Which files:** any whose `mediaType` starts with `image/`. Only the API knows which formats have a picture.
+- **Only what is on the screen:** a client asks for four at a time, once their place is on the screen, and gives a request up when it leaves, or when the tab is hidden.
+- **No picture:** after a 404, as for a HEIC photo, a client doesn't ask for that item again until the page is reloaded or the sign-in ends. After a 429 it asks for no picture at all until `Retry-After` has passed. After any other failure it asks again when the card is next shown, never on its own.
+- **In memory only,** as object URLs: 16 MB of pictures, those shown longest ago going first, but never one that is on the screen. One is forgotten as soon as its item leaves the feed, and all of them on signing out, deleting the account and signing in as another user.
+
+The stub API answers with the image itself rather than a smaller copy, and has no picture of a HEIC photo or of a file that isn't an image.
+
 ### Deleting an item
 
 In the web app and the extension, every card in the feed has a **Delete** button (the bin), which asks first and then sends `DELETE /api/items/{id}`.

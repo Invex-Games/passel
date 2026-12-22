@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The page with Google sign-in, against the fake API, with tokens in localStorage as a production build keeps them.
 import { AuthSession, browserDeviceName, localLock, newNonce, webStorageTokens } from '@passel/core';
-import { FakePassel } from '@passel/core/testing';
+import { FakePassel, FakeScreen, pngBytes } from '@passel/core/testing';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from '../src/routes/+page.svelte';
@@ -119,6 +119,37 @@ describe('the page with Google sign-in', () => {
             await unmount(component);
             component = undefined;
         }
+    });
+
+    it('forgets the pictures of one user when another signs in, and all of them on sign-out', async () => {
+        const screen = new FakeScreen();
+        vi.stubGlobal('URL', screen.URL);
+        vi.stubGlobal('IntersectionObserver', screen.IntersectionObserver);
+        fake.storeFile('google:ada', 'ada.png', pngBytes(20));
+        fake.storeFile('google:bo', 'bo.png', pngBytes(30));
+        const sizes = () => [...screen.urls.values()].map((blob) => blob.size);
+        const pictures = () => [...document.querySelectorAll<HTMLImageElement>('article img')].map((img) => img.src);
+        const names = () => [...document.querySelectorAll('article bdi')].map((name) => name.textContent);
+
+        await signInElsewhere('ada');
+        component = mount(Page, { target: document.body.appendChild(document.createElement('div')) });
+        await settle();
+        expect(names()).toEqual(['ada.png']);
+        const [ada] = pictures();
+        expect([...screen.urls.keys()]).toEqual([ada]);
+
+        await signInElsewhere('bo');
+        await settle();
+        expect(names()).toEqual(['bo.png']);
+        expect(pictures()).not.toContain(ada);
+        expect([...screen.urls.keys()]).toEqual(pictures());
+        expect(sizes()).toHaveLength(1);
+
+        localStorage.clear();
+        window.dispatchEvent(new StorageEvent('storage', { key: null }));
+        await settle();
+        expect(document.querySelector('article')).toBeNull();
+        expect(sizes()).toEqual([]);
     });
 
     it('lists the devices on the account screen, names this browser, and signs another device out', async () => {

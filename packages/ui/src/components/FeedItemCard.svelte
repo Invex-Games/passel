@@ -1,11 +1,11 @@
 <!--
     One item in the feed: a note keeps its line breaks; a link shows its title (or its address) and opens in a new
-    tab; a file shows its name, type and size, and is saved, never opened. Each can have a Delete button, and shows a
-    deletion under way, or one that failed. A card that arrives live springs in, unless the system asks for reduced
-    motion.
+    tab; a file shows its name, type and size, with its picture if it is an image, and is saved, never opened. Each can
+    have a Delete button, and shows a deletion under way, or one that failed. A card that arrives live springs in,
+    unless the system asks for reduced motion.
 -->
 <script lang="ts">
-    import { formatSize, truncate, type FileSave, type Item, type ItemDeletion } from '@passel/core';
+    import { formatSize, mayHaveThumbnail, truncate, type FileSave, type Item, type ItemDeletion, type Thumbnails } from '@passel/core';
     import { onMount, tick } from 'svelte';
     import { prefersReducedMotion, Spring } from 'svelte/motion';
     import { svelteSpring } from '../motion.ts';
@@ -15,6 +15,7 @@
     import { fileType, fileTypeLabel } from './file-type.ts';
     import FileIcon from './FileIcon.svelte';
     import { focusRing } from './focus.ts';
+    import ItemPicture from './ItemPicture.svelte';
     import ProgressBar from './ProgressBar.svelte';
 
     interface Props {
@@ -33,9 +34,24 @@
         ondelete?: (button: HTMLElement) => void;
         /** Tries a deletion that failed again, without asking. */
         onretrydelete?: () => void;
+        /** The pictures of the images in the feed. Without it an image shows only its icon, like any other file. */
+        thumbnails?: Thumbnails;
+        /** `compact` in the extension's popup, `large` on a page. */
+        size?: 'compact' | 'large';
     }
 
-    let { item, arriving = false, save, onsave, oncancelsave, deletion, ondelete, onretrydelete }: Props = $props();
+    let {
+        item,
+        arriving = false,
+        save,
+        onsave,
+        oncancelsave,
+        deletion,
+        ondelete,
+        onretrydelete,
+        thumbnails,
+        size = 'large',
+    }: Props = $props();
 
     // Read once: a card that is already in place never springs in again.
     // svelte-ignore state_referenced_locally
@@ -104,8 +120,14 @@
         <p class="text-body-large break-words whitespace-pre-wrap">{item.text}</p>
     {:else if item.kind === 'file'}
         {@const type = fileType(item)}
-        <div class="flex items-center gap-4">
-            <FileIcon {type} />
+        {@const pictured = thumbnails !== undefined && mayHaveThumbnail(item)}
+        {#if pictured}
+            <ItemPicture id={item.id} {thumbnails} {size} />
+        {/if}
+        <div class="flex items-center gap-4 {pictured ? 'mt-4' : ''}">
+            {#if !pictured}
+                <FileIcon {type} />
+            {/if}
             <div class="min-w-0 flex-1">
                 <p class="text-title-medium font-semibold wrap-anywhere"><bdi>{item.name}</bdi></p>
                 <p class="text-body-medium opacity-80">{[fileTypeLabel(type), formatSize(item.size)].filter(Boolean).join(' · ')}</p>

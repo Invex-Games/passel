@@ -5,7 +5,7 @@
     it sends no files and saves only small ones: for the rest it opens the page in a tab.
 -->
 <script lang="ts">
-    import type { FeedStore, FileItem, FileSaver } from '@passel/core';
+    import type { FeedStore, FileItem, FileSaver, Thumbnails } from '@passel/core';
     import { Button, FeedScreen, LegalLinks, secondsUntil, Snackbar } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
@@ -19,6 +19,7 @@
     interface Props {
         store: FeedStore;
         saver: FileSaver;
+        thumbnails: Thumbnails;
         /** Who is signed in. */
         user: string;
         /** Opens the account screen, with the devices and Sign out. */
@@ -27,7 +28,7 @@
         signedOutMessage?: string;
     }
 
-    let { store, saver, user, onaccount, signedOutMessage }: Props = $props();
+    let { store, saver, thumbnails, user, onaccount, signedOutMessage }: Props = $props();
 
     // Opening the popup grants activeTab, so the active tab's URL and title are filled in.
     let tab = $state<TabInfo | null>(null);
@@ -85,6 +86,7 @@
     onsendfile={() => openInTab()}
     {saver}
     onsave={save}
+    {thumbnails}
     size="compact"
 >
     <!-- The tab card is the popup's quickest action, so it comes first in the content, under the app bar. -->

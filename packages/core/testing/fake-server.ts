@@ -1,9 +1,11 @@
 // An in-memory Passel API that follows docs/api: the development sign-in (with or without a device) and Google sign-in's tokens, the feed with keyset paging, sends and
-// deletes, files (but not ranges of one), the event stream, the client error reports, deleting and exporting the account and its files, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
+// deletes, files (but not ranges of one) and their thumbnails (as large as the image is), the event stream, the client error reports, deleting and exporting the account and its files, the devices, and the rate limits. Tests call its `fetch` directly; `stub-server.ts` serves it over HTTP so the web
 // app and the extension can run before the real API does. It is for tests and local runs only.
 
 import type { ClientErrorReport, ClientKind } from '../src/client-errors.ts';
 import type { Device, DeviceKind, FileItem, Item } from '../src/types.ts';
+
+export { FakeScreen, heicBytes, pngBytes } from './fake-screen.ts';
 
 /**
  * Answers a request instead of the fake, or `undefined` to let the fake answer it. It may wait first, or call `next`
@@ -189,6 +191,11 @@ function isWhitespaceOnly(text: string): boolean {
     return /^[\p{Zs}\p{Zl}\p{Zp}\t\n\v\f\r\u0085]*$/u.test(text);
 }
 
+const ascii = (content: Uint8Array, from: number, to: number) => String.fromCharCode(...content.subarray(from, to));
+
+/** The image types that have a thumbnail. */
+const thumbnailTypes: readonly string[] = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
 /** The type of a file by its first bytes: a few of the API's, enough for a client's icons. */
 export function sniff(content: Uint8Array): string {
     const starts = (...bytes: number[]) => bytes.every((byte, i) => content[i] === byte);
@@ -196,6 +203,8 @@ export function sniff(content: Uint8Array): string {
     if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg';
     if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png';
     if (starts(0x47, 0x49, 0x46, 0x38)) return 'image/gif';
+    if (starts(0x52, 0x49, 0x46, 0x46) && ascii(content, 8, 12) === 'WEBP') return 'image/webp';
+    if (ascii(content, 4, 8) === 'ftyp' && ascii(content, 8, 12) === 'heic') return 'image/heic';
     if (starts(0x25, 0x50, 0x44, 0x46, 0x2d)) return 'application/pdf';
     if (starts(0x50, 0x4b, 3, 4)) return 'application/zip';
     try {
@@ -299,10 +308,15 @@ export class FakePassel {
     diskFull = false;
 
     /**
-     * Answers the next `count` requests whose path is `path` (`/api/items` counts sends only) with 429 and
-     * `Retry-After: retryAfterSeconds`, before anything else, as if a limit had been reached. For tests and local runs.
+     * Answers the next `count` requests whose path is `path` (`/api/items` counts sends only, and `{id}` is any
+     * item's) with 429 and `Retry-After: retryAfterSeconds`, before anything else, as if a limit had been reached. For
+     * tests and local runs.
      */
-    limitNext(path: '/api/items' | '/api/uploads' | '/api/auth/google' | '/api/auth/refresh' | '/api/events', retryAfterSeconds: number, count = 1): void {
+    limitNext(
+        path: '/api/items' | '/api/items/{id}/thumbnail' | '/api/uploads' | '/api/auth/google' | '/api/auth/refresh' | '/api/events',
+        retryAfterSeconds: number,
+        count = 1,
+    ): void {
         this.#forced.push({ path, retryAfterSeconds, count });
     }
 
@@ -532,6 +546,9 @@ export class FakePassel {
 
         const file = /^\/api\/items\/([^/]+)\/file$/.exec(path);
         if (file && request.method === 'GET') return this.#download(user, decodeURIComponent(file[1]!));
+
+        const thumbnail = /^\/api\/items\/([^/]+)\/thumbnail$/.exec(path);
+        if (thumbnail && request.method === 'GET') return this.#thumbnail(user, decodeURIComponent(thumbnail[1]!));
 
         const match = /^\/api\/items\/([^/]+)$/.exec(path);
         if (match) {
@@ -836,6 +853,24 @@ export class FakePassel {
         });
     }
 
+    /**
+     * As the API: 404 for all but a JPEG, PNG, GIF or WebP image, by its bytes, so an image stored without its bytes is
+     * a damaged one. Unlike the API, which makes a small WebP, it answers with the image as it is: browsers show it.
+     */
+    #thumbnail(user: UserRecord, id: string): Response {
+        const stored = user.items.find((s) => s.item.id === id);
+        if (stored?.item.kind !== 'file' || !stored.content || !thumbnailTypes.includes(sniff(stored.content))) return problem(404, 'Not Found');
+        return new Response(stored.content, {
+            status: 200,
+            headers: {
+                'Content-Type': 'image/webp',
+                'Content-Security-Policy': 'sandbox',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+            },
+        });
+    }
+
     async #send(user: UserRecord, request: Request): Promise<Response> {
         if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json'))
             return problem(415, 'Unsupported Media Type');
@@ -971,10 +1006,9 @@ export class FakePassel {
     }
 
     #takeForced(request: Request, url: URL): Response | undefined {
-        const isSend = url.pathname === '/api/items' && request.method === 'POST';
-        const index = this.#forced.findIndex(
-            (f) => f.path === url.pathname && (f.path !== '/api/items' || isSend) && f.count > 0,
-        );
+        const path = url.pathname.replace(/^\/api\/items\/[^/]+\/thumbnail$/, '/api/items/{id}/thumbnail');
+        const isSend = path === '/api/items' && request.method === 'POST';
+        const index = this.#forced.findIndex((f) => f.path === path && (f.path !== '/api/items' || isSend) && f.count > 0);
         if (index === -1) return undefined;
         const forced = this.#forced[index]!;
         if (--forced.count === 0) this.#forced.splice(index, 1);
