@@ -1,12 +1,12 @@
 <!--
-    The popup. With Google sign-in it shows the sign-in page until there is a sign-in, then the feed, and from it the
+    The popup, and the same app in a tab (`files.html`, with `inTab`), which stays open while files go. With Google sign-in it shows the sign-in page until there is a sign-in, then the feed, and from it the
     account screen with the devices and Sign out. Google's sign-in
     runs in the background service worker, because the popup closes as soon as Google's window takes the focus: the
     worker stores the tokens, and the popup sees them the next time it opens (or at once, if it is still open). An
     outcome the popup didn't see, such as "Passel is full", waits for it in storage.session.
 -->
 <script lang="ts">
-    import { FeedStore, type ApiClient, type SessionState } from '@passel/core';
+    import { FeedStore, FileSaver, FileSender, type ApiClient, type SessionState } from '@passel/core';
     import { Button, LegalLinks, SignInScreen } from '@passel/ui/components';
     import { onMount } from 'svelte';
     import { fromStore } from 'svelte/store';
@@ -14,8 +14,17 @@
     import { createApiClient, createSession, devUser } from '../../src/api.ts';
     import { websiteOrigin } from '../../src/config.ts';
     import { outcomeKey, signInMessage, type ExtensionSignInOutcome } from '../../src/google-sign-in.ts';
+    import FilesFeed from '../files/FilesFeed.svelte';
     import PopupAccount from './PopupAccount.svelte';
     import PopupFeed from './PopupFeed.svelte';
+
+    interface Props {
+        /** Whether this is the page in a tab, which can send files, rather than the popup. */
+        inTab?: boolean;
+    }
+
+    let { inTab = false }: Props = $props();
+    const size = $derived(inTab ? 'large' : 'compact');
 
     const session = createSession();
     const devState: SessionState = { status: 'signed-in', user: { id: devUser, name: devUser } };
@@ -70,16 +79,27 @@
         void browser.storage.session.remove(outcomeKey).catch(() => {});
     }
 
+    interface UserFeed {
+        readonly id: string;
+        readonly api: ApiClient;
+        readonly store: FeedStore;
+        readonly files: FileSender;
+        readonly saver: FileSaver;
+    }
+
     // One feed per signed-in user.
-    let feed: { readonly id: string; readonly api: ApiClient; readonly store: FeedStore } | null = null;
-    function feedFor(id: string): { readonly api: ApiClient; readonly store: FeedStore } {
+    let feed: UserFeed | null = null;
+    function feedFor(id: string): UserFeed {
         // A store the API signed out never starts again, so signing in again needs a new one.
         if (feed?.id !== id || feed.store.state.status === 'signed-out') {
             const api = createApiClient(session);
-            feed = { id, api, store: new FeedStore({ api }) };
+            const store = new FeedStore({ api });
+            feed = { id, api, store, files: new FileSender({ api, feed: store }), saver: new FileSaver({ api }) };
         }
         return feed;
     }
+
+    const signedOutMessage = session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined;
 
     async function signOut(): Promise<void> {
         view = 'feed';
@@ -95,12 +115,26 @@
     {#key current.user.id}
         <!-- The feed stays mounted under the account screen, so a note being written is still there on the way back. -->
         <div class={view === 'account' ? 'hidden' : 'contents'}>
-            <PopupFeed
-                store={feedFor(current.user.id).store}
-                user={current.user.name ?? 'your Google account'}
-                onaccount={() => (view = 'account')}
-                signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
-            />
+            {#if inTab}
+                <FilesFeed
+                    api={feedFor(current.user.id).api}
+                    store={feedFor(current.user.id).store}
+                    files={feedFor(current.user.id).files}
+                    saver={feedFor(current.user.id).saver}
+                    user={current.user.name ?? 'your Google account'}
+                    onaccount={() => (view = 'account')}
+                    {signedOutMessage}
+                    active={view === 'feed'}
+                />
+            {:else}
+                <PopupFeed
+                    store={feedFor(current.user.id).store}
+                    saver={feedFor(current.user.id).saver}
+                    user={current.user.name ?? 'your Google account'}
+                    onaccount={() => (view = 'account')}
+                    {signedOutMessage}
+                />
+            {/if}
         </div>
         {#if view === 'account'}
             <PopupAccount
@@ -108,11 +142,12 @@
                 user={current.user.name ?? 'your Google account'}
                 onback={() => (view = 'feed')}
                 onsignout={session ? signOut : undefined}
+                {size}
             />
         {/if}
     {/key}
 {:else if current.status === 'signed-out'}
-    <SignInScreen size="compact" {full} {error} onback={back} footer={legal}>
+    <SignInScreen {size} {full} {error} onback={back} footer={legal}>
         {#snippet button()}
             <Button variant="filled" size="large" disabled={signingIn} onclick={signIn}>
                 <span class="bg-surface-container-lowest grid size-7 place-items-center rounded-full" aria-hidden="true">

@@ -12,7 +12,11 @@
 //
 // It has the API's rate limits: 60 sends a minute per user, 10 Google sign-ins and 30 refreshes a minute. To see a
 // client hit one without sending 60 notes, lower it: PASSEL_STUB_SENDS_PER_MINUTE, PASSEL_STUB_SIGN_INS_PER_MINUTE and
-// PASSEL_STUB_REFRESHES_PER_MINUTE (0 turns that limit off).
+// PASSEL_STUB_REFRESHES_PER_MINUTE (0 turns that limit off). Uploads have their own 60: PASSEL_STUB_UPLOADS_PER_MINUTE.
+//
+// It keeps files in memory, under the API's limits. To see a client's upload refused, lower them: PASSEL_STUB_FILE_MB
+// (100, the largest file), PASSEL_STUB_STORAGE_MB (1024, all of a user's files), or set PASSEL_STUB_DISK_FULL=1 for the
+// server's own disk being full. Unlike the API, it reads the whole upload before it refuses it.
 
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -28,7 +32,11 @@ const fake = new FakePassel({
     sendsPerMinute: limit('PASSEL_STUB_SENDS_PER_MINUTE', 60),
     signInsPerMinute: limit('PASSEL_STUB_SIGN_INS_PER_MINUTE', 10),
     refreshesPerMinute: limit('PASSEL_STUB_REFRESHES_PER_MINUTE', 30),
+    uploadsPerMinute: limit('PASSEL_STUB_UPLOADS_PER_MINUTE', 60),
+    maxFileBytes: limit('PASSEL_STUB_FILE_MB', 100) * 1024 * 1024,
+    maxUserBytes: limit('PASSEL_STUB_STORAGE_MB', 1024) * 1024 * 1024,
 });
+fake.diskFull = process.env.PASSEL_STUB_DISK_FULL === '1';
 
 function limit(name: string, fallback: number): number {
     const value = Number(process.env[name] ?? fallback);
@@ -39,6 +47,7 @@ fake.onClientError = (report) => console.error('Client error report:', report);
 fake.store('dev', { kind: 'link', url: 'https://github.com/Invex-Games/passel', title: 'Passel on GitHub' });
 fake.store('dev', { kind: 'note', text: 'Sent from the stub API.\nNotes keep their line breaks.' });
 fake.store('dev', { kind: 'link', url: 'https://example.com/article?id=42', title: null });
+fake.storeFile('dev', 'Shopping list.txt', 'Milk\nBread\nCoffee\n');
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 fake.addDevice('dev', { name: 'Pixel 8', kind: 'android', push: true, signedInAt: ago(60 * 24 * 9), lastSeenAt: ago(4) });

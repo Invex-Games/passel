@@ -50,6 +50,7 @@ describe('ApiClient', () => {
             fetch: async () =>
                 Response.json({
                     items: [
+                        { kind: 'voice', id: 'v1', createdAt: '2026-12-17T10:15:30.123Z', seconds: 12 },
                         { kind: 'file', id: 'f1', createdAt: '2026-12-17T10:15:30.123Z', name: 'a.pdf' },
                         { kind: 'note', id: 'n1', createdAt: 'not a time', text: 'unreadable' },
                         { kind: 'link', id: 'l1', createdAt: '2026-12-17T10:15:30.123Z', url: 'https://example.com/', title: null, extra: 1 },

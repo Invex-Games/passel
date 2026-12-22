@@ -8,13 +8,17 @@ export {
     defaultExportFileName,
     devCredentials,
     errorFrom,
+    fileTooLargeProblemType,
     fullProblemType,
     isValidDevUser,
     sendLimitMessage,
+    serverStorageFullProblemType,
+    storageFullProblemType,
     waitSeconds,
     type AccountExport,
     type ApiClientOptions,
     type Credentials,
+    type TransferOptions,
 } from './api.ts';
 export {
     AuthSession,
@@ -74,6 +78,16 @@ export {
     type FeedEvent,
 } from './events.ts';
 export { FeedStore, type FeedState, type FeedStatus, type FeedStoreOptions, type SendResult } from './feed.ts';
+export { FileSaver, type FileSave, type FileSaverOptions, type FileSaverState } from './file-saver.ts';
+export {
+    FileSender,
+    uploadKeptMs,
+    type FileSend,
+    type FileSenderOptions,
+    type FileSenderState,
+    type FileSendPhase,
+} from './file-sender.ts';
+export { formatSize, maxFileNameLength, maxFileSize, saveFile, uploadName, type Downloader, type SavedFile } from './files.ts';
 export { readEventStream, SseParser, type SseEvent, type SseHandlers } from './sse.ts';
 export { globalTimers, type Timers } from './timing.ts';
 export {
@@ -84,10 +98,12 @@ export {
     parseItemPage,
     parseProblem,
     parseTokens,
+    parseUpload,
     parseUser,
     type Device,
     type DeviceDescription,
     type DeviceKind,
+    type FileItem,
     type Item,
     type ItemPage,
     type Link,
@@ -95,5 +111,7 @@ export {
     type Problem,
     type SendItemRequest,
     type Tokens,
+    type Upload,
     type User,
 } from './types.ts';
+export { fetchUpload, xhrUpload, type UploadInit, type UploadTransport } from './upload.ts';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The page under the development scheme, as a development build runs it, against the fake API: from the feed to the
 // account screen, and through deleting the account.
-import { FakePassel } from '@passel/core/testing';
+import { FakePassel, fakeXhr } from '@passel/core/testing';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from '../src/routes/+page.svelte';
@@ -12,9 +12,10 @@ let component: ReturnType<typeof mount> | undefined;
 beforeEach(() => {
     fake = new FakePassel({ retryMs: 0 });
     // The page calls relative /api paths, which the fake reads against its own origin.
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
-        fake.fetch(typeof input === 'string' ? new URL(input, 'http://passel.test') : input, init),
-    );
+    const fetch = (input: RequestInfo | URL, init?: RequestInit) =>
+        fake.fetch(typeof input === 'string' ? new URL(input, 'http://passel.test') : input, init);
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('XMLHttpRequest', fakeXhr(fetch));
 });
 
 afterEach(() => {
@@ -132,4 +133,89 @@ describe('the page', () => {
         expect(document.body.textContent).toContain('Nothing here yet');
         expect(document.body.textContent).not.toContain('Pick up milk');
     });
+
+    it('goes on sending a file while the account screen is open, and stops it when the account is deleted', async () => {
+        await render();
+        const uploads: Request[] = [];
+        let release = () => {};
+        fake.intercept = async (request) => {
+            if (!request.url.endsWith('/api/uploads')) return undefined;
+            uploads.push(request);
+            await new Promise<void>((resolve, reject) => {
+                release = resolve;
+                request.signal.addEventListener('abort', () => reject(request.signal.reason));
+            });
+            return undefined;
+        };
+        choose(new File(['a'], 'a.txt'));
+        await settle();
+        button('Account').click();
+        await settle();
+        release();
+        await settle();
+        expect(fake.items('dev')).toEqual([expect.objectContaining({ kind: 'file', name: 'a.txt' })]);
+
+        button('Back to feed').click();
+        choose(new File(['b'], 'b.txt'));
+        await settle();
+        button('Account').click();
+        await settle();
+        button('Delete account…').click();
+        await settle();
+        button('Delete for good').click();
+        await settle();
+        expect(uploads).toHaveLength(2);
+        expect(uploads[1]!.signal.aborted).toBe(true);
+        expect(visibleHeadings()).toEqual(['Your account is deleted']);
+    });
+
+    it('sends a file and saves it, with the sign-in in a header, and its name in no address, log or error', async () => {
+        const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level));
+        const unhandled = vi.fn();
+        window.addEventListener('error', unhandled);
+        window.addEventListener('unhandledrejection', unhandled);
+        const requests: Request[] = [];
+        fake.intercept = async (request) => void requests.push(request);
+        const blobs: Blob[] = [];
+        // jsdom's URL makes no object URLs.
+        class PageUrl extends URL {
+            static override createObjectURL = (blob: Blob) => `blob:${blobs.push(blob)}`;
+            static override revokeObjectURL = () => {};
+        }
+        vi.stubGlobal('URL', PageUrl);
+        const clicked: HTMLAnchorElement[] = [];
+        const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+            clicked.push(this);
+        });
+        try {
+            await render();
+            choose(new File(['<script>alert(1)</script>'], 'Private plans.html', { type: 'text/html' }));
+            await settle();
+            button('Save').click();
+            await settle();
+
+            expect(clicked.map((a) => [a.download, a.getAttribute('href'), a.target])).toEqual([['Private plans.html', 'blob:1', '']]);
+            // Whatever the file is, the browser is told only that it is bytes.
+            expect(blobs[0]!.type).toBe('application/octet-stream');
+            expect(blobs[0]!.size).toBe(25);
+            const transfers = requests.filter((r) => r.url.endsWith('/uploads') || r.url.endsWith('/file'));
+            expect(transfers).toHaveLength(2);
+            for (const request of transfers) expect(request.headers.get('Authorization')).toBe('Dev dev');
+            for (const request of requests) expect(decodeURIComponent(request.url)).not.toMatch(/Private|Dev/);
+            for (const spy of logged) expect(JSON.stringify(spy.mock.calls)).not.toContain('Private');
+            expect(unhandled).not.toHaveBeenCalled();
+        } finally {
+            click.mockRestore();
+            for (const spy of logged) spy.mockRestore();
+            window.removeEventListener('error', unhandled);
+            window.removeEventListener('unhandledrejection', unhandled);
+        }
+    });
 });
+
+/** Chooses files as the file picker would. */
+function choose(...files: File[]): void {
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+}

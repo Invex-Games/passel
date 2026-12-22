@@ -92,7 +92,15 @@ The extension's account screen has the devices and Sign out only: exporting and 
 
 ## Files
 
-The API keeps the files sent to it in `src/Passel.Api/.files/`, which git ignores. No client sends files yet, so try it with curl, as the user `dev`:
+The web app and the extension send files of up to 100 MB each, and save the ones in the feed:
+
+- **In the web app,** press **Send a file**, drop files anywhere on the page, or paste them. They upload one at a time, each with its progress and **Cancel**. An upload that fails offers to start again from the beginning. When only the send failed, **Try again** repeats the send alone, and never sends the file twice. Leaving the page stops an upload, so the browser asks first.
+- **In the extension,** **Send a file** opens Passel in a tab (`files.html`), which does the same as the web app. Chrome closes a popup as soon as something else takes the focus, and that stops its upload. The popup saves files of up to 5 MB itself, and opens the tab to save a larger one.
+- **Save** fetches the file with the sign-in, then hands it to the browser as a download. The page never opens a file's content.
+
+To see the refusals, run the [stub API](#without-aspire) with lower limits: `PASSEL_STUB_FILE_MB=1` for a file that is too large, `PASSEL_STUB_STORAGE_MB=1` for a full quota, and `PASSEL_STUB_DISK_FULL=1` for a server that is short of space. With the real API, the web app's dev server hides them: the API refuses an upload before it has read it all, and Vite's proxy then drops the connection, so the page only says that the upload stopped. The extension calls the API directly and shows them, and so does the web app behind Caddy, as in production.
+
+The API keeps the files sent to it in `src/Passel.Api/.files/`, which git ignores. With curl, as the user `dev`:
 
 ```bash
 curl -H 'Authorization: Dev dev' --data-binary @photo.jpg http://localhost:5080/api/uploads

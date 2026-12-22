@@ -6,6 +6,8 @@
         defaultDevUser,
         describeThisDevice,
         FeedStore,
+        FileSaver,
+        FileSender,
         loadDevices,
         signInOutcome,
         webLock,
@@ -46,13 +48,22 @@
         return () => session?.stop();
     });
 
+    interface UserFeed {
+        readonly id: string;
+        readonly api: ApiClient;
+        readonly store: FeedStore;
+        readonly files: FileSender;
+        readonly saver: FileSaver;
+    }
+
     // One feed per signed-in user: signing in as someone else starts from an empty list.
-    let feed: { readonly id: string; readonly api: ApiClient; readonly store: FeedStore } | null = null;
-    function feedFor(id: string): { readonly api: ApiClient; readonly store: FeedStore } {
+    let feed: UserFeed | null = null;
+    function feedFor(id: string): UserFeed {
         // A store the API signed out never starts again, so signing in again needs a new one.
         if (feed?.id !== id || feed.store.state.status === 'signed-out') {
             const api = new ApiClient(session ? { credentials: session } : { user: devUser });
-            feed = { id, api, store: new FeedStore({ api }) };
+            const store = new FeedStore({ api });
+            feed = { id, api, store, files: new FileSender({ api, feed: store }), saver: new FileSaver({ api }) };
         }
         return feed;
     }
@@ -61,10 +72,13 @@
     const description = session ? browserDescription('web') : null;
 
     async function removeAccount(id: string): Promise<void> {
-        const { api, store } = feedFor(id);
+        const { api, store, files, saver } = feedFor(id);
         // The feed, hidden under the account screen, pauses first: once the account is gone its stream would
         // reconnect, get a 401, refresh and sign out before the deletion's answer arrives.
         store.stop();
+        // So do the files on their way, for the same reason.
+        files.stop();
+        saver.stop();
         // Under the development scheme the page knows only the name, so the API is asked for the id.
         try {
             await deleteAccount({
@@ -140,6 +154,9 @@
         <div class={view === 'account' ? 'hidden' : 'contents'}>
             <FeedScreen
                 store={feedFor(current.user.id).store}
+                files={feedFor(current.user.id).files}
+                saver={feedFor(current.user.id).saver}
+                active={view === 'feed'}
                 user={current.user.name ?? 'your Google account'}
                 onaccount={() => (view = 'account')}
                 signedOutMessage={session ? 'Your sign-in has ended. Sign in again to see your feed.' : undefined}
