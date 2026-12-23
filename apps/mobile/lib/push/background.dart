@@ -7,6 +7,7 @@ import 'item_notifications.dart';
 import 'notifications.dart';
 import 'push_message.dart';
 import 'push_store.dart';
+import 'shown_items.dart';
 
 /// A push that arrives while the app is in the background, or not running at all. FCM runs this in
 /// an isolate of its own, even when the app's main isolate is alive, so it shares nothing with it but
@@ -17,6 +18,9 @@ import 'push_store.dart';
 /// rotate the refresh token under it, which the API takes for a stolen token and signs the
 /// installation out (decision 0018, as amended). Opening the notification opens the feed, which has
 /// the item. For a deleted one it takes the notification away (item_notifications.dart).
+///
+/// The app may have come to the front since FCM chose this isolate for the push, so the main one is
+/// told of each notification shown.
 @pragma('vm:entry-point')
 Future<void> onBackgroundPush(RemoteMessage message) async {
   // The plugins' Dart halves, which this isolate's entry point doesn't register by itself
@@ -44,6 +48,7 @@ Future<void> handleBackgroundPush(
       store: store,
       deletedItems: deletedItems,
       notifications: notifications,
+      onShown: tellShown,
     );
 
     switch (pushFor(data, await store.deviceId())) {

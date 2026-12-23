@@ -14,6 +14,10 @@ abstract interface class LocalNotifications {
   /// one. Does nothing when there is none. May throw.
   Future<void> cancel(String itemId);
 
+  /// Takes away every notification that [show] showed, in this run or an earlier one, and no other of
+  /// the app's. May throw.
+  Future<void> clear();
+
   /// Whether the user lets the app show notifications: Android 13's permission, or the app's switch
   /// in Android's settings.
   Future<bool> enabled();
@@ -36,6 +40,9 @@ final class NoLocalNotifications implements LocalNotifications {
 
   @override
   Future<void> cancel(String itemId) async {}
+
+  @override
+  Future<void> clear() async {}
 
   @override
   Future<bool> enabled() async => false;
@@ -102,6 +109,31 @@ final class PlatformLocalNotifications implements LocalNotifications {
   @override
   Future<void> cancel(String itemId) =>
       _plugin.cancel(id: notificationId(itemId));
+
+  // One by one: the plugin's cancelAll would take those of files on their way too. Needs no start either
+  @override
+  Future<void> clear() async {
+    final present = await _plugin.getActiveNotifications();
+    await Future.wait([
+      for (final notification in present)
+        if (notification.id case final id? when _isShown(notification))
+          _plugin.cancel(id: id),
+    ]);
+  }
+
+  /// Whether [show] showed [notification], in this version of the app or an earlier one: it has no tag
+  /// and is in the channel.
+  ///
+  /// Android 7 has no channels, and names none. There the only other notification with no tag is the
+  /// progress of files on their way, whose id is always 1 (TransferService.kt).
+  static bool _isShown(ActiveNotification notification) =>
+      notification.tag == null &&
+      switch (notification.channelId) {
+        final channel? => channel == _channel.channelId,
+        null => notification.id != _transfersId,
+      };
+
+  static const _transfersId = 1;
 
   @override
   Future<bool> enabled() async {

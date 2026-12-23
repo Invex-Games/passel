@@ -27,12 +27,16 @@ void main() {
 
   /// One isolate's, over the storage and the notifications they share. Each step of its work waits
   /// for [turn].
-  ItemNotifications isolate([Future<void> Function()? turn]) {
+  ItemNotifications isolate([
+    Future<void> Function()? turn,
+    void Function(String itemId)? onShown,
+  ]) {
     final wait = turn ?? () async {};
     return ItemNotifications(
       store: _SteppedStore(store, wait),
       deletedItems: _SteppedDeletedItems(deletedItems, wait),
       notifications: _SteppedNotifications(notifications, wait),
+      onShown: onShown,
     );
   }
 
@@ -138,8 +142,91 @@ void main() {
     notifications.cancelError = StateError('No notifications');
 
     await isolate().itemDeleted('a');
+    await isolate().appOpened();
+    await isolate().shownWhileOpen('a');
 
     expect(deletedItems.ids, {'a'});
+  });
+
+  group('opening the app', () {
+    test('takes every notification away, and forgets no deletion', () async {
+      await isolate().itemDeleted('gone');
+      for (final id in ['a', 'b']) {
+        await isolate().itemCreated(
+          ItemCreatedPush(itemId: id, kind: 'note', deviceId: _device),
+        );
+      }
+
+      await isolate().appOpened();
+      expect(notifications.present, isEmpty);
+
+      await isolate().itemCreated(
+        const ItemCreatedPush(itemId: 'gone', kind: 'note', deviceId: _device),
+      );
+      expect(notifications.present, isEmpty);
+    });
+
+    test('leaves none that the other isolate was about to show', () async {
+      var schedules = 0;
+      var heardOpen = 0;
+
+      // Whether the app is in front, which the main isolate knows by itself
+      var isOpen = false;
+
+      await _everySchedule(
+        (turns) {
+          final background = turns[0];
+          final main = isolate(turns[1]);
+          final heard = <String>[];
+
+          return [
+            () async {
+              await isolate(background, heard.add).itemCreated(_push);
+
+              // The word is on its way for a while
+              await background();
+              if (isOpen) {
+                heardOpen++;
+                for (final id in heard) {
+                  await isolate(background).shownWhileOpen(id);
+                }
+              }
+            }(),
+            () async {
+              await turns[1]();
+              isOpen = true;
+              await main.appOpened();
+            }(),
+          ];
+        },
+        before: () {
+          isOpen = false;
+          notifications.present.clear();
+          notifications.shown.clear();
+        },
+        after: (schedule) {
+          schedules++;
+          expect(notifications.shown, [_push], reason: '$schedule');
+          expect(notifications.present, isEmpty, reason: '$schedule');
+        },
+      );
+
+      // Both kinds were tried: the word that finds the app open, and the one that comes before
+      expect(schedules, greaterThan(20));
+      expect(heardOpen, inExclusiveRange(0, schedules));
+    });
+
+    test('hears only of what was shown', () async {
+      final heard = <String>[];
+      await isolate(null, heard.add).itemDeleted('gone');
+      await isolate(null, heard.add).itemCreated(
+        const ItemCreatedPush(itemId: 'gone', kind: 'note', deviceId: _device),
+      );
+      expect(heard, isEmpty);
+
+      await isolate(null, heard.add).itemCreated(_push);
+      expect(heard, ['a']);
+    });
   });
 }
 
@@ -264,6 +351,18 @@ final class _SteppedNotifications implements LocalNotifications {
   Future<void> cancel(String itemId) async {
     await _turn();
     await _shared.cancel(itemId);
+  }
+
+  // As the platform's does it: it looks for them, and then takes away the ones it found
+  @override
+  Future<void> clear() async {
+    await _turn();
+    final found = {..._shared.present};
+    for (final itemId in found) {
+      await _turn();
+      await _shared.cancel(itemId);
+    }
+    if (_shared.cancelError case final error?) throw error;
   }
 
   @override

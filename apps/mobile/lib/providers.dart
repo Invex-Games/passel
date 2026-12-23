@@ -199,7 +199,8 @@ final deletedItemsProvider = Provider<DeletedItems>(
   (ref) => FileDeletedItems(),
 );
 
-/// The notifications of new items, which go when their items do. Null without push: there are none.
+/// The notifications of new items, which go when their items do or the app opens. Null without push:
+/// there are none.
 final itemNotificationsProvider = Provider<ItemNotifications?>(
   (ref) => ref.watch(pushMessagingProvider).available
       ? ItemNotifications(
