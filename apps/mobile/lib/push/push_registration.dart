@@ -292,6 +292,10 @@ final class PushRegistration extends Notifier<PushState> {
 
       if (!_messaging.available) return;
 
+      // The API pushes to this device once it has the token, so its id is stored first: a push that
+      // finds another id, or none, is dropped, and a deletion isn't remembered
+      await _storeQueue;
+
       // After the last session's token is deleted, or this one's could be
       await _forgotten;
       if (epoch != _epoch) return;

@@ -178,6 +178,33 @@ void main() {
       });
     });
 
+    test('sets the token only once the device id is stored, so no push comes '
+        'before it', () {
+      final slow = _SlowStore(null);
+      run(() {
+        notifications.present.add(item);
+        signIn();
+        slow.held = Completer();
+        answerDescribe();
+
+        expect(push().deviceId, thisDevice);
+        expect(api.pushTokenRequests, isEmpty);
+
+        slow.held!.complete();
+        slow.held = null;
+        async.elapse(Duration.zero);
+
+        expect(slow.device, thisDevice);
+        expect(api.pushTokenRequests.single.argument, 'token-1');
+
+        // From now on a push may come, and a deletion is remembered
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+        expect(notifications.present, isEmpty);
+        expect(deletedItems.ids, {item});
+      }, storage: slow);
+    });
+
     test('keeps the id stored by an earlier run while the API answers', () {
       run(() {
         store.device = thisDevice;

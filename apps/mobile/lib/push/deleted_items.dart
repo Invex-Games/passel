@@ -32,7 +32,8 @@ abstract interface class DeletedItems {
 /// It is bounded two ways, by the files' own times:
 ///
 /// - **[keepFor]:** FCM keeps a message for a phone it can't reach for up to four weeks, so after that
-///   no push for the item can still come. Two days more leave room for the phone's clock.
+///   no push for the item can still come. Two days more leave room for the phone's clock. An addition
+///   drops the older ones, looking for them once in [expireEvery].
 /// - **[limit]:** FCM keeps at most 100 messages for a phone, so few deletions can come between a
 ///   new item's push that is still on its way and that item's own. One more than [limit] drops the
 ///   oldest, down to [trimTo], so that a long run of deletions doesn't sort the files each time.
@@ -46,6 +47,7 @@ final class FileDeletedItems implements DeletedItems {
   static const limit = 500;
   static const trimTo = 400;
   static const keepFor = Duration(days: 30);
+  static const expireEvery = Duration(days: 1);
 
   /// The directory's name, which `android/app/src/main/res/xml/` leaves out of backups and of
   /// device-to-device transfer: the ids are what one installation was told.
@@ -56,7 +58,7 @@ final class FileDeletedItems implements DeletedItems {
 
   // One addition at a time, so that a run of deletions doesn't list the directory many times at once
   Future<void> _adding = Future.value();
-  bool _expired = false;
+  DateTime? _expiredAt; // when the ids past [keepFor] were last looked for
 
   Future<Directory> _directory() async =>
       Directory('${(await _parent()).path}/$directoryName');
@@ -110,11 +112,16 @@ final class FileDeletedItems implements DeletedItems {
     }
   }
 
-  /// Drops the ids past [keepFor], at the first addition only, and the oldest ones past [limit]. Never
-  /// [keep], the one just added.
+  /// Drops the ids past [keepFor], at the first addition and then once in [expireEvery], and the oldest
+  /// ones past [limit]. Never [keep], the one just added.
   Future<void> _trim(Directory directory, {required String keep}) async {
+    final now = _now();
+    final expiredAt = _expiredAt;
+    final expiryDue =
+        expiredAt == null || now.difference(expiredAt) >= expireEvery;
+
     final entries = await directory.list().toList();
-    if (_expired && entries.length <= limit) return;
+    if (!expiryDue && entries.length <= limit) return;
 
     final byAge = <({FileSystemEntity entry, DateTime added})>[
       for (final entry in entries)
@@ -122,13 +129,13 @@ final class FileDeletedItems implements DeletedItems {
           (entry: entry, added: (await entry.stat()).modified),
     ]..sort((a, b) => a.added.compareTo(b.added));
 
-    final expiry = _now().subtract(keepFor);
+    final expiry = now.subtract(keepFor);
     final tooMany = entries.length > limit ? entries.length - trimTo : 0;
 
     for (final (index, (:entry, :added)) in byAge.indexed) {
       if (index < tooMany || added.isBefore(expiry)) await _delete(entry);
     }
-    _expired = true;
+    _expiredAt = now;
   }
 
   static Future<void> _delete(FileSystemEntity entry) async {

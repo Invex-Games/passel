@@ -146,6 +146,19 @@ void main() {
     expect(FileDeletedItems.keepFor, greaterThan(const Duration(days: 28)));
   });
 
+  test('drops old ids in a run that goes on for days too', () async {
+    var now = DateTime.now();
+    final all = items(now: () => now);
+    addedBefore('old', FileDeletedItems.keepFor - const Duration(days: 1));
+
+    await all.add('a');
+    expect(stored(), {'old', 'a'});
+
+    now = now.add(const Duration(days: 2));
+    await all.add('b');
+    expect(stored(), {'a', 'b'});
+  });
+
   test('an id told of again keeps its time', () async {
     addedBefore('a', const Duration(days: 20));
 
