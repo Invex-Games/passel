@@ -1034,6 +1034,45 @@ void main() {
       });
     });
 
+    for (final (moment, wait) in [
+      ('while the API is asked', false),
+      ('before it is asked again', true),
+    ]) {
+      test('goes when this phone asked for the deletion, and a page without '
+          'the item is all that tells of it $moment', () {
+        runWithPush({'a', 'b'}, () {
+          resyncWith([note('b'), note('a')], 'c1');
+          Object? error;
+          var isOver = false;
+          unawaited(
+            controller()
+                .delete('b')
+                .then((_) => isOver = true, onError: (Object e) => error = e),
+          );
+          async.flushMicrotasks();
+
+          // The API deleted it, and its answer is lost
+          void lose() {
+            api.deleteItemRequests.single.fail(
+              const ApiException.network('gone'),
+            );
+            async.flushMicrotasks();
+          }
+
+          if (wait) lose();
+          resyncWith([note('c'), note('a')], 'c2');
+          expect(notifications.present, {'a', 'b'});
+          if (!wait) lose();
+          async.elapse(const Duration(seconds: 30));
+
+          expect(isOver, isTrue, reason: '$error');
+          expect(api.deleteItemRequests, hasLength(1));
+          expect(notifications.present, {'a'});
+          expect(deletedItems.ids, {'b'});
+        });
+      });
+    }
+
     test('is not looked for without push', () {
       run(() {
         expect(container.read(itemNotificationsProvider), isNull);
