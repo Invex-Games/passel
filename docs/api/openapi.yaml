@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Passel API
-  version: 0.8.0
+  version: 0.9.0
   summary: Send links, notes and files between your own devices.
   description: |
     The HTTP contract the Passel API, the web app, the Chrome extension and the Android app are
@@ -507,8 +507,9 @@ paths:
       summary: Delete an item
       description: |
         Erases the item, and a file's bytes and thumbnail with it; nothing of it is kept. The API announces it on every open event stream
-        of the caller as `item-deleted`. Deleting an item that is already gone answers 404, which
-        clients treat as success.
+        of the caller as `item-deleted`, and pushes it to the caller's other Android devices
+        ([What a push carries](README.md#what-a-push-carries)). Deleting an item that is already
+        gone answers 404, which clients treat as success.
       responses:
         '204':
           description: The item was deleted.
@@ -840,9 +841,10 @@ paths:
         Registers the Android app's FCM registration token for the caller's own device, replacing
         any it had. A token belongs to one device: setting it here takes it from any other device
         that had it, of any account, such as the same phone signed in to another account. The
-        token is never returned and never logged. New items of the account are then pushed to
-        this device, unless it sent them ([Devices and push](README.md#devices-and-push)). The
-        development scheme without a device gets 403.
+        token is never returned and never logged. New items of the account, and deletions, are
+        then pushed to this device, unless it sent or deleted the item itself
+        ([Devices and push](README.md#devices-and-push)). The development scheme without a device
+        gets 403.
       requestBody:
         required: true
         content:
@@ -1661,32 +1663,63 @@ components:
         `application/octet-stream`.
       example: application/pdf
     PushData:
-      type: object
       description: |
         Not an HTTP payload: the `data` of an FCM message the API sends to the Android app
         ([Devices and push](README.md#devices-and-push)). Every value is a string, as FCM
-        requires. It carries no item content. The app ignores a `type` it doesn't know.
+        requires. It carries no item content. The app ignores a `type` it doesn't know. The two
+        messages of one item can arrive in either order.
+      oneOf:
+        - $ref: '#/components/schemas/ItemCreatedPush'
+        - $ref: '#/components/schemas/ItemDeletedPush'
+      discriminator:
+        propertyName: type
+        mapping:
+          item-created: '#/components/schemas/ItemCreatedPush'
+          item-deleted: '#/components/schemas/ItemDeletedPush'
+    ItemCreatedPush:
+      type: object
+      description: An item was sent. Sent at high priority.
       required: [type, itemId, kind, deviceId]
       properties:
         type:
           type: string
-          enum: [item-created]
+          const: item-created
         itemId:
           $ref: '#/components/schemas/Id'
         kind:
           type: string
           description: The item's `kind`, such as `note`, `link` or `file`.
         deviceId:
-          allOf:
-            - $ref: '#/components/schemas/Id'
-          description: |
-            The device the message is for. An app that has since signed in again drops a message
-            whose `deviceId` isn't its own.
+          $ref: '#/components/schemas/PushDeviceId'
       example:
         type: item-created
         itemId: x7Kp2mQ9vR4tL8wN3bZ6cHf
         kind: note
         deviceId: Hq3vN8mXr2Tk7Lp4WcZ9sBd
+    ItemDeletedPush:
+      type: object
+      description: |
+        An item was deleted, so its notification leads to nothing. Sent at normal priority, and
+        without the item's `kind`.
+      required: [type, itemId, deviceId]
+      properties:
+        type:
+          type: string
+          const: item-deleted
+        itemId:
+          $ref: '#/components/schemas/Id'
+        deviceId:
+          $ref: '#/components/schemas/PushDeviceId'
+      example:
+        type: item-deleted
+        itemId: x7Kp2mQ9vR4tL8wN3bZ6cHf
+        deviceId: Hq3vN8mXr2Tk7Lp4WcZ9sBd
+    PushDeviceId:
+      allOf:
+        - $ref: '#/components/schemas/Id'
+      description: |
+        The device the message is for. An app that has since signed in again drops a message whose
+        `deviceId` isn't its own.
     ClientErrorReport:
       type: object
       description: |

@@ -7,7 +7,7 @@ export const contact = {
 } as const;
 
 /** When the privacy policy's text last changed. */
-export const privacyUpdated = '21 December 2026';
+export const privacyUpdated = '23 December 2026';
 
 /** When the terms' text last changed. */
 export const termsUpdated = '18 December 2026';

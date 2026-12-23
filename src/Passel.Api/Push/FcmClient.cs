@@ -9,6 +9,19 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Passel.Api.Push;
 
+/// <summary>How FCM delivers a message to a phone that is asleep. One that is awake gets either at once.</summary>
+public enum PushPriority
+{
+    /// <summary>It may wait until the phone wakes.</summary>
+    Normal,
+
+    /// <summary>
+    ///     At once, waking the phone. For a message that shows the user something: FCM may lower the priority of an app
+    ///     whose high-priority messages don't.
+    /// </summary>
+    High,
+}
+
 /// <summary>What became of one push.</summary>
 public enum PushOutcome
 {
@@ -104,8 +117,11 @@ public sealed partial class FcmClient : IDisposable
     /// <summary>The Firebase project the key belongs to.</summary>
     public string ProjectId => _key.ProjectId!;
 
-    /// <summary>Sends one data message, at high priority, to one token.</summary>
-    public async Task<PushResult> Send(string token, IReadOnlyDictionary<string, string> data,
+    /// <summary>
+    ///     Sends one data message to one token. It sets no time to live, so FCM keeps the message for a phone it can't
+    ///     reach for its longest, four weeks, and no collapse key, so no message replaces another (decision 0018).
+    /// </summary>
+    public async Task<PushResult> Send(string token, IReadOnlyDictionary<string, string> data, PushPriority priority,
         CancellationToken cancellationToken)
     {
         string accessToken;
@@ -132,7 +148,7 @@ public sealed partial class FcmClient : IDisposable
                 {
                     token,
                     data,
-                    android = new { priority = "HIGH" },
+                    android = new { priority = priority == PushPriority.High ? "HIGH" : "NORMAL" },
                 },
             }),
         };

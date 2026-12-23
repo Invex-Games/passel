@@ -35,9 +35,9 @@
         </li>
         <li>
             <strong>Your devices.</strong> A record of each device you sign in on, so that what you send reaches it. On
-            Android this includes a push token, which lets us tell the app that something new has arrived. Each
-            device is listed with the name it gives itself, which kind of app it is, and when it was last used, so
-            you can see your devices and sign any of them out.
+            Android this includes a push token, which lets us tell the app that something new has arrived or that
+            something was deleted. Each device is listed with the name it gives itself, which kind of app it is, and
+            when it was last used, so you can see your devices and sign any of them out.
         </li>
         <li>
             <strong>Error reports.</strong> When one of the apps hits an error, it sends us the kind of error, such as
@@ -73,7 +73,8 @@
         <li>
             <strong>Google</strong> signs you in, and its Firebase Cloud Messaging delivers push messages to the
             Android app. A push message carries none of what you sent: only ids and the kind of item, so the app can
-            fetch it from Passel itself. Google never sees your notes, links or files.
+            fetch it from Passel itself, or only ids when something was deleted. Google never sees your notes, links or
+            files.
         </li>
         <li><strong>Microsoft Azure</strong> stores our backups, which are encrypted so that Microsoft can’t read them.</li>
         <li>

@@ -396,7 +396,7 @@ Both are for the signed-in user only, as [0010](../decisions/0010-privacy-and-de
 
 ## Devices and push
 
-A device is an installation: each sign-in is one, with its own refresh token ([0018](../decisions/0018-devices-and-push.md)). New items are pushed to the account's Android devices through FCM, as data-only messages, and the web app and the extension keep their live [event streams](#live-events).
+A device is an installation: each sign-in is one, with its own refresh token ([0018](../decisions/0018-devices-and-push.md)). New items, and deletions, are pushed to the account's Android devices through FCM, as data-only messages, and the web app and the extension keep their live [event streams](#live-events).
 
 | Endpoint | What it does |
 |-|-|
@@ -429,16 +429,26 @@ A device is an installation: each sign-in is one, with its own refresh token ([0
 
 ### What a push carries
 
-When an item is sent, every other signed-in device of the account with a token gets one FCM message. The device it was sent from never does. The message is data only, with no `notification` block, sent at high priority, and its `data` holds no content of the item:
+When an item is sent, every other signed-in device of the account with a token gets one FCM message. The device it was sent from never does. The message is data only, with no `notification` block, and its `data` holds no content of the item:
 
 ```json
 { "type": "item-created", "itemId": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "kind": "note", "deviceId": "Hq3vN8mXr2Tk7Lp4WcZ9sBd" }
 ```
 
-- **The app fetches the item** with `GET /api/items/{itemId}` over its own signed-in connection, and shows a local notification. Google sees only the ids and the kind.
+When an item is deleted, every other signed-in device of the account with a token gets one too, so that the app can take the item's notification away. The device that deleted it never does, and neither does any device when there was nothing to delete (**404**):
+
+```json
+{ "type": "item-deleted", "itemId": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "deviceId": "Hq3vN8mXr2Tk7Lp4WcZ9sBd" }
+```
+
+- **The app fetches a new item** with `GET /api/items/{itemId}` over its own signed-in connection, and shows a local notification. Google sees only the ids and the kind.
+- **A deletion has no `kind`.** The app has no use for it, so Google sees only the ids.
 - **`deviceId`** is the device the message is for. An app that has since signed in again, perhaps to another account, drops a message whose `deviceId` isn't its own.
-- **A `type` the app doesn't know** is ignored, so later messages can be added.
-- **Best effort.** The API sends pushes in the background, after the send is committed, so a send never waits for FCM. It tries a push up to four times while FCM is busy or unreachable, then gives up; a push still waiting when the API stops is lost. The item is in the feed either way.
+- **A `type` the app doesn't know** is ignored, so later messages can be added. An app from before `item-deleted` ignores it.
+- **The order isn't guaranteed.** An item's `item-deleted` can arrive before its `item-created`, which FCM may deliver later, or the API may still be trying. An app that acts on `item-deleted` has to cope with both orders: it leaves no notification for an item it was told is gone.
+- **Priority.** A new item is sent at high priority, which wakes a sleeping phone. A deletion is sent at normal priority, so a sleeping phone may get it only when it wakes ([0018](../decisions/0018-devices-and-push.md#consequences) says why).
+- **Best effort.** The API sends pushes in the background, after the send or the deletion is committed, so neither ever waits for FCM. It tries a push up to four times while FCM is busy or unreachable, then gives up; a push still waiting when the API stops is lost. The feed is right either way, but a notification whose deletion was lost stays until the user dismisses it.
+- **While a phone is off,** FCM keeps its messages for up to four weeks, and at most 100 of them: past that it drops them all.
 - **Without an FCM key** the API sends no pushes, and everything else works as before ([Deploying](../deploying.md#push-notifications)). The endpoints above still answer as they do with one.
 
 ### Signing a device out
