@@ -71,6 +71,7 @@ class _HomeState extends ConsumerState<_Home> {
       onResume: () {
         ref.read(pushProvider.notifier).resumed();
         _clearItemNotifications();
+        _refreshFeed();
       },
       onShow: () => _shown(true),
       onHide: () => _shown(false),
@@ -89,6 +90,7 @@ class _HomeState extends ConsumerState<_Home> {
         if (WidgetsBinding.instance.lifecycleState ==
             AppLifecycleState.resumed) {
           unawaited(notifications.shownWhileOpen(itemId));
+          _refreshFeed();
         }
       });
     }
@@ -101,6 +103,14 @@ class _HomeState extends ConsumerState<_Home> {
   /// items' notifications were for. Nothing waits for it, and it never throws.
   void _clearItemNotifications() =>
       unawaited(ref.read(itemNotificationsProvider)?.appOpened());
+
+  /// The feed now has to show what a notification told of, as for a push in the foreground: a stream
+  /// that is waiting to reconnect, perhaps for a minute, opens at once.
+  void _refreshFeed() {
+    if (ref.read(itemNotificationsProvider) == null) return;
+    if (ref.read(sessionProvider) == null) return;
+    ref.read(feedProvider.notifier).refresh();
+  }
 
   void _shown(bool isShown) {
     ref.read(backgroundTransfersProvider.notifier).appShown(isShown);

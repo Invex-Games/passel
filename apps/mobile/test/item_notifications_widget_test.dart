@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:passel/api/api_exception.dart';
 import 'package:passel/app.dart';
 import 'package:passel/auth/auth_state.dart';
 import 'package:passel/providers.dart';
@@ -18,6 +19,7 @@ import 'support/fake_push.dart';
 
 /// Opening the app takes the new items' notifications away, however it is opened.
 void main() {
+  late FakePasselApi api;
   late FakeNotifications notifications;
   late MemoryDeletedItems deletedItems;
   late StreamController<Share> shares;
@@ -35,6 +37,7 @@ void main() {
     if (isInFront) {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     }
+    api = FakePasselApi();
     notifications = FakeNotifications()
       ..present.addAll(present)
       ..cancelError = error;
@@ -45,7 +48,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          passelApiProvider.overrideWithValue(FakePasselApi()),
+          passelApiProvider.overrideWithValue(api),
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
           if (!isSignedIn) ...[
@@ -219,6 +222,47 @@ void main() {
     expect(notifications.present, isEmpty);
 
     await unmount(tester);
+  });
+
+  group('a feed that is waiting to reconnect', () {
+    /// Fails until the wait for the next attempt is a minute or so.
+    Future<int> cutOff(WidgetTester tester) async {
+      api.openFailures.addAll([
+        for (var i = 0; i < 6; i++) const ApiException.network('gone'),
+      ]);
+      await api.stream.close();
+      await tester.pump();
+      while (api.openFailures.isNotEmpty) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump(const Duration(seconds: 5));
+      return api.lastEventIds.length;
+    }
+
+    testWidgets('does so as the app comes back', (tester) async {
+      await pumpApp(tester);
+      leave(tester);
+      final attempts = await cutOff(tester);
+      expect(attempts, 7);
+
+      comeBack(tester);
+      await tester.pump();
+      expect(api.lastEventIds, hasLength(attempts + 1));
+
+      await unmount(tester);
+    });
+
+    testWidgets('does so when one is shown while the app is in front', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final attempts = await cutOff(tester);
+
+      await showInBackground(tester, 'a');
+      expect(api.lastEventIds, hasLength(attempts + 1));
+
+      await unmount(tester);
+    });
   });
 
   testWidgets('notifications that cannot be taken away are no error', (
