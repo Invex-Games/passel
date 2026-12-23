@@ -73,8 +73,8 @@
         <li>
             <strong>Google</strong> signs you in, and its Firebase Cloud Messaging delivers push messages to the
             Android app. A push message carries none of what you sent: only ids and the kind of item, so the app can
-            fetch it from Passel itself, or only ids when something was deleted. Google never sees your notes, links or
-            files.
+            tell you what kind of thing has arrived, or only ids when something was deleted. Google never sees your
+            notes, links or files.
         </li>
         <li><strong>Microsoft Azure</strong> stores our backups, which are encrypted so that Microsoft can’t read them.</li>
         <li>

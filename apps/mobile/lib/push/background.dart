@@ -12,11 +12,11 @@ import 'push_store.dart';
 /// an isolate of its own, even when the app's main isolate is alive, so it shares nothing with it but
 /// storage.
 ///
-/// For a new item it shows a notification that names only the kind, and doesn't fetch the item, which decision
-/// 0018 has the app do: fetching needs an access token, which only the main isolate holds, and a
-/// refresh from here would rotate the refresh token under it, which the API takes for a stolen
-/// token and signs the installation out. Opening the notification opens the feed, which has the
-/// item. For a deleted one it takes the notification away (item_notifications.dart).
+/// For a new item it shows a notification that names only the kind, and doesn't fetch the item:
+/// fetching needs an access token, which only the main isolate holds, and a refresh from here would
+/// rotate the refresh token under it, which the API takes for a stolen token and signs the
+/// installation out (decision 0018, as amended). Opening the notification opens the feed, which has
+/// the item. For a deleted one it takes the notification away (item_notifications.dart).
 @pragma('vm:entry-point')
 Future<void> onBackgroundPush(RemoteMessage message) async {
   // The plugins' Dart halves, which this isolate's entry point doesn't register by itself
