@@ -375,12 +375,19 @@ final class PushRegistration extends Notifier<PushState> {
   }
 
   /// A push in the foreground. Until the API has answered with this session's device, the push is
-  /// checked against the stored one, as in the background.
+  /// checked against the stored one, as in the background. That one is read after the writes still
+  /// to come, so an ended session's device, not forgotten yet, isn't taken for this one's.
   Future<void> _received(Map<String, Object?> data) async {
+    final session = _session;
     final deviceId =
         state.deviceId ??
-        await _store.deviceId().catchError((Object _) => null);
-    if (!ref.mounted) return;
+        await _storeQueue
+            .then((_) => _store.deviceId())
+            .catchError((Object _) => null);
+
+    // The push was for a session that ended meanwhile. One that began from none is the stored
+    // session, read again as the app starts, and the push is its own
+    if (!ref.mounted || (session != null && session != _session)) return;
 
     final push = pushFor(data, deviceId);
     if (push == null) return;

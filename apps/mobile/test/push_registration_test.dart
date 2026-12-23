@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +42,33 @@ final class _UnwritableStore implements PushStore {
   @override
   Future<void> setDeviceId(String? id) async =>
       throw StateError('Keystore lost');
+
+  @override
+  Future<bool> promptAnswered() async => false;
+
+  @override
+  Future<void> setPromptAnswered() async {}
+}
+
+/// Storage whose answers and writes wait while it is [held], as the phone's may.
+final class _SlowStore implements PushStore {
+  _SlowStore(this.device);
+
+  String? device;
+  Completer<void>? held;
+
+  @override
+  Future<String?> deviceId() async {
+    final read = device;
+    await held?.future;
+    return read;
+  }
+
+  @override
+  Future<void> setDeviceId(String? id) async {
+    await held?.future;
+    device = id;
+  }
 
   @override
   Future<bool> promptAnswered() async => false;
@@ -580,6 +609,80 @@ void main() {
 
         expect(notifications.present, isEmpty);
         expect(api.lastEventIds, isEmpty, reason: 'no feed without a session');
+      });
+    });
+
+    group('whose device is slow to be read', () {
+      late _SlowStore slow;
+
+      setUp(() => slow = _SlowStore(thisDevice));
+
+      void hold() => slow.held = Completer();
+
+      void release() {
+        slow.held!.complete();
+        slow.held = null;
+        async.elapse(Duration.zero);
+      }
+
+      void receive() {
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+      }
+
+      /// The push was the ended session's: nothing of it reaches the one after.
+      void expectDropped() {
+        expect(notifications.present, {item});
+        expect(deletedItems.ids, isEmpty);
+        expect(api.lastEventIds, hasLength(2), reason: 'one for each session');
+      }
+
+      test('is dropped when its session ends meanwhile', () {
+        run(() {
+          container.listen(feedProvider, (_, _) {});
+          api.openFailures.addAll([serverError, serverError]);
+          notifications.present.add(item);
+          signIn(1);
+
+          hold();
+          receive();
+          signIn(2);
+          release();
+
+          expectDropped();
+        }, storage: slow);
+      });
+
+      test('is dropped when it comes before the ended session\'s device is '
+          'forgotten', () {
+        run(() {
+          container.listen(feedProvider, (_, _) {});
+          api.openFailures.addAll([serverError, serverError]);
+          notifications.present.add(item);
+          signIn(1);
+
+          hold();
+          signOut();
+          receive();
+          signIn(2);
+          release();
+
+          expectDropped();
+        }, storage: slow);
+      });
+
+      test('is heard when the stored session is restored meanwhile', () {
+        run(() {
+          notifications.present.add(item);
+
+          hold();
+          receive();
+          signIn();
+          release();
+
+          expect(notifications.present, isEmpty);
+          expect(deletedItems.ids, {item});
+        }, storage: slow);
       });
     });
 
