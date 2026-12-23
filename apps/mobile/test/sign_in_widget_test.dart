@@ -7,6 +7,7 @@ import 'package:passel/app.dart';
 import 'package:passel/auth/auth_state.dart';
 import 'package:passel/auth/token_store.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/push/deleted_items.dart';
 import 'package:passel/push/push_store.dart';
 import 'package:passel/share/share_intents.dart';
 import 'package:passel/theme/passel_tokens.g.dart';
@@ -47,6 +48,8 @@ void main() {
           passelApiProvider.overrideWithValue(api),
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
+          // The real one's files never answer in a widget test's time
+          deletedItemsProvider.overrideWithValue(MemoryDeletedItems()),
           if (messaging != null) ...[
             pushMessagingProvider.overrideWithValue(messaging),
             localNotificationsProvider.overrideWithValue(FakeNotifications()),

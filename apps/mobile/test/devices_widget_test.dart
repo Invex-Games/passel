@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:passel/app.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/push/deleted_items.dart';
 import 'package:passel/push/push_store.dart';
 import 'package:passel/share/share_intents.dart';
 import 'package:passel/ui/devices_screen.dart';
@@ -42,6 +43,7 @@ void main() {
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
           pushMessagingProvider.overrideWithValue(messaging),
+          deletedItemsProvider.overrideWithValue(MemoryDeletedItems()),
           localNotificationsProvider.overrideWithValue(notifications),
           pushStoreProvider.overrideWithValue(store),
           deviceNamesProvider.overrideWithValue(

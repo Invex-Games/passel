@@ -228,7 +228,7 @@ final class FeedController extends Notifier<FeedState> {
       if (_disposed || epoch != _epoch) {
         throw const ApiException.network('The session ended');
       }
-      if (state.deletedIds.contains(id)) return;
+      if (state.deletedIds.contains(id)) return _askedDeleted(id);
 
       try {
         await _api.deleteItem(id).timeout(requestTimeout);
@@ -238,7 +238,7 @@ final class FeedController extends Notifier<FeedState> {
         final error = e is ApiException ? e : ApiException.network('$e');
 
         if (_disposed || epoch != _epoch) throw error;
-        if (state.deletedIds.contains(id)) return;
+        if (state.deletedIds.contains(id)) return _askedDeleted(id);
         if (error.isUnauthorized) _signedOut();
         if (!error.isTransient || attempt + 1 >= deleteAttempts) throw error;
       }
@@ -247,11 +247,28 @@ final class FeedController extends Notifier<FeedState> {
     }
   }
 
+  /// A deletion the user asked for here found the item [id] among the deleted ones. When only a first
+  /// page without it told of that, its notification goes now: neither an answer nor the event may
+  /// still come, and the API never pushes a deletion to the device that made it.
+  void _askedDeleted(String id) {
+    if (_presumed.contains(id)) {
+      unawaited(ref.read(itemNotificationsProvider)?.itemDeleted(id));
+    }
+  }
+
   /// The item [id] is gone, as its `item-deleted` event or the API's answer to a deletion says.
   /// Whichever comes second changes nothing.
   void _itemDeleted(String id) {
-    _presumed.remove(id);
-    if (_disposed || state.deletedIds.contains(id)) return;
+    final wasPresumed = _presumed.remove(id);
+    if (_disposed) return;
+
+    final known = state.deletedIds.contains(id);
+    if (known && !wasPresumed) return;
+
+    // Its notification goes too, if this phone showed one. An item only presumed deleted keeps it
+    // until now, since a later page can bring that one back
+    unawaited(ref.read(itemNotificationsProvider)?.itemDeleted(id));
+    if (known) return;
 
     state = state.copyWith(
       items: [
@@ -271,8 +288,8 @@ final class FeedController extends Notifier<FeedState> {
     _connect();
   }
 
-  /// A push said something new was sent: a stream waiting to reconnect opens now, without its
-  /// backoff. A live stream brings the item by itself, and one that is opening, signed out, or
+  /// A push said an item was sent or deleted: a stream waiting to reconnect opens now, without its
+  /// backoff. A live stream brings the change by itself, and one that is opening, signed out, or
   /// waiting out a 429's `Retry-After`, is left as it is.
   void refresh() {
     if (_disposed || _reconnectTimer?.isActive != true || _waitIsTheServers) {

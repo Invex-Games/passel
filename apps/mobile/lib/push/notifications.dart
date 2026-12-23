@@ -10,6 +10,10 @@ abstract interface class LocalNotifications {
   /// Shows the notification for [push]. May throw.
   Future<void> show(ItemCreatedPush push);
 
+  /// Takes away the notification that [show] showed for the item [itemId], in this run or an earlier
+  /// one. Does nothing when there is none. May throw.
+  Future<void> cancel(String itemId);
+
   /// Whether the user lets the app show notifications: Android 13's permission, or the app's switch
   /// in Android's settings.
   Future<bool> enabled();
@@ -29,6 +33,9 @@ final class NoLocalNotifications implements LocalNotifications {
 
   @override
   Future<void> show(ItemCreatedPush push) async {}
+
+  @override
+  Future<void> cancel(String itemId) async {}
 
   @override
   Future<bool> enabled() async => false;
@@ -83,12 +90,18 @@ final class PlatformLocalNotifications implements LocalNotifications {
     await _start();
     final text = notificationText(push);
     await _plugin.show(
-      id: notificationId(push),
+      id: notificationId(push.itemId),
       title: text.title,
       body: text.body,
       notificationDetails: const NotificationDetails(android: _channel),
     );
   }
+
+  // With no tag, as it was shown. The notifications of files on their way (TransferService.kt) have an
+  // id of their own, 1, and one of them a tag. Needs no start: nothing is shown or heard
+  @override
+  Future<void> cancel(String itemId) =>
+      _plugin.cancel(id: notificationId(itemId));
 
   @override
   Future<bool> enabled() async {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:passel/api/outgoing.dart';
 import 'package:passel/api/api_exception.dart';
@@ -9,9 +10,12 @@ import 'package:passel/api/items.dart';
 import 'package:passel/feed/feed_controller.dart';
 import 'package:passel/feed/feed_state.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/push/deleted_items.dart';
+import 'package:passel/push/push_store.dart';
 
 import 'support/fake_auth.dart' show tooManyRequests;
 import 'support/fake_passel_api.dart';
+import 'support/fake_push.dart';
 
 /// The feed's state against a fake of the contract, following docs/api/README.md's "Live events"
 /// and "Ordering and paging".
@@ -25,7 +29,11 @@ void main() {
   List<String> ids() => feed().items.map((i) => i.id).toList();
 
   /// Runs [body] in fake time with a fresh feed whose stream is open.
-  void run(void Function() body, {double jitter = 0}) {
+  void run(
+    void Function() body, {
+    double jitter = 0,
+    List<Override> overrides = const [],
+  }) {
     fakeAsync((a) {
       async = a;
       api = FakePasselApi();
@@ -33,6 +41,7 @@ void main() {
         overrides: [
           passelApiProvider.overrideWithValue(api),
           randomProvider.overrideWithValue(FixedRandom(jitter)),
+          ...overrides,
         ],
       );
       container.listen(feedProvider, (_, _) {});
@@ -937,6 +946,140 @@ void main() {
         resyncWith([note('b'), note('a')], 'c1');
         resyncWith([note('d'), note('c')], 'c2');
         expect(feed().deletedIds, isEmpty);
+      });
+    });
+  });
+
+  group('a deleted item\'s notification', () {
+    late FakeNotifications notifications;
+    late MemoryDeletedItems deletedItems;
+
+    /// As [run], on a phone that gets pushes and showed a notification for each of [present].
+    void runWithPush(Set<String> present, void Function() body) {
+      notifications = FakeNotifications()..present.addAll(present);
+      deletedItems = MemoryDeletedItems();
+      run(
+        body,
+        overrides: [
+          pushMessagingProvider.overrideWithValue(FakePushMessaging()),
+          localNotificationsProvider.overrideWithValue(notifications),
+          pushStoreProvider.overrideWithValue(MemoryPushStore(device: 'd')),
+          deletedItemsProvider.overrideWithValue(deletedItems),
+        ],
+      );
+    }
+
+    test('goes when the stream says so, in the feed or not', () {
+      runWithPush({'a', 'b', 'old'}, () {
+        resyncWith([note('b'), note('a')], 'c1');
+
+        // old is further down than the feed has fetched
+        api.stream
+          ..deleted('a')
+          ..deleted('old');
+        async.flushMicrotasks();
+
+        expect(notifications.present, {'b'});
+        expect(deletedItems.ids, {'a', 'old'});
+      });
+    });
+
+    test('goes when this phone\'s own deletion is done, not before', () {
+      runWithPush({'a', 'b'}, () {
+        resyncWith([note('b'), note('a')]);
+
+        unawaited(controller().delete('a'));
+        async.flushMicrotasks();
+        expect(notifications.present, {'a', 'b'});
+
+        api.deleteItemRequests.single.succeed(null);
+        async.flushMicrotasks();
+        expect(notifications.present, {'b'});
+        expect(deletedItems.ids, {'a'});
+
+        // The stream's word of the same deletion does nothing more
+        api.stream.deleted('a');
+        async.flushMicrotasks();
+        expect(notifications.cancelled, ['a']);
+      });
+    });
+
+    test('stays when the deletion fails', () {
+      runWithPush({'a'}, () {
+        resyncWith([note('a')]);
+        unawaited(controller().delete('a').catchError((Object _) {}));
+        async.flushMicrotasks();
+        api.deleteItemRequests.single.fail(
+          const ApiException(status: 400, message: 'No'),
+        );
+        async.flushMicrotasks();
+
+        expect(notifications.present, {'a'});
+        expect(deletedItems.ids, isEmpty);
+      });
+    });
+
+    test('stays while the item is only presumed deleted', () {
+      runWithPush({'a', 'b'}, () {
+        resyncWith([note('b'), note('a')], 'c1');
+        resyncWith([note('c'), note('a')], 'c2');
+        expect(feed().deletedIds, {'b'});
+        expect(notifications.present, {'a', 'b'});
+        expect(deletedItems.ids, isEmpty);
+
+        api.stream.deleted('b');
+        async.flushMicrotasks();
+        expect(notifications.present, {'a'});
+        expect(deletedItems.ids, {'b'});
+      });
+    });
+
+    for (final (moment, wait) in [
+      ('while the API is asked', false),
+      ('before it is asked again', true),
+    ]) {
+      test('goes when this phone asked for the deletion, and a page without '
+          'the item is all that tells of it $moment', () {
+        runWithPush({'a', 'b'}, () {
+          resyncWith([note('b'), note('a')], 'c1');
+          Object? error;
+          var isOver = false;
+          unawaited(
+            controller()
+                .delete('b')
+                .then((_) => isOver = true, onError: (Object e) => error = e),
+          );
+          async.flushMicrotasks();
+
+          // The API deleted it, and its answer is lost
+          void lose() {
+            api.deleteItemRequests.single.fail(
+              const ApiException.network('gone'),
+            );
+            async.flushMicrotasks();
+          }
+
+          if (wait) lose();
+          resyncWith([note('c'), note('a')], 'c2');
+          expect(notifications.present, {'a', 'b'});
+          if (!wait) lose();
+          async.elapse(const Duration(seconds: 30));
+
+          expect(isOver, isTrue, reason: '$error');
+          expect(api.deleteItemRequests, hasLength(1));
+          expect(notifications.present, {'a'});
+          expect(deletedItems.ids, {'b'});
+        });
+      });
+    }
+
+    test('is not looked for without push', () {
+      run(() {
+        expect(container.read(itemNotificationsProvider), isNull);
+        resyncWith([note('a')]);
+        api.stream.deleted('a');
+        async.flushMicrotasks();
+        expect(feed().deletedIds, {'a'});
       });
     });
   });
