@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:passel/push/background.dart';
+import 'package:passel/push/deleted_items.dart';
 import 'package:passel/push/push_message.dart';
 import 'package:passel/push/push_store.dart';
 
@@ -7,38 +8,43 @@ import 'support/fake_push.dart';
 
 void main() {
   const device = 'Hq3vN8mXr2Tk7Lp4WcZ9sBd';
+  const item = 'x7Kp2mQ9vR4tL8wN3bZ6cHf';
 
   group('pushes', () {
     test('read the shared fixture', () {
-      final push = ItemCreatedPush.tryParse(fixturePush());
+      final push = Push.tryParse(fixturePush())! as ItemCreatedPush;
 
-      expect(push?.itemId, 'x7Kp2mQ9vR4tL8wN3bZ6cHf');
-      expect(push?.kind, 'note');
-      expect(push?.deviceId, device);
+      expect(push.itemId, item);
+      expect(push.kind, 'note');
+      expect(push.deviceId, device);
+
+      final deleted = Push.tryParse(fixtureDeletedPush())! as ItemDeletedPush;
+
+      expect(deleted.itemId, item);
+      expect(deleted.deviceId, device);
     });
 
     test('of a type the app does not know, or missing a part, are ignored', () {
-      expect(
-        ItemCreatedPush.tryParse({...fixturePush(), 'type': 'later'}),
-        isNull,
-      );
-      expect(
-        ItemCreatedPush.tryParse({...fixturePush()}..remove('deviceId')),
-        isNull,
-      );
-      expect(
-        ItemCreatedPush.tryParse({...fixturePush(), 'itemId': ''}),
-        isNull,
-      );
-      expect(ItemCreatedPush.tryParse(const {}), isNull);
+      expect(Push.tryParse({...fixturePush(), 'type': 'later'}), isNull);
+      expect(Push.tryParse(fixturePush()..remove('kind')), isNull);
+      expect(Push.tryParse(const {}), isNull);
+
+      for (final push in [fixturePush, fixtureDeletedPush]) {
+        expect(Push.tryParse(push()..remove('type')), isNull);
+        expect(Push.tryParse(push()..remove('deviceId')), isNull);
+        expect(Push.tryParse(push()..remove('itemId')), isNull);
+        expect(Push.tryParse({...push(), 'itemId': ''}), isNull);
+      }
     });
 
     test('are for this device only', () {
-      expect(pushFor(fixturePush(), device), isNotNull);
-      // An earlier sign-in's, perhaps of another account
-      expect(pushFor(fixturePush(), 'Mz8kQ2wTn5Rb7Yc3VdL9pXf'), isNull);
-      // No device known: signed out
-      expect(pushFor(fixturePush(), null), isNull);
+      for (final push in [fixturePush(), fixtureDeletedPush()]) {
+        expect(pushFor(push, device), isNotNull);
+        // An earlier sign-in's, perhaps of another account
+        expect(pushFor(push, 'Mz8kQ2wTn5Rb7Yc3VdL9pXf'), isNull);
+        // No device known: signed out
+        expect(pushFor(push, null), isNull);
+      }
     });
 
     test('name only the kind in their notification', () {
@@ -52,62 +58,78 @@ void main() {
     });
 
     test('get one notification id per item, the same in every run', () {
-      final push = ItemCreatedPush.tryParse(fixturePush())!;
-      final again = ItemCreatedPush(
-        itemId: push.itemId,
-        kind: 'note',
-        deviceId: device,
-      );
-      final other = ItemCreatedPush(
-        itemId: 'other',
-        kind: 'note',
-        deviceId: device,
-      );
-
-      expect(notificationId(push), notificationId(again));
-      expect(notificationId(push), isNot(notificationId(other)));
-      expect(notificationId(push), inInclusiveRange(0, 0x7fffffff));
-      // FNV-1a of the fixture's id: fixed, so it doesn't move between Dart versions
-      expect(notificationId(push), 1380235911);
+      expect(notificationId(item), isNot(notificationId('other')));
+      expect(notificationId(item), inInclusiveRange(0, 0x7fffffff));
+      // FNV-1a of the fixture's id: fixed, so it doesn't move between Dart versions, or between
+      // versions of the app, which take away what an earlier one showed
+      expect(notificationId(item), 1380235911);
     });
   });
 
   group('a push in the background', () {
+    late MemoryPushStore store;
+    late MemoryDeletedItems deletedItems;
+    late FakeNotifications notifications;
+
+    setUp(() {
+      store = MemoryPushStore(device: device);
+      deletedItems = MemoryDeletedItems();
+      notifications = FakeNotifications();
+    });
+
+    Future<void> handle(Map<String, Object?> data, {PushStore? from}) =>
+        handleBackgroundPush(
+          data,
+          store: from ?? store,
+          deletedItems: deletedItems,
+          notifications: notifications,
+        );
+
     test('shows a notification when it is for the stored device', () async {
-      final notifications = FakeNotifications();
+      await handle(fixturePush());
 
-      await handleBackgroundPush(
-        fixturePush(),
-        store: MemoryPushStore(device: device),
-        notifications: notifications,
-      );
+      expect(notifications.shown.single.itemId, item);
+    });
 
-      expect(notifications.shown.single.itemId, 'x7Kp2mQ9vR4tL8wN3bZ6cHf');
+    test('that the item was deleted takes the notification away', () async {
+      await handle(fixturePush());
+      await handle({...fixturePush(), 'itemId': 'other'});
+      await handle(fixtureDeletedPush());
+
+      expect(notifications.present, {'other'});
+    });
+
+    test('for an item whose deletion came first shows nothing', () async {
+      await handle(fixtureDeletedPush());
+      await handle(fixturePush());
+
+      expect(notifications.shown, isEmpty);
+
+      // Only that item's
+      await handle({...fixturePush(), 'itemId': 'other'});
+      expect(notifications.present, {'other'});
     });
 
     test('is dropped for another device, or when signed out', () async {
-      final notifications = FakeNotifications();
+      await handle(fixturePush());
 
-      await handleBackgroundPush(
-        fixturePush(),
-        store: MemoryPushStore(device: 'Mz8kQ2wTn5Rb7Yc3VdL9pXf'),
-        notifications: notifications,
-      );
-      await handleBackgroundPush(
-        fixturePush(),
-        store: MemoryPushStore(),
-        notifications: notifications,
-      );
+      for (final other in ['Mz8kQ2wTn5Rb7Yc3VdL9pXf', null]) {
+        store.device = other;
+        await handle({...fixturePush(), 'itemId': 'late'});
+        await handle(fixtureDeletedPush());
+      }
 
-      expect(notifications.shown, isEmpty);
+      expect(notifications.present, {item});
+      expect(notifications.cancelled, isEmpty);
+      expect(deletedItems.ids, isEmpty);
     });
 
     test('never throws, even when the store cannot be read', () async {
-      await handleBackgroundPush(
-        fixturePush(),
-        store: _BrokenStore(),
-        notifications: FakeNotifications(),
-      );
+      await handle(fixturePush(), from: _BrokenStore());
+      await handle(fixtureDeletedPush(), from: _BrokenStore());
+
+      notifications.cancelError = StateError('No notifications');
+      await handle(fixtureDeletedPush());
     });
   });
 }

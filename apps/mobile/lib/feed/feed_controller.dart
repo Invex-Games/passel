@@ -250,8 +250,16 @@ final class FeedController extends Notifier<FeedState> {
   /// The item [id] is gone, as its `item-deleted` event or the API's answer to a deletion says.
   /// Whichever comes second changes nothing.
   void _itemDeleted(String id) {
-    _presumed.remove(id);
-    if (_disposed || state.deletedIds.contains(id)) return;
+    final wasPresumed = _presumed.remove(id);
+    if (_disposed) return;
+
+    final known = state.deletedIds.contains(id);
+    if (known && !wasPresumed) return;
+
+    // Its notification goes too, if this phone showed one. An item only presumed deleted keeps it
+    // until now, since a later page can bring that one back
+    unawaited(ref.read(itemNotificationsProvider)?.itemDeleted(id));
+    if (known) return;
 
     state = state.copyWith(
       items: [
@@ -271,8 +279,8 @@ final class FeedController extends Notifier<FeedState> {
     _connect();
   }
 
-  /// A push said something new was sent: a stream waiting to reconnect opens now, without its
-  /// backoff. A live stream brings the item by itself, and one that is opening, signed out, or
+  /// A push said an item was sent or deleted: a stream waiting to reconnect opens now, without its
+  /// backoff. A live stream brings the change by itself, and one that is opening, signed out, or
   /// waiting out a 429's `Retry-After`, is left as it is.
   void refresh() {
     if (_disposed || _reconnectTimer?.isActive != true || _waitIsTheServers) {

@@ -18,6 +18,8 @@ import 'files/background_transfers.dart';
 import 'files/file_downloads.dart';
 import 'files/file_sends.dart';
 import 'files/thumbnails.dart';
+import 'push/deleted_items.dart';
+import 'push/item_notifications.dart';
 import 'push/messaging.dart';
 import 'push/notifications.dart';
 import 'push/push_registration.dart';
@@ -192,6 +194,21 @@ final localNotificationsProvider = Provider<LocalNotifications>(
 );
 
 final pushStoreProvider = Provider<PushStore>((ref) => SecurePushStore());
+
+final deletedItemsProvider = Provider<DeletedItems>(
+  (ref) => FileDeletedItems(),
+);
+
+/// The notifications of new items, which go when their items do. Null without push: there are none.
+final itemNotificationsProvider = Provider<ItemNotifications?>(
+  (ref) => ref.watch(pushMessagingProvider).available
+      ? ItemNotifications(
+          store: ref.watch(pushStoreProvider),
+          deletedItems: ref.watch(deletedItemsProvider),
+          notifications: ref.watch(localNotificationsProvider),
+        )
+      : null,
+);
 
 final deviceNamesProvider = Provider<DeviceNames>(
   (ref) => const PlatformDeviceNames(),

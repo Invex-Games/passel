@@ -7,6 +7,7 @@ import '../api/api_exception.dart';
 import '../api/devices.dart';
 import '../api/passel_api.dart';
 import '../providers.dart';
+import 'deleted_items.dart';
 import 'messaging.dart';
 import 'notifications.dart';
 import 'push_message.dart';
@@ -69,11 +70,12 @@ final class PushState {
 ///   Any other failure is tried again with backoff, and at once when the app comes back to the
 ///   foreground.
 /// - **A push in the foreground** that is for this device makes the feed reconnect if its stream is
-///   down; a live stream brings the item by itself. In the background, lib/push/background.dart
-///   shows a notification instead.
+///   down; a live stream brings the change by itself. One that an item was deleted also takes the
+///   item's notification away (item_notifications.dart). In the background,
+///   lib/push/background.dart acts on the push instead.
 /// - **At the session's end** the stored device id is forgotten at once, so a late push for it is
-///   dropped, and FCM's token is deleted here, so the next session gets a new one. The API has
-///   already deleted its copy: every way of signing out does.
+///   dropped, then the list of deleted items, and FCM's token is deleted here, so the next session
+///   gets a new one. The API has already deleted its copy: every way of signing out does.
 /// - **The token is never logged.**
 final class PushRegistration extends Notifier<PushState> {
   /// The first wait before a failed registration is tried again; it doubles up to [maxRetry].
@@ -87,6 +89,7 @@ final class PushRegistration extends Notifier<PushState> {
   late PushMessaging _messaging;
   late LocalNotifications _notifications;
   late PushStore _store;
+  late DeletedItems _deletedItems;
   late DeviceNames _names;
   late Random _random;
 
@@ -99,8 +102,8 @@ final class PushRegistration extends Notifier<PushState> {
   StreamSubscription<String>? _refreshes;
   StreamSubscription<Map<String, Object?>>? _messages;
 
-  // The stored device id's writes, one at a time, each writing what is current when it runs, so a
-  // session's late write can't land over the next one's
+  // The writes to the stored device id and the list of deleted items, one at a time. Each writes the
+  // device id that is current when it runs, so a session's late write can't land over the next one's
   Future<void> _storeQueue = Future.value();
 
   // Whether this run has had a session, or has already forgotten an earlier run's device
@@ -121,13 +124,22 @@ final class PushRegistration extends Notifier<PushState> {
     _messaging = ref.read(pushMessagingProvider);
     _notifications = ref.read(localNotificationsProvider);
     _store = ref.read(pushStoreProvider);
+    _deletedItems = ref.read(deletedItemsProvider);
     _names = ref.read(deviceNamesProvider);
     _random = ref.read(randomProvider);
 
     ref.onDispose(() {
       _epoch++;
       _stopListening();
+      unawaited(_messages?.cancel());
+      _messages = null;
     });
+
+    // From the start, not from when the device has described itself: a phone that was off gets what
+    // FCM kept for it as soon as it is back, which may be while the app opens
+    _messages = _messaging.foregroundMessages.listen(
+      (data) => unawaited(_received(data)),
+    );
 
     ref.listen<int?>(
       sessionProvider,
@@ -200,7 +212,10 @@ final class PushRegistration extends Notifier<PushState> {
     // A session that starts from none keeps the stored id, this installation's from an earlier run,
     // so a push still shows while this run's registration waits for the API
     if (session != null) _startSettled = true;
-    if (session == null || hadSession) _syncStore();
+    if (session == null || hadSession) {
+      _syncStore();
+      _forgetDeletedItems();
+    }
     if (hadSession && _messaging.available) {
       _forgotten = _messaging.deleteToken().catchError((Object _) {});
     }
@@ -209,7 +224,7 @@ final class PushRegistration extends Notifier<PushState> {
 
   /// The app started signed out, so no session's end here forgets the device an earlier run left:
   /// one whose session was never stored, or was cleared just before the app stopped. The API may
-  /// still push to it, so its id and FCM's token go now.
+  /// still push to it, so its id, the list of deleted items and FCM's token go now.
   void _startedSignedOut() {
     if (_startSettled) return;
     _startSettled = true;
@@ -217,6 +232,7 @@ final class PushRegistration extends Notifier<PushState> {
     final leftover = _storeQueue.then((_) => _store.deviceId());
     _storeQueue = leftover.then<void>((_) {}, onError: (Object _) {});
     _syncStore();
+    _forgetDeletedItems();
 
     _forgotten = leftover
         .then((id) async {
@@ -235,6 +251,14 @@ final class PushRegistration extends Notifier<PushState> {
           (_) => _store.setDeviceId(_session == null ? null : state.deviceId),
           onError: (Object _) {},
         )
+        .catchError((Object _) {});
+  }
+
+  /// Forgets the items an ended session was told are deleted. After [_syncStore], so that what is
+  /// still being added finds no device, or another, and takes itself back (item_notifications.dart).
+  void _forgetDeletedItems() {
+    _storeQueue = _storeQueue
+        .then((_) => _deletedItems.clear())
         .catchError((Object _) {});
   }
 
@@ -264,7 +288,6 @@ final class PushRegistration extends Notifier<PushState> {
 
       state = state.copyWith(deviceId: () => device.id);
       _syncStore();
-      _listenForMessages(epoch);
       unawaited(_readPermission(epoch));
 
       if (!_messaging.available) return;
@@ -351,13 +374,24 @@ final class PushRegistration extends Notifier<PushState> {
     });
   }
 
-  void _listenForMessages(int epoch) {
-    _messages ??= _messaging.foregroundMessages.listen((data) {
-      if (epoch != _epoch) return;
-      if (pushFor(data, state.deviceId) != null) {
-        ref.read(feedProvider.notifier).refresh();
-      }
-    });
+  /// A push in the foreground. Until the API has answered with this session's device, the push is
+  /// checked against the stored one, as in the background.
+  Future<void> _received(Map<String, Object?> data) async {
+    final deviceId =
+        state.deviceId ??
+        await _store.deviceId().catchError((Object _) => null);
+    if (!ref.mounted) return;
+
+    final push = pushFor(data, deviceId);
+    if (push == null) return;
+
+    // The live stream may have told already, and doing it again changes nothing
+    if (push is ItemDeletedPush) {
+      unawaited(ref.read(itemNotificationsProvider)?.itemDeleted(push.itemId));
+    }
+
+    // For a deletion too: a stream that is down has missed it, and the item is still in the feed
+    if (_session != null) ref.read(feedProvider.notifier).refresh();
   }
 
   Future<void> _readPermission(int epoch) async {
@@ -378,7 +412,5 @@ final class PushRegistration extends Notifier<PushState> {
     _retryTimer = null;
     unawaited(_refreshes?.cancel());
     _refreshes = null;
-    unawaited(_messages?.cancel());
-    _messages = null;
   }
 }

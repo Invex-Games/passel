@@ -45,7 +45,7 @@ final class FakePushMessaging implements PushMessaging {
   Future<void> deleteToken() async => deletes++;
 }
 
-/// Notifications that record what was shown, with a permission the test sets.
+/// Notifications that record what was shown and what is still there, with a permission the test sets.
 final class FakeNotifications implements LocalNotifications {
   FakeNotifications({this.allowed = false, this.grant = true});
 
@@ -60,6 +60,15 @@ final class FakeNotifications implements LocalNotifications {
   int requests = 0;
   final List<ItemCreatedPush> shown = [];
 
+  /// The ids of the items whose notifications are there now.
+  final Set<String> present = {};
+
+  /// The ids of the items whose notifications were taken away, there or not.
+  final List<String> cancelled = [];
+
+  /// When set, [cancel] throws it.
+  Object? cancelError;
+
   /// The test adds a tap on a notification.
   final taps = StreamController<void>.broadcast();
 
@@ -67,7 +76,17 @@ final class FakeNotifications implements LocalNotifications {
   Stream<void> get opened => taps.stream;
 
   @override
-  Future<void> show(ItemCreatedPush push) async => shown.add(push);
+  Future<void> show(ItemCreatedPush push) async {
+    shown.add(push);
+    present.add(push.itemId);
+  }
+
+  @override
+  Future<void> cancel(String itemId) async {
+    if (cancelError case final error?) throw error;
+    cancelled.add(itemId);
+    present.remove(itemId);
+  }
 
   @override
   Future<bool> enabled() async => allowed && !switchedOff;
@@ -100,3 +119,7 @@ List<Device> fixtureDevices() =>
 /// The `data` of the shared fixture `push/item-created.json`, for the fixture's device.
 Map<String, Object?> fixturePush() =>
     (jsonDecode(fixture('push/item-created.json')) as Map<String, Object?>);
+
+/// The `data` of the shared fixture `push/item-deleted.json`: the same item's, for the same device.
+Map<String, Object?> fixtureDeletedPush() =>
+    (jsonDecode(fixture('push/item-deleted.json')) as Map<String, Object?>);

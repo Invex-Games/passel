@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:passel/api/api_exception.dart';
 import 'package:passel/feed/feed_state.dart';
 import 'package:passel/providers.dart';
+import 'package:passel/push/deleted_items.dart';
 import 'package:passel/push/messaging.dart';
 import 'package:passel/push/push_registration.dart';
 import 'package:passel/push/push_store.dart';
@@ -21,6 +22,32 @@ final class _Session extends Notifier<int?> {
 
 final _session = NotifierProvider<_Session, int?>(_Session.new);
 
+/// Whether the app knows it is signed out, which the test sets: false while the session is read.
+final class _SignedOut extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool signedOut) => state = signedOut;
+}
+
+final _signedOut = NotifierProvider<_SignedOut, bool>(_SignedOut.new);
+
+/// Storage that keeps the device id it has.
+final class _UnwritableStore implements PushStore {
+  @override
+  Future<String?> deviceId() async => 'Hq3vN8mXr2Tk7Lp4WcZ9sBd';
+
+  @override
+  Future<void> setDeviceId(String? id) async =>
+      throw StateError('Keystore lost');
+
+  @override
+  Future<bool> promptAnswered() async => false;
+
+  @override
+  Future<void> setPromptAnswered() async {}
+}
+
 /// This installation's device and its pushes, against fakes of the API and FCM, following
 /// docs/api/README.md's "Devices and push".
 void main() {
@@ -28,10 +55,12 @@ void main() {
   late FakePushMessaging messaging;
   late FakeNotifications notifications;
   late MemoryPushStore store;
+  late MemoryDeletedItems deletedItems;
   late ProviderContainer container;
   late FakeAsync async;
 
   const thisDevice = 'Hq3vN8mXr2Tk7Lp4WcZ9sBd';
+  const item = 'x7Kp2mQ9vR4tL8wN3bZ6cHf';
 
   PushState push() => container.read(pushProvider);
   void signIn([int session = 1]) {
@@ -59,6 +88,7 @@ void main() {
     bool fcm = true,
     String? name = 'Pixel 8',
     bool allowed = false,
+    PushStore? storage,
   }) {
     fakeAsync((a) {
       async = a;
@@ -66,16 +96,19 @@ void main() {
       messaging = FakePushMessaging();
       notifications = FakeNotifications(allowed: allowed);
       store = MemoryPushStore();
+      deletedItems = MemoryDeletedItems();
       container = ProviderContainer(
         overrides: [
           passelApiProvider.overrideWithValue(api),
           randomProvider.overrideWithValue(FixedRandom()),
           sessionProvider.overrideWith((ref) => ref.watch(_session)),
+          signedOutProvider.overrideWith((ref) => ref.watch(_signedOut)),
           pushMessagingProvider.overrideWithValue(
             fcm ? messaging : const NoPushMessaging(),
           ),
           localNotificationsProvider.overrideWithValue(notifications),
-          pushStoreProvider.overrideWithValue(store),
+          pushStoreProvider.overrideWithValue(storage ?? store),
+          deletedItemsProvider.overrideWithValue(deletedItems),
           deviceNamesProvider.overrideWithValue(FixedDeviceNames(name)),
         ],
       );
@@ -379,6 +412,68 @@ void main() {
       });
     });
 
+    test('forgets which items it was told are deleted', () {
+      run(() {
+        signIn();
+        answerDescribe();
+        deletedItems.ids.add(item);
+
+        signOut();
+
+        expect(deletedItems.ids, isEmpty);
+      });
+    });
+
+    test('forgets them even when the device id cannot be deleted', () {
+      run(() {
+        signIn();
+        answerDescribe();
+        deletedItems.ids.add(item);
+
+        signOut();
+
+        expect(deletedItems.ids, isEmpty);
+      }, storage: _UnwritableStore());
+    });
+
+    test('forgets them when another session follows at once', () {
+      run(() {
+        signIn(1);
+        answerDescribe();
+        deletedItems.ids.add(item);
+
+        signIn(2);
+
+        expect(deletedItems.ids, isEmpty);
+      });
+    });
+
+    test('an app that starts signed out forgets what an earlier run left', () {
+      run(() {
+        store.device = thisDevice;
+        deletedItems.ids.add(item);
+
+        container.read(_signedOut.notifier).set(true);
+        async.elapse(Duration.zero);
+
+        expect(store.device, isNull);
+        expect(deletedItems.ids, isEmpty);
+      });
+    });
+
+    test('a session kept from an earlier run keeps them', () {
+      run(() {
+        store.device = thisDevice;
+        deletedItems.ids.add(item);
+
+        signIn();
+        answerDescribe();
+        answerToken();
+
+        expect(deletedItems.ids, {item});
+      });
+    });
+
     test('a late answer from the ended session changes nothing', () {
       run(() {
         signIn();
@@ -427,6 +522,84 @@ void main() {
 
         expect(api.lastEventIds, hasLength(2));
         expect(container.read(feedProvider).stream, StreamStatus.live);
+      });
+    });
+
+    test('that an item was deleted does too', () {
+      run(() {
+        container.listen(feedProvider, (_, _) {});
+        api.openFailures.add(serverError);
+        signIn();
+        answerDescribe();
+        expect(container.read(feedProvider).stream, isNot(StreamStatus.live));
+
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+
+        expect(container.read(feedProvider).stream, StreamStatus.live);
+      });
+    });
+
+    test('that an item was deleted takes its notification away', () {
+      run(() {
+        notifications.present.addAll({item, 'other'});
+        signIn();
+        answerDescribe();
+
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+
+        expect(notifications.present, {'other'});
+        expect(deletedItems.ids, {item});
+      });
+    });
+
+    test('is heard before the device has described itself', () {
+      run(() {
+        // Shown in an earlier run
+        store.device = thisDevice;
+        notifications.present.add(item);
+        signIn();
+        expect(api.describeRequests.single.isAnswered, isFalse);
+
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+
+        expect(notifications.present, isEmpty);
+        expect(deletedItems.ids, {item});
+      });
+    });
+
+    test('is heard while the stored session is still being read', () {
+      run(() {
+        store.device = thisDevice;
+        notifications.present.add(item);
+
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+
+        expect(notifications.present, isEmpty);
+        expect(api.lastEventIds, isEmpty, reason: 'no feed without a session');
+      });
+    });
+
+    test('that an item was deleted is dropped for another device', () {
+      run(() {
+        notifications.present.add(item);
+        signIn();
+        answerDescribe();
+
+        messaging.messages.add({
+          ...fixtureDeletedPush(),
+          'deviceId': 'Mz8kQ2wTn5Rb7Yc3VdL9pXf',
+        });
+        async.elapse(Duration.zero);
+        signOut();
+        messaging.messages.add(fixtureDeletedPush());
+        async.elapse(Duration.zero);
+
+        expect(notifications.present, {item});
+        expect(deletedItems.ids, isEmpty);
       });
     });
 
