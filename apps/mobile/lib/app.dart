@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'auth/auth_state.dart';
 import 'files/phone_files.dart';
 import 'providers.dart';
+import 'push/shown_items.dart';
 import 'share/share_intents.dart';
 import 'theme/passel_theme.dart';
 import 'ui/feed_screen.dart';
@@ -61,12 +62,17 @@ class _Home extends ConsumerStatefulWidget {
 class _HomeState extends ConsumerState<_Home> {
   late final AppLifecycleListener _lifecycle;
   late final StreamSubscription<void> _notificationTaps;
+  StreamSubscription<String>? _shownItems;
 
   @override
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(
-      onResume: () => ref.read(pushProvider.notifier).resumed(),
+      onResume: () {
+        ref.read(pushProvider.notifier).resumed();
+        _clearItemNotifications();
+        _refreshFeed();
+      },
       onShow: () => _shown(true),
       onHide: () => _shown(false),
     );
@@ -75,6 +81,35 @@ class _HomeState extends ConsumerState<_Home> {
     _notificationTaps = ref.read(localNotificationsProvider).opened.listen((_) {
       if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     });
+
+    // Heard from before the first clearing, so that none falls between the two. While the app isn't in
+    // front they stay, and its return clears them
+    final notifications = ref.read(itemNotificationsProvider);
+    if (notifications != null) {
+      _shownItems = shownItems().listen((itemId) {
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          unawaited(notifications.shownWhileOpen(itemId));
+          _refreshFeed();
+        }
+      });
+    }
+
+    // The start is an opening too, and the app may be in front already, with no onResume to come
+    _clearItemNotifications();
+  }
+
+  /// The user has opened the app, whichever way and signed in or not: the feed shows what the new
+  /// items' notifications were for. Nothing waits for it, and it never throws.
+  void _clearItemNotifications() =>
+      unawaited(ref.read(itemNotificationsProvider)?.appOpened());
+
+  /// The feed now has to show what a notification told of, as for a push in the foreground: a stream
+  /// that is waiting to reconnect, perhaps for a minute, opens at once.
+  void _refreshFeed() {
+    if (ref.read(itemNotificationsProvider) == null) return;
+    if (ref.read(sessionProvider) == null) return;
+    ref.read(feedProvider.notifier).refresh();
   }
 
   void _shown(bool isShown) {
@@ -87,6 +122,7 @@ class _HomeState extends ConsumerState<_Home> {
   void dispose() {
     _lifecycle.dispose();
     unawaited(_notificationTaps.cancel());
+    unawaited(_shownItems?.cancel());
     super.dispose();
   }
 

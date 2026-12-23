@@ -3,13 +3,18 @@ import 'notifications.dart';
 import 'push_message.dart';
 import 'push_store.dart';
 
-/// The notifications of new items: shown when one arrives, and taken away when the item is deleted.
-/// The main isolate and the background one each have their own, over the same storage.
+/// The notifications of new items: shown when one arrives, and taken away when the item is deleted or
+/// the user opens the app, whose feed shows it. The main isolate and the background one each have
+/// their own, over the same storage.
 ///
 /// A deletion may come before the item's own push, or while the other isolate is about to show it.
 /// So a deletion is written down before its notification is taken away, and a new item's notification
 /// is checked for both before it is shown and after. Whichever way the two fall, either the check
 /// finds the deletion or the deletion finds the notification.
+///
+/// The background isolate may also be about to show one as the app opens. So it tells the main one of
+/// each it has shown (shown_items.dart). Whichever way the two fall, either the app is open when it
+/// hears of the notification or opening it finds the notification.
 ///
 /// Never throws: nobody could act on it, and the feed is right either way.
 final class ItemNotifications {
@@ -17,13 +22,18 @@ final class ItemNotifications {
     required PushStore store,
     required DeletedItems deletedItems,
     required LocalNotifications notifications,
+    void Function(String itemId)? onShown,
   }) : _store = store,
        _deletedItems = deletedItems,
-       _notifications = notifications;
+       _notifications = notifications,
+       _onShown = onShown;
 
   final PushStore _store;
   final DeletedItems _deletedItems;
   final LocalNotifications _notifications;
+
+  /// Told of each item whose notification has been shown.
+  final void Function(String itemId)? _onShown;
 
   /// Shows the notification for [push], unless the item is deleted.
   Future<void> itemCreated(ItemCreatedPush push) async {
@@ -31,6 +41,7 @@ final class ItemNotifications {
 
     try {
       await _notifications.show(push);
+      _onShown?.call(push.itemId);
     } on Object {
       return;
     }
@@ -44,6 +55,20 @@ final class ItemNotifications {
     await _remember(id);
     await _cancel(id);
   }
+
+  /// Takes every notification away: the user has opened the app. What is remembered of deleted items
+  /// stays, since a push for one of them may still come.
+  Future<void> appOpened() async {
+    try {
+      await _notifications.clear();
+    } on Object {
+      // They stay until the user dismisses them, or opens the app again
+    }
+  }
+
+  /// Takes the notification of the item [id] away, which the background isolate showed while the app
+  /// is open.
+  Future<void> shownWhileOpen(String id) => _cancel(id);
 
   Future<void> _remember(String id) async {
     try {
@@ -74,7 +99,7 @@ final class ItemNotifications {
     try {
       await _notifications.cancel(id);
     } on Object {
-      // It stays until the user dismisses it
+      // It stays until the user dismisses it, or opens the app
     }
   }
 }

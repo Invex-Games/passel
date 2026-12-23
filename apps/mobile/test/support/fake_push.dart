@@ -66,7 +66,10 @@ final class FakeNotifications implements LocalNotifications {
   /// The ids of the items whose notifications were taken away, there or not.
   final List<String> cancelled = [];
 
-  /// When set, [cancel] throws it.
+  /// How often all of them were taken away.
+  int clears = 0;
+
+  /// When set, [cancel] and [clear] throw it.
   Object? cancelError;
 
   /// The test adds a tap on a notification.
@@ -86,6 +89,13 @@ final class FakeNotifications implements LocalNotifications {
     if (cancelError case final error?) throw error;
     cancelled.add(itemId);
     present.remove(itemId);
+  }
+
+  @override
+  Future<void> clear() async {
+    if (cancelError case final error?) throw error;
+    clears++;
+    present.clear();
   }
 
   @override

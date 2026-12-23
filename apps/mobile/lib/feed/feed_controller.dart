@@ -288,8 +288,8 @@ final class FeedController extends Notifier<FeedState> {
     _connect();
   }
 
-  /// A push said an item was sent or deleted: a stream waiting to reconnect opens now, without its
-  /// backoff. A live stream brings the change by itself, and one that is opening, signed out, or
+  /// A push said an item was sent or deleted, or the user opened the app, which took the new items'
+  /// notifications away: a stream waiting to reconnect opens now, without its backoff. A live stream brings the change by itself, and one that is opening, signed out, or
   /// waiting out a 429's `Retry-After`, is left as it is.
   void refresh() {
     if (_disposed || _reconnectTimer?.isActive != true || _waitIsTheServers) {

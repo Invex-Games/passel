@@ -3,6 +3,7 @@ import 'package:passel/push/background.dart';
 import 'package:passel/push/deleted_items.dart';
 import 'package:passel/push/push_message.dart';
 import 'package:passel/push/push_store.dart';
+import 'package:passel/push/shown_items.dart';
 
 import 'support/fake_push.dart';
 
@@ -108,6 +109,19 @@ void main() {
       // Only that item's
       await handle({...fixturePush(), 'itemId': 'other'});
       expect(notifications.present, {'other'});
+    });
+
+    test('tells the main isolate of a notification it shows', () async {
+      final heard = <String>[];
+      final listening = shownItems().listen(heard.add);
+      addTearDown(listening.cancel);
+
+      await handle(fixturePush());
+      await handle(fixtureDeletedPush());
+      await handle({...fixturePush(), 'deviceId': 'another'});
+      await pumpEventQueue();
+
+      expect(heard, [item]);
     });
 
     test('is dropped for another device, or when signed out', () async {
