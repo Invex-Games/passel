@@ -441,7 +441,7 @@ When an item is deleted, every other signed-in device of the account with a toke
 { "type": "item-deleted", "itemId": "x7Kp2mQ9vR4tL8wN3bZ6cHf", "deviceId": "Hq3vN8mXr2Tk7Lp4WcZ9sBd" }
 ```
 
-- **The app fetches a new item** with `GET /api/items/{itemId}` over its own signed-in connection, and shows a local notification. Google sees only the ids and the kind.
+- **The app doesn't fetch a new item** for its notification. In the background, or when it isn't running, it shows one that names only the kind, such as "New note" ([0018](../decisions/0018-devices-and-push.md#decision) says why). The item arrives in the feed over the app's own signed-in connection when the app is open. Google sees only the ids and the kind.
 - **A deletion has no `kind`.** The app has no use for it, so Google sees only the ids.
 - **`deviceId`** is the device the message is for. An app that has since signed in again, perhaps to another account, drops a message whose `deviceId` isn't its own.
 - **A `type` the app doesn't know** is ignored, so later messages can be added. An app from before `item-deleted` ignores it.
