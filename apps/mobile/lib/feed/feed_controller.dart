@@ -248,8 +248,8 @@ final class FeedController extends Notifier<FeedState> {
   }
 
   /// A deletion the user asked for here found the item [id] among the deleted ones. When only a first
-  /// page without it told of that, its notification goes now: the API's answer and the event are both
-  /// lost, and the API never pushes a deletion to the device that made it.
+  /// page without it told of that, its notification goes now: neither an answer nor the event may
+  /// still come, and the API never pushes a deletion to the device that made it.
   void _askedDeleted(String id) {
     if (_presumed.contains(id)) {
       unawaited(ref.read(itemNotificationsProvider)?.itemDeleted(id));

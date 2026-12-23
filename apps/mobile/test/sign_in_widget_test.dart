@@ -48,11 +48,11 @@ void main() {
           passelApiProvider.overrideWithValue(api),
           sharesProvider.overrideWithValue(shares.stream),
           randomProvider.overrideWithValue(FixedRandom()),
+          // The real one's files never answer in a widget test's time
+          deletedItemsProvider.overrideWithValue(MemoryDeletedItems()),
           if (messaging != null) ...[
             pushMessagingProvider.overrideWithValue(messaging),
             localNotificationsProvider.overrideWithValue(FakeNotifications()),
-            // The real one's files never answer in a widget test's time
-            deletedItemsProvider.overrideWithValue(MemoryDeletedItems()),
             deviceNamesProvider.overrideWithValue(
               const FixedDeviceNames('Pixel 8'),
             ),
