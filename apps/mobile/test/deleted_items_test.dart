@@ -123,6 +123,18 @@ void main() {
     });
   });
 
+  test('keeps the one just added when the clock has gone back', () async {
+    // Every other one is from later, by the phone's clock
+    for (var i = 0; i < FileDeletedItems.limit; i++) {
+      addedBefore('id$i', Duration(minutes: -i - 1));
+    }
+
+    await items().add('new');
+
+    expect(stored(), contains('new'));
+    expect(stored(), hasLength(FileDeletedItems.trimTo));
+  });
+
   test('drops an id once no push for it can still come', () async {
     addedBefore('old', FileDeletedItems.keepFor + const Duration(minutes: 1));
     addedBefore('late', FileDeletedItems.keepFor - const Duration(minutes: 1));
